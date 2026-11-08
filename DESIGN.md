@@ -6756,19 +6756,29 @@ each condition a second time, from the model, is applied to the first dump in th
 command printed its units: it must let each go, with the rows the command printed for it,
 and what it leaves must be the second dump. No command may take more than its limit. When a
 run says no more remain, no unit may stand that the model lets go, and every unit it printed
-as kept must be one the model keeps as the database stands. A dry run is held to the port
+as kept must be one the model keeps as the database stands. After such a run, and after a
+dry run, each unit printed as kept must be printed with exactly the conditions the model
+finds false of it, and the reason each names. The model reads the six protocol tables, so
+on every dialect a dump of every table and of the schema's objects is taken beside them,
+and whatever of it is not a row of those six must be as it was: a command that wrote a row
+of `meta` or made an index beside its purge fails there. A dry run is held to the port
 itself: the test lists every candidate from the port and reads what the barrier says of
 each, and the command lists as ones a purge would take exactly the units every condition
 holds of, and as kept exactly the others. That holds on every dialect over seeded tasks, two
 sagas, a child the barrier keeps and a child only its failed parent keeps, through a dry
 run, a purge under a limit, a purge that keeps failed tasks, a purge of the rest and a purge
 with nothing left, which purges nothing and keeps the same unit for the same reason as the
-run before it. It holds on libSQL over the states ten walks of the engine leave, each with a
-unit the barrier keeps written into it, because no walk of those seeds leaves one. There the
+run before it. The holds of a run's end are read only of a run that says no more remain, so
+the case names the three commands that say it and fails when another list does. It holds on
+libSQL over the states ten walks of the engine leave, each with units the barrier keeps
+written into it, because no walk of those seeds leaves one: a child of a live parent, a
+second such child with a run in another queue, which is kept for two reasons, and a child
+listed before its failed parent, which a purge that names failed tasks frees. There the
 same command line, three units at a time, is repeated until it says no more remain, first
-keeping failed tasks and then naming every state, and is then run once more: 73 commands
-purged 102 units, 29 completed, 22 failed and 51 cancelled, with 42 checkpoints, and printed
-55 units as kept, in 20 chains of 43 runs, under floors below those counts. Each of the 20
+keeping failed tasks and then naming every state, and is then run once more: 78 commands
+purged 122 units, 39 completed, 32 failed and 51 cancelled, with 42 checkpoints, and printed
+160 units as kept, 60 of them for two reasons, with 8 second tries, in 20 chains of 48 runs,
+under floors below those counts. Each of the 20
 repeats purges nothing and keeps the same units for the same reasons, and a repeat that
 keeps no unit fails the test, because it compares nothing. What the walk does with the
 port's answers is held in core, over a port held in memory (section 3.12).

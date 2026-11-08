@@ -4,6 +4,7 @@ import {
   type Retention,
   type RetentionPolicy,
   type SqlExecutor,
+  type SqlStatement,
   childSpawnKey,
 } from '@durablerun/core'
 import { testIdSource } from '@durablerun/core/testing'
@@ -13,7 +14,7 @@ import { runFuzzScenario } from '../../conformance/src/fuzz.js'
 import { snapshot } from '../../conformance/src/poison-matrix.js'
 import { dumpDifferences } from '../../conformance/src/retention-oracle.js'
 import { KEEPING_FAILED, NAMING_FAILED } from '../../conformance/src/retention-policies.js'
-import { handWrittenTask } from '../../conformance/src/scenario.js'
+import { handWrittenRun, handWrittenTask } from '../../conformance/src/scenario.js'
 import { makeLibsqlFixture } from '../../conformance/test/fixture-libsql.js'
 import { exitCode } from '../src/exit.js'
 import { storeTarget } from '../src/open-store.js'
@@ -50,7 +51,10 @@ import {
  * the dump taken after. A command that purged a unit the model keeps, deleted a row of
  * another unit, or printed a unit that did not go, fails there. When a run says no more
  * remain, no unit may stand that the model lets go, and every unit it printed as kept must
- * be one the model keeps as the database stands: a pass takes what it frees.
+ * be one the model keeps as the database stands, by the conditions the model finds false
+ * of it: a pass takes what it frees. The model reads the six protocol tables, so a dump
+ * of every table and of the schema's objects is taken beside them, and whatever of it is
+ * not a row of those six must be as it was.
  *
  * The command runs core's walk, so the walk is not what it is held to. A dry run is held
  * to the port itself: every candidate the port lists, and what the port's read of the
@@ -83,6 +87,15 @@ const purgeOf = (name: string, limit: number | undefined, keepFailed = false): C
   policy: keepFailed ? KEEPING_FAILED : NAMING_FAILED,
   limit: limit ?? 100,
 })
+
+/**
+ * A dump of every table and of the schema's objects, less the rows of the six protocol
+ * tables, which the model accounts for row by row: the catalog, and every other table.
+ */
+function besidesTheProtocolTables(dump: string, protocol: object): string[] {
+  const tables = new Set(Object.keys(protocol))
+  return dump.split('\n').filter((line) => !tables.has(line.slice(0, line.indexOf(' '))))
+}
 
 /** The units a command printed as kept, each with its reasons, as one comparable text. */
 const keptOf = (answer: PurgeAnswer): string =>
@@ -145,6 +158,8 @@ describe('purge is the retention port and nothing else', () => {
       try {
         await seeded(db)
         let purgedInAll = 0
+        /** The commands that said no more remain, which the holds of a run's end are read of. */
+        const reachedTheirEnd: string[] = []
         /** The run before this one, when it ended finished with no more to do. */
         let last: { flags: string; kept: string } | null = null
         for (const [index, command] of SEEDED_COMMANDS.entries()) {
@@ -158,6 +173,7 @@ describe('purge is the retention port and nothing else', () => {
                 )
               : null
           const before = await snapshot(db.raw)
+          const elsewhere = besidesTheProtocolTables(await db.dump(), before)
           const nowMs = Date.now()
           const run = await runCli(
             ['purge', ...command.flags, ...writeFlags(db), '--json'],
@@ -168,12 +184,30 @@ describe('purge is the retention port and nothing else', () => {
           const answer = JSON.parse(run.stdout) as PurgeAnswer
           const after = await snapshot(db.raw)
           const model = againstTheModel(QUEUE, before, after, nowMs, command, answer)
+          if (command.limit !== null && answer.more === false) reachedTheirEnd.push(command.name)
+          // Nothing but rows of the six protocol tables changes: the schema's objects and
+          // every other table are as they were. The floor is that there is something
+          // there to compare, the catalog and at least one other table.
+          const elsewhereAfter = besidesTheProtocolTables(await db.dump(), after)
+          expect(
+            {
+              where,
+              same: isDeepStrictEqual(elsewhereAfter, elsewhere),
+              compared: elsewhere.length > 1,
+            },
+            'mutation-verdict:behavior:cli-purge-changes-nothing-beside-the-protocol-tables',
+          ).toEqual({ where, same: true, compared: true })
           // A run that says no more remain keeps no unit the model lets go: what a take
           // of the same run freed went with it.
           expect(
             { where, keptButFree: model.keptButFree },
             'mutation-verdict:behavior:cli-purge-keeps-no-unit-its-run-freed',
           ).toEqual({ where, keptButFree: [] })
+          // And each unit it keeps is printed with the conditions the model finds false.
+          expect(
+            { where, keptOtherwise: model.keptOtherwise },
+            'mutation-verdict:behavior:cli-purge-prints-the-reasons-the-model-gives',
+          ).toEqual({ where, keptOtherwise: [] })
           expect(
             {
               where,
@@ -221,6 +255,16 @@ describe('purge is the retention port and nothing else', () => {
         // Three seeded outcomes, two sagas, and the failed parent with its child go. The
         // child of the running parent is kept, and with it the tasks that are live.
         expect(purgedInAll).toBe(7)
+        // The holds of a run's end are read only of a run that says no more remain, so the
+        // commands that say it are named: every purge here but the one its limit stops.
+        expect(
+          reachedTheirEnd,
+          'mutation-verdict:behavior:cli-purge-twin-reaches-the-end-of-a-run',
+        ).toEqual([
+          'a purge that keeps failed tasks',
+          'a purge of the rest',
+          'a purge with nothing left to take',
+        ])
       } finally {
         await db.close()
       }
@@ -233,17 +277,20 @@ const WALKS = Array.from({ length: 10 }, (_, seed) => `purge-${seed}`)
 const STEPS = 100
 
 /**
- * A unit the barrier keeps for good, written by hand into the state a walk left: a
- * completed child whose key names a parent that is live. No walk of these seeds leaves a
- * candidate the barrier keeps, and a repeat that keeps nothing compares nothing.
+ * Units the barrier keeps, written by hand into the state a walk left, because no walk of
+ * these seeds leaves a candidate the barrier keeps, and a repeat that keeps nothing
+ * compares nothing. Two are kept for good: a completed child whose key names a parent that
+ * is live, and a second such child that also has a run in another queue, so it is kept
+ * for two reasons. The third is kept only until a run takes what keeps it: a completed
+ * child listed before its failed parent, which a purge that names failed tasks takes, and
+ * the child with it by a second try.
  */
-async function plantAKeptChild(raw: SqlExecutor, endedAtMs: number): Promise<void> {
+async function plantKeptChildren(raw: SqlExecutor, endedAtMs: number): Promise<void> {
   const parent = 'a-live-parent'
-  const child = 'a-kept-child'
-  await raw.batch('fixture:planted', [
-    handWrittenTask({ taskId: parent, state: 'sleeping', atMs: endedAtMs, queue: QUEUE }),
+  const failedParent = 'a-failed-parent'
+  const child = (taskId: string, of: string, step: string): SqlStatement[] => [
     handWrittenTask({
-      taskId: child,
+      taskId,
       state: 'completed',
       atMs: endedAtMs,
       queue: QUEUE,
@@ -251,8 +298,27 @@ async function plantAKeptChild(raw: SqlExecutor, endedAtMs: number): Promise<voi
     }),
     {
       sql: 'UPDATE tasks SET idempotency_key = ?, fence_at_ms = ? WHERE task_id = ?',
-      args: [childSpawnKey(parent, 'kept'), endedAtMs, child],
+      args: [childSpawnKey(of, step), endedAtMs, taskId],
     },
+  ]
+  await raw.batch('fixture:planted', [
+    handWrittenTask({ taskId: parent, state: 'sleeping', atMs: endedAtMs, queue: QUEUE }),
+    ...child('a-kept-child', parent, 'kept'),
+    ...child('a-twice-kept-child', parent, 'twice-kept'),
+    handWrittenRun({
+      runId: 'a-run-elsewhere',
+      taskId: 'a-twice-kept-child',
+      state: 'completed',
+      atMs: endedAtMs,
+      queue: 'elsewhere',
+    }),
+    // The failed parent ended a millisecond after its child, so it is listed after it.
+    handWrittenTask({ taskId: failedParent, state: 'failed', atMs: endedAtMs, queue: QUEUE }),
+    {
+      sql: 'UPDATE tasks SET fence_at_ms = ? WHERE task_id = ?',
+      args: [endedAtMs + 1, failedParent],
+    },
+    ...child('a-child-freed-by-a-take', failedParent, 'freed'),
   ])
 }
 
@@ -260,18 +326,21 @@ async function plantAKeptChild(raw: SqlExecutor, endedAtMs: number): Promise<voi
  * What the commands over the walks must reach, so a comparison of nothing fails. Each
  * floor sits below what was measured when the case was written, so a change to the walk
  * that moves a seed does not fail the case, and a walk that leaves nothing to purge does.
- * Measured: 73 commands purged 102 units, 29 of them completed, 22 failed and 51 cancelled,
- * with 42 checkpoints. They printed 55 units as kept. 20 chains took 43 runs to say no more
- * remain, and 20 repeats followed them.
+ * Measured: 78 commands purged 122 units, 39 of them completed, 32 failed and 51 cancelled,
+ * with 42 checkpoints. They printed 160 units as kept, 60 of them for two reasons, and made
+ * 8 second tries. 20 chains took 48 runs to say no more remain, and 20 repeats followed
+ * them.
  */
 const FLOORS = {
   commands: 60,
-  purged: 70,
-  completed: 18,
-  failed: 14,
+  purged: 90,
+  completed: 26,
+  failed: 22,
   cancelled: 34,
   checkpointsPurged: 25,
-  kept: 40,
+  kept: 110,
+  keptForTwoReasons: 40,
+  secondTries: 5,
   chains: 14,
   chainRuns: 30,
   repeats: 14,
@@ -290,6 +359,8 @@ describe('purge over the states a walk of the engine leaves, on libSQL', () => {
       cancelled: 0,
       checkpointsPurged: 0,
       kept: 0,
+      keptForTwoReasons: 0,
+      secondTries: 0,
       chains: 0,
       chainRuns: 0,
       repeats: 0,
@@ -299,7 +370,7 @@ describe('purge over the states a walk of the engine leaves, on libSQL', () => {
       await runFuzzScenario(makeLibsqlFixture, walk, STEPS, async (subject) => {
         // A walk runs under a test clock, at instants long past. The kept unit ends at
         // the walk's last instant, and the clock is then cleared.
-        await plantAKeptChild(subject.raw, await subject.admin.nowEpochMs())
+        await plantKeptChildren(subject.raw, await subject.admin.nowEpochMs())
         await subject.admin.setFakeNowEpochMs(null)
         let asked = 0
         /** Run one command and hold it to the model and, for a dry run, to the port. */
@@ -344,6 +415,16 @@ describe('purge over the states a walk of the engine leaves, on libSQL', () => {
           if ((answer.gone ?? []).length > 0) differed.push(`${where}: a unit was gone`)
           reached.commands += 1
           reached.kept += (answer.kept ?? []).length
+          reached.keptForTwoReasons += (answer.kept ?? []).filter(
+            ({ reasons }) => (reasons ?? []).length > 1,
+          ).length
+          // A run looks at each candidate once, and again at each it tries a second time.
+          reached.secondTries += Math.max(
+            0,
+            (answer.examined ?? 0) -
+              (answer.purged ?? answer.wouldPurge ?? []).length -
+              (answer.kept ?? []).length,
+          )
           for (const unit of answer.purged ?? []) {
             reached.purged += 1
             if (unit.state === 'completed') reached.completed += 1
