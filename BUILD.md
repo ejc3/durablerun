@@ -7427,7 +7427,11 @@ these three things; nothing else in the system does I/O, time, or randomness.
     oracle must let go each unit the command printed, with its rows, and leave the dump
     taken after, and a run that says no more remain may leave no unit the model lets go.
     The fault matrix arms a fault at the listing or at a purge in the walk that purges,
-    runs that walk again, and holds what the report says of the unit in doubt.
+    and holds what the report says of the unit in doubt. It also ran that walk again, in
+    the actor the crash had killed, whose every later call the simulation rejects: on
+    libSQL all 660 second purges failed at their first listing having examined nothing,
+    so no cell ran a purge after a faulted purge. PR5.5b runs the second purge in a new
+    actor and holds what it examines.
   - Option for a second try of only the units a take could have freed by a held outcome,
     not built, with its trigger. A unit kept only by a held outcome or a wait is tried
     again after any take at all, because the walk does not know whose outcome a run holds.

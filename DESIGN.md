@@ -7414,11 +7414,23 @@ maintainer approved the two contract changes this section states below on
   a second try stays listed as kept, as it last read, when the read of the
   barrier in that try is lost. `core/test/retention-walk.test.ts` holds each of
   these over a port held in memory. The fault matrix runs the walk as a dry run
-  and as a purge, and arms each fault in the walk it is about: at the read of
-  the barrier in the dry run, and at the listing or at a purge in the walk that
-  purges, which is then run again, as an operator would run it. A cell fails
-  when a purge that was sent and not answered does not name its unit under
-  `outcomeNotKnown`, or a walk that failed at another call names one.
+  and then as a purge, and arms each fault in the walk it is about: at the read
+  of the barrier in the dry run, and at the listing or at a purge in the walk
+  that purges, so a cell whose fault is at the listing runs no dry run first. A
+  cell fails when a purge that was sent and not answered does not name its unit
+  under `outcomeNotKnown`, when a walk that failed at another call names one,
+  when a dry run of a live process examines no candidate, and when the walk
+  throws. A crash is the death of the workload's process, and the simulation
+  rejects every later call of a crashed actor, so after a crash a new actor runs
+  both walks again, as an operator's second command is a new process. The cell
+  fails unless both are answered, the dry run examines every candidate the
+  first process left, the purge settles each of them and leaves no task in a
+  state the policy names that it did not report as kept, and a crash inside the
+  retention phase left a candidate to examine.
+  `conformance/test/fault-matrix-purge-findings.test.ts` holds each thing the
+  cell's judge names, over reports written by hand, and BUILD.md's PR5.5b entry
+  has what the second purges examined when the crashed actor sent them, which
+  was nothing, and what they examine now.
 - **The cap.** A unit with more than `MAX_PURGE_UNIT_CHECKPOINTS` checkpoints,
   200,000, is kept: a purge deletes a unit whole in one batch, and a batch holds
   the database's writer for as long as it runs. The cap is the largest unit
