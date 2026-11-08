@@ -28,17 +28,25 @@ import { requirePositiveInt } from './validate.js'
  * barrier says of a unit the purge kept; without, it only reads. A pass is applied until it
  * lets nothing more go: a unit that leaves the queue can be what another unit was waiting
  * for, a parent that could run again or a run that held an outcome, so a kept unit is tried
- * again when a unit that left since could be what kept it, and that is repeated until a
- * round finds no unit to try. A unit leaves in three ways, and each counts: the walk took
+ * again when a unit that left since could have made a condition hold that was false of it,
+ * and that is repeated until a round finds no unit to try. The try reads what keeps the
+ * unit afresh, so a walk that reached its end reports no reason it made untrue itself. A
+ * unit leaves in three ways, and each counts: the walk took
  * it, it was gone when the walk looked (another purge took it, or the store delivered this
  * walk's purge twice), or its purge was sent and not answered. A walk without `execute`
  * deletes nothing, so it tries nothing again: it reads each unit as the database stands.
  *
  * One number bounds a walk: `limit`, the most units it takes. Nothing bounds the candidates
- * it looks at but the queue. A walk sends a listing for every page of candidates, a purge
- * for every candidate it reaches but one the port keeps before it builds a batch (a key in
- * the spawn namespace that names no parent), and a read of the barrier for every one it
- * keeps, so a queue whose kept units grow costs each walk more. `examined` says how many
+ * it looks at but the queue, and nothing bounds its second tries. A walk sends a listing
+ * for every page of candidates. Each look sends a purge, but for a candidate the port keeps
+ * before it builds a batch (a key in the spawn namespace that names no parent), and a read
+ * of the barrier when the purge keeps the unit. So a queue whose kept units grow costs each
+ * walk more, and second tries cost more than that: a unit kept by a held outcome or a wait
+ * is looked at again after every round in which any unit left, because the read does not
+ * name the run that holds the outcome. The worst case is the square of the candidates. In
+ * a chain of n units, each kept by the one listed after it, every round takes one unit and
+ * looks at all that are left: n(n+1)/2 purges and n(n-1)/2 reads, which is 210 and 190 for
+ * 20 units, as a case counts, and 20,100 and 19,900 for 200. `examined` says how many
  * looks a walk took. A walk that its limit stopped says `more`, and the same walk run
  * again from the oldest takes what the first left.
  */
@@ -187,17 +195,20 @@ export async function purgeWalk(
   }
 
   /**
-   * Whether a unit that left since the walk's last look could be what kept this one. Every
-   * condition that is false must be one a purge can make hold. A parent that could run
-   * again is no longer there once the task the unit's key names left. What held an outcome
-   * or waited on it is a run of another task, which the read does not name, so any unit
-   * that left since may have been it.
+   * Whether a unit that left since the walk's last look could have made a condition hold
+   * that was false of this one. One such condition is enough, whatever else keeps the
+   * unit: the try may not take it, and it reads what keeps it afresh, so a walk that
+   * reached its end reports no reason it made untrue itself. What held an outcome or
+   * waited on it is a run of another task, which the read does not name, so any unit that
+   * left since may have been it. A parent that could run again is no longer there once the
+   * task the unit's key names left.
    */
   const owedAnotherTry = ({ candidate, admission, asOf }: Kept): boolean => {
-    const notHeld = PURGE_BARRIER_CONDITIONS.filter((condition) => !admission.holds[condition])
-    if (notHeld.length === 0) return false
-    if (!notHeld.every((condition) => FREED_BY_A_PURGE.includes(condition))) return false
-    if (admission.holds.parentCannotRunAgain) return leftAt.size > asOf
+    const freeable = FREED_BY_A_PURGE.filter((condition) => !admission.holds[condition])
+    if (freeable.some((condition) => condition !== 'parentCannotRunAgain')) {
+      return leftAt.size > asOf
+    }
+    if (freeable.length === 0) return false
     const parent = spawningParent(candidate.idempotencyKey ?? null)
     if (!parent.known || parent.taskId === null) return false
     const at = leftAt.get(parent.taskId)
@@ -240,10 +251,12 @@ export async function purgeWalk(
     after = page.next
   }
 
-  // The second tries, whether or not the limit stopped the first looks: the kept units a
-  // unit that left since may have freed, round after round, until a round finds none. A
-  // round is owed only after a unit left, and a unit leaves once, so the rounds end. At
-  // the limit nothing more is taken, and a unit that is owed a try says so through `more`.
+  // The second tries: the kept units a unit that left since may have freed, round after
+  // round, until a round finds none. A round is owed only after a unit left, and a unit
+  // leaves once, so the rounds end. A try is sent only under the limit. Once the limit is
+  // met, by the first looks or by a take of these rounds, the first unit owed a try makes
+  // the walk say `more` and no try is sent. So a walk whose first looks the limit stopped
+  // sends nothing here: it says `more` already.
   if (execute && failed === null) {
     rounds: for (;;) {
       const again = [...kept.values()].filter(owedAnotherTry)

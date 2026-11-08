@@ -6689,16 +6689,23 @@ lists as `gone` frees what it kept in the same way, and so does a unit under
 `outcomeNotKnown`, which may have gone: the run stops at that unit, says `more`, and the
 same command line run again tries what it kept. `--limit` is the
 most units one run purges, or lists as ones it would purge, 100 by default and at most
-1,000. Nothing bounds the candidates a run examines but the queue. One run sends a listing
-for every 100 candidates (`PURGE_WALK_PAGE`), a purge for every candidate it reaches but
-the kind named above, and a
-read of the barrier for every one it keeps, so a queue whose kept units grow costs each run
+1,000. Nothing bounds the candidates a run examines but the queue, and nothing bounds its
+second tries. One run sends a listing for every 100 candidates (`PURGE_WALK_PAGE`). Each
+look at a candidate sends a purge, but for the kind named above, and a read of the barrier
+when the purge keeps the unit. So a queue whose kept units grow costs each run
 more: under a policy with no `--failed-after`, the children of failed parents are candidates
 for as long as they stand, and every run purges at and reads each of them again. The answer
-prints, as `examined`, how many candidates the run looked at, a second try counted with a
+prints, as `examined`, how many looks the run took, a second try counted with a
 first look, so that cost is in every report. With 30 kept children in front of two tasks, a
 run at a limit of 1 sends one listing, 31 purges and 30 reads, and at a limit of 100 one
-listing, 32 purges and 30 reads, which a case counts. A bound on what a run examines, with a
+listing, 32 purges and 30 reads, which a case counts. Second tries cost more than that, and
+their worst case is the square of the candidates. A unit kept by a held outcome or a wait
+is looked at again after every round in which any unit left, because the read of the
+barrier does not name the run that holds the outcome. In a chain of n units, each kept by
+the one listed after it, every round takes one unit and looks at all that are left: n(n+1)/2
+purges and n(n-1)/2 reads. A case counts 210 and 190 for 20 units, and the same shape
+measured over a port held in memory took 5,050 and 4,950 for 100 units and 20,100 and
+19,900 for 200. A bound on what a run examines, with a
 place to resume from, was built and taken out again, and BUILD.md records it as an option
 with what building it taught.
 
@@ -6706,7 +6713,11 @@ with what building it taught.
 reached its end: every candidate was examined, and no kept unit was owed another try. It is
 true when the limit stopped the run with a candidate unread or with a kept unit owed another
 try, and when it stopped at a failure. The same command line run again, from the oldest,
-then takes what the first left. So when a run ends with `finished: true` and `more: false`,
+then takes what the first left. A kept unit is looked at again when a unit that left could
+have made any one of its false conditions hold, whatever else keeps it, and the look reads
+its reasons afresh: a run that reached its end prints no reason it made untrue itself. A
+run its limit stopped prints each kept unit as of its last look, and says `more`. So when a
+run ends with `finished: true` and `more: false`,
 the same command line run again at once, on a database nothing else changed, purges nothing
 and lists the same units as kept for the same reasons. And a command line repeated until it
 says `more: false` leaves no unit the barrier would let go. Cases hold that for a child, the
@@ -7399,11 +7410,16 @@ maintainer approved the two contract changes this section states below on
   again when a unit that left the queue since could be what kept it. A unit
   leaves in three ways, and one place in the walk counts all three: the walk
   took it, it was gone when the walk looked, or its purge was sent and not
-  answered. Every condition that is false of the kept unit must be one a purge
-  can make hold, which B3, B4 and B5 are, and where its parent is what keeps
-  it, the task its key names must be one that left. That is repeated until a
-  round finds none, and a round is owed only after a unit left, so the rounds
-  end. A walk without `execute` deletes nothing and tries nothing again. One number bounds a walk: `limit`, the most units it
+  answered. One condition that is false of the kept unit must be one a purge
+  can make hold, which B3, B4 and B5 are, whatever else keeps the unit: the try
+  reads what keeps it afresh, so a walk that reached its end reports no reason
+  it made untrue itself. Where its parent is the one such condition, the task
+  its key names must be one that left, and where a held outcome or a wait is,
+  any unit that left will do, because the read does not name whose run holds
+  it. That is repeated until a round finds none, and a round is owed only after
+  a unit left, so the rounds end. Their worst case is the square of the
+  candidates, as section 3.11 states with its measurements. A walk without
+  `execute` deletes nothing and tries nothing again. One number bounds a walk: `limit`, the most units it
   takes. Nothing bounds the candidates it looks at but the queue, and `examined`
   says how many looks it took. `more` is false only when the walk reached its
   end: every candidate was looked at, and no kept unit was owed another try. A

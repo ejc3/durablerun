@@ -7433,11 +7433,14 @@ these three things; nothing else in the system does I/O, time, or randomness.
     so no cell ran a purge after a faulted purge. PR5.5b runs the second purge in a new
     actor and holds what it examines.
   - Option for a second try of only the units a take could have freed by a held outcome,
-    not built, with its trigger. A unit kept only by a held outcome or a wait is tried
-    again after any take at all, because the walk does not know whose outcome a run holds.
-    Measured over a port held in memory: 600 units whose outcome a standing run holds and
-    one free unit behind them cost one walk 7 listings, 1,201 purges and 1,200 reads of the
-    barrier, where 601 and 600 are needed. It sends more batches and takes nothing wrong.
+    not built, with its trigger. A unit kept by a held outcome or a wait is tried
+    again after any unit left at all, because the walk does not know whose outcome a run
+    holds. Measured over a port held in memory: 600 units whose outcome a standing run holds
+    and one free unit behind them cost one walk 7 listings, 1,201 purges and 1,200 reads of
+    the barrier, where 601 and 600 are needed. The worst case is the square of the
+    candidates: a chain of 200 units, each kept by the one listed after it, cost one walk
+    20,100 purges and 19,900 reads (PR5.5b measured it, and DESIGN.md section 3.11 states
+    it). It sends more batches and takes nothing wrong.
     Trigger: a run an operator reports as slow on a queue of units kept by a held outcome.
   - Option for text output that no value can forge a line of, not built, with its trigger.
     In text mode a string prints as it is, so a line break in a value an operator typed

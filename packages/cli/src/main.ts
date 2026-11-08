@@ -1202,10 +1202,14 @@ const sweep: Handler = async (context) => {
 /**
  * The batch a call of the retention port sends, by which a failure names the call it
  * stopped at. The command table declares each call the verb makes with its label, and this
- * reads that one declaration.
+ * reads that one declaration. A call the table does not declare has no second name here:
+ * it is a defect of the table, and the command ends as one.
  */
-const purgeLabel = (call: keyof CliRetention): string =>
-  COMMANDS.purge.ports.find((port) => port.call === `retention.${call}`)?.labels[0] ?? call
+const purgeLabel = (call: keyof CliRetention): string => {
+  const label = COMMANDS.purge.ports.find((port) => port.call === `retention.${call}`)?.labels[0]
+  if (label === undefined) throw new Error(`the command table declares no batch of ${call}`)
+  return label
+}
 
 /**
  * The refusal of a command that reads only the build's own schema version, or null at that
@@ -1246,9 +1250,11 @@ async function notAtTheBuildsVersion(
  *
  * One run is one pass from the oldest candidate. A pass takes what it frees: a unit kept
  * only by a unit the same run then purges, or lists as gone, is tried again and goes in
- * that run. `--limit` is the
+ * that run, and a unit something else keeps as well is read again, so a run that reached
+ * its end prints no reason it made untrue. `--limit` is the
  * most units a run takes, and its one bound: nothing bounds the candidates it examines but
- * the queue, and `examined` prints how many it looked at. `finished` says every call was
+ * the queue, nor its second tries, whose worst case is the square of the candidates, and
+ * `examined` prints how many looks it took. `finished` says every call was
  * answered. `more` is false only when the run reached its end: every candidate was
  * examined and no kept unit was owed another try. When the limit stopped it short, the
  * same command line run again takes what it left.
