@@ -22097,7 +22097,7 @@ VERDICTS["cli-a-read-by-key-says-its-task-is-gone"] = ExpectedVerdict(
 )
 
 # The one walk of a purge and what came with it (DESIGN.md §3.11 and §3.12): the pass and its
-# second tries, its two bounds and the place it stops, a unit in doubt, an outage with no
+# second tries, its limit and what it says of where it stopped, a unit in doubt, an outage with no
 # unit, a flag given twice, the frozen list of conditions, a control that holds nothing,
 # what a dry run lists, and the turn of the event loop a week asks for.
 MUTATION_SPECS.extend(
