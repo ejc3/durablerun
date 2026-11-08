@@ -1,7 +1,6 @@
 import {
   type Checkpoint,
   ChildAwaitRefusedError,
-  type ClaimedRun,
   EventTimeoutError,
   type EventWake,
   type FailedRollback,
@@ -102,6 +101,10 @@ function requireRoom(what: string, key: string, room: number): void {
  * pending beside another call has one, so a task that makes one call at a time stores none.
  */
 const ORDER_PREFIX = '$order:'
+
+/** What the serializer calls an order marker, and an await's memo, when it refuses one. */
+const ORDER_MARKER_LABEL = 'delivery order marker'
+const EVENT_MEMO_LABEL = 'event wake marker'
 
 /** The number an order marker's name carries, or undefined for a name that is not one. */
 function orderNumberOf(name: string): number | undefined {
@@ -290,6 +293,61 @@ function childTaskOf(value: unknown): ChildTask {
   throw new FatalTaskError('a child task is what ctx.spawn returned: { taskId, queue }')
 }
 
+/**
+ * The checkpoints a pass replays from, read with the answer of the wake its claim was handed
+ * stored among them (DESIGN.md §3.2). A wake is handed to one pass: the store clears it when
+ * that pass suspends, and an await that parks the run replaces it. Any flow of the task can
+ * end the pass that way, before the await that owns the wake has stored anything. So the
+ * answer is stored here, before the task function runs, and no way a pass ends comes first.
+ *
+ * It is stored as a result an earlier pass recorded: under the next number of the order, with
+ * its marker first, so this pass and every later one hand it to the task at the same place,
+ * after every result recorded before it and ahead of everything this pass produces. The
+ * context then has no wake to read. An await finds its memo, as a replay does.
+ *
+ * A wake whose answer is stored already is left alone: the run that follows a failed one is
+ * handed the wake again. A task that is rolling back stores nothing, because its forward
+ * phase is frozen (DESIGN.md §3.10).
+ */
+export async function replayCheckpoints(
+  store: SchedulerStore,
+  queue: string,
+  run: WorkerClaimedRun,
+): Promise<Checkpoint[]> {
+  const checkpoints = await store.getCheckpoints(queue, run.taskId, run.attempt)
+  const wake = run.wake
+  if (wake === undefined) return checkpoints
+  // The highest number any name carries, whatever it holds, so the marker replaces no row.
+  let highest = 0
+  for (let at = 0; at < checkpoints.length; at++) {
+    const name = checkpoints[at]?.checkpointName
+    if (name === wake.step || name === SAGA_PHASE_CHECKPOINT) return checkpoints
+    const seq = name === undefined ? undefined : orderNumberOf(name)
+    if (seq !== undefined && seq > highest) highest = seq
+  }
+  const put = async (checkpointName: string, label: string, raw: unknown): Promise<void> => {
+    const stateJson = serializeTaskValue(label, raw)
+    await store.setCheckpoint(
+      queue,
+      run.taskId,
+      run.runId,
+      run.claimToken,
+      checkpointName,
+      stateJson,
+      run.leaseSeconds,
+    )
+    checkpoints[checkpoints.length] = {
+      checkpointName,
+      stateJson,
+      ownerRunId: run.runId,
+      ownerAttempt: run.attempt,
+    }
+  }
+  await put(`${ORDER_PREFIX}${highest + 1}`, ORDER_MARKER_LABEL, wake.step)
+  await put(wake.step, EVENT_MEMO_LABEL, memoOfWake(wake))
+  return checkpoints
+}
+
 /** The reason the pass's heartbeat pump saw a refused beat, unset while every beat is held. */
 export interface LeaseEndLatch {
   reason: LeaseEnd | undefined
@@ -332,15 +390,6 @@ export class ReplayContext implements TaskContext {
   #sagaCauseJson: string | undefined
   /** A saga checkpoint that cannot be read. It reads the same on every pass, so it is permanent. */
   #sagaCorruption: { readonly stepKey: string; readonly message: string } | undefined
-  /**
-   * The claim's carried wake, held as the ONLY mutable reference to it —
-   * takeWake consumes it, and nothing else reads this.#run.wake. Consume-once
-   * is then structural, not a discipline: a taken wake is unreadable, so a
-   * second await of the same event name cannot re-see it (the stale-wake
-   * re-consumption that was the worst confirmed bug of the events review).
-   */
-  private pendingWake: ClaimedRun['wake']
-
   constructor(
     store: SchedulerStore,
     queue: string,
@@ -356,7 +405,6 @@ export class ReplayContext implements TaskContext {
     this.#leaseEnd = leaseEnd
     this.#controls = controls
     this.taskName = run.taskName
-    this.pendingWake = run.wake
     for (const cp of checkpoints) {
       taskMapSet(this.seen, cp.checkpointName, parseTaskValueJson(cp.stateJson))
       this.readSagaCheckpoint(cp.checkpointName, cp.stateJson)
@@ -459,7 +507,7 @@ export class ReplayContext implements TaskContext {
 
   /** The marker of a result: before the result is stored, so a result with a marker was never without one. */
   async #recordOrder(seq: number, key: string): Promise<void> {
-    await this.commitCheckpoint(`${ORDER_PREFIX}${seq}`, 'delivery order marker', key)
+    await this.commitCheckpoint(`${ORDER_PREFIX}${seq}`, ORDER_MARKER_LABEL, key)
   }
 
   /**
@@ -535,19 +583,6 @@ export class ReplayContext implements TaskContext {
 
   get attempt(): number {
     return this.#attempt
-  }
-
-  /**
-   * Consume the carried wake IFF it was registered by the await with this
-   * STEP key; unreadable afterward. Matching by step (unique per await),
-   * not by event name (shared across awaits of the same event), is what
-   * keeps one await from consuming another await's wake.
-   */
-  private takeWake(stepKey: string): ClaimedRun['wake'] {
-    if (this.pendingWake?.step !== stepKey) return undefined
-    const wake = this.pendingWake
-    this.pendingWake = undefined
-    return wake
   }
 
   /**
@@ -931,7 +966,7 @@ export class ReplayContext implements TaskContext {
     const timedOut: TimedOut = () => new EventTimeoutError(name)
     const span = this.#beginCall()
     try {
-      const settled = await this.settledAwait(span, timedOut, key)
+      const settled = await this.settledAwait(timedOut, key)
       if (settled !== undefined) return settled
       const outcome = await this.#storeCall(() =>
         this.#store.awaitEvent(
@@ -1030,7 +1065,7 @@ export class ReplayContext implements TaskContext {
     const timedOut: TimedOut = () => new TaskTimeoutError(taskId.value)
     const span = this.#beginCall()
     try {
-      const settled = await this.settledAwait(span, timedOut, key)
+      const settled = await this.settledAwait(timedOut, key)
       if (settled !== undefined) return decodeTaskOutcome(taskId.value, settled)
       const outcome = await this.#storeCall(() =>
         this.#store.awaitTaskDone(
@@ -1061,30 +1096,18 @@ export class ReplayContext implements TaskContext {
   }
 
   /**
-   * An await that needs no store call: its memo, or the wake this claim carried for
-   * it. An empty payload is still an answer, and only undefined means unsettled.
+   * An await that needs no store call: its memo. The wake a claim was handed is a memo by
+   * the time a pass begins (`replayCheckpoints`), stored under the step of the await that
+   * registered the wait, which no other await has, so one await never answers with
+   * another's wake. An empty payload is still an answer, and only undefined means unsettled.
    */
-  private async settledAwait(
-    span: CallSpan,
-    timedOut: TimedOut,
-    key: string,
-  ): Promise<string | undefined> {
+  private async settledAwait(timedOut: TimedOut, key: string): Promise<string | undefined> {
     if (taskMapHas(this.seen, key)) {
-      // A memo already covers THIS await (matched by its step key): retire
-      // its carried wake so it cannot be re-read; a wake for a different
-      // await (same event name, different step) is left untouched.
-      this.takeWake(key)
       if (taskMapHas(this.#orderNumbers, key)) await this.#turnOf(key)
       return eventMemoPayload(timedOut, taskMapGet(this.seen, key) as EventMemo)
     }
-    // Ahead of the carried wake: consuming one commits a memo, which is forward progress.
     this.refuseForwardProgress()
-    // A wake delivered with this claim resolves the await, consumed once:
-    // the run row's wake fields persist after delivery, so matching by the
-    // unique step key (not the shared event name) keeps a later same-name
-    // await from stealing this one's wake.
-    const wake = this.takeWake(key)
-    return wake ? this.commitEventMemo(span, timedOut, key, memoOfWake(wake)) : undefined
+    return undefined
   }
 
   /** What the store's await answered: the event's payload, or a run the batch already parked. */
@@ -1134,7 +1157,7 @@ export class ReplayContext implements TaskContext {
     key: string,
     memo: EventMemo,
   ): Promise<string> {
-    await this.#commitOrdered(span, key, 'event wake marker', memo)
+    await this.#commitOrdered(span, key, EVENT_MEMO_LABEL, memo)
     return eventMemoPayload(timedOut, memo)
   }
 
@@ -1162,8 +1185,13 @@ export class ReplayContext implements TaskContext {
     if (taskMapHas(this.seen, key)) return // the wake already happened: continue
     this.refuseForwardProgress()
     // The marker lands with the park, which ends the pass. What is recorded of a sleep is
-    // its place among the results before it, so its number is stored ahead of the park.
-    if (this.#overlapped(span)) await this.#recordOrder(this.#order.reserve(), key)
+    // its place among the results before it, so its number is stored ahead of the park. A
+    // sleep is beside a result that an earlier pass recorded and this pass has yet to hand
+    // over, whether or not that result's call has been made: the flow that is handed it
+    // goes on while this pass suspends, and what it stores must be read after this sleep.
+    if (this.#overlapped(span) || this.#order.owesRecorded) {
+      await this.#recordOrder(this.#order.reserve(), key)
+    }
     this.#controls.sleep(wake, {
       key,
       stateJson: serializeTaskValue('sleep marker', wake),

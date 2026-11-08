@@ -240,6 +240,13 @@ export class DeliveryOrder {
     for (let at = 0; at < idlers.length; at++) idlers[at]?.()
   }
 
+  /** Whether a result an earlier pass recorded has yet to be handed over or given up. */
+  get owesRecorded(): boolean {
+    this.advance()
+    const seq = this.#queue[this.#head]
+    return seq !== undefined && seq < this.#firstLive
+  }
+
   /** Whether a call waits for a number that is not its turn. */
   get stalled(): boolean {
     return this.#waitingCount > 0

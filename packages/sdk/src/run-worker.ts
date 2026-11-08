@@ -10,7 +10,12 @@ import {
   serializeTaskValue,
   snapshotTaskThrowable,
 } from '@durablerun/core'
-import { type LeaseEndLatch, ReplayContext, type TaskContext } from './context.js'
+import {
+  type LeaseEndLatch,
+  ReplayContext,
+  type TaskContext,
+  replayCheckpoints,
+} from './context.js'
 import { beatOrder, bindTurn, endedBy, openOrder, replaySettled } from './delivery-order.js'
 import {
   TaskAbortController,
@@ -122,10 +127,12 @@ function infrastructureOutcome(
  * 2. Activation is the gate: the per-claim compare-and-swap admits exactly
  *    one invocation per claim — a duplicate delivery, a superseded claim,
  *    or a swept lease all exit here having touched nothing.
- * 3. User code runs under a heartbeat pump that re-extends the lease at
+ * 3. The answer of a wake the claim was handed is stored before user code
+ *    runs (`replayCheckpoints`), so no way a pass ends can come before it.
+ * 4. User code runs under a heartbeat pump that re-extends the lease at
  *    half-lease cadence; a lost lease aborts the pass quietly (the store
  *    fences every write, so a zombie cannot commit anything anyway).
- * 4. Exactly one transition ends the pass: complete, reschedule (suspend),
+ * 5. Exactly one transition ends the pass: complete, reschedule (suspend),
  *    or fail — with the retry decision made by core over the USER attempt
  *    ordinal (infrastructure retries never consume the user's budget).
  */
@@ -218,9 +225,9 @@ export async function runClaimedRun(
   })()
 
   try {
-    let checkpoints: Awaited<ReturnType<SchedulerStore['getCheckpoints']>>
+    let checkpoints: Awaited<ReturnType<typeof replayCheckpoints>>
     try {
-      checkpoints = await store.getCheckpoints(queue, run.taskId, run.attempt)
+      checkpoints = await replayCheckpoints(store, queue, run)
     } catch (error) {
       return trustedStoreOutcome(error)
     }
