@@ -198,6 +198,44 @@ const SIZE_VERDICTS: Readonly<Record<string, string>> = {
  * beside an await of the same child, what the ports answer of a unit that is gone, what
  * the port refuses, and the purge beside the rest of the engine.
  */
+
+/** A policy that names a window for every state, the failed one too. */
+const EVERY_STATE = { completedSeconds: 3_600, cancelledSeconds: 3_600, failedSeconds: 3_600 }
+
+/** One well-formed call of each method of the port, holding every member an argument may hold. */
+const WELL_FORMED: Readonly<Record<RetentionMethod, () => unknown[]>> = {
+  purgeCandidates: () => [
+    'q',
+    { ...EVERY_STATE },
+    { limit: 1, after: { endedAtMs: 0, taskId: 't' } },
+  ],
+  purgeUnit: () => ['q', { taskId: 't', idempotencyKey: 'k' }, { ...EVERY_STATE }],
+  purgeAdmission: () => ['q', { taskId: 't', idempotencyKey: 'k' }, { ...EVERY_STATE }],
+}
+
+/** Every member of an argument, and of an object a member holds, by its path. */
+const membersOf = (value: unknown, path: readonly string[]): string[][] =>
+  value !== null && typeof value === 'object'
+    ? Object.entries(value).flatMap(([key, inner]) => [
+        [...path, key],
+        ...membersOf(inner, [...path, key]),
+      ])
+    : []
+
+/** The path of every member the well-formed call of a method holds, from the argument's index. */
+const memberPaths = (method: RetentionMethod): string[][] =>
+  WELL_FORMED[method]().flatMap((argument, index) => membersOf(argument, [String(index)]))
+
+/** The object that holds the member a path leads to, and the member's name. */
+function memberAt(
+  args: unknown[],
+  path: readonly string[],
+): { holder: Record<string, unknown>; key: string } {
+  let holder = args as unknown as Record<string, unknown>
+  for (const step of path.slice(0, -1)) holder = holder[step] as Record<string, unknown>
+  return { holder, key: String(path[path.length - 1]) }
+}
+
 export function purgeConformance(dialect: string, makeFixture: StoreFixtureFactory): void {
   describe(`the barrier grid [${dialect}]`, () => {
     it('has 780 cells, of which the model lets 136 go', () => {
@@ -678,29 +716,6 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
           },
         }
         const retention = f.retentionOver(recording)
-        // One well-formed call of each method, holding every member an argument may hold.
-        const everyState = {
-          completedSeconds: 3_600,
-          cancelledSeconds: 3_600,
-          failedSeconds: 3_600,
-        }
-        const wellFormed: Readonly<Record<RetentionMethod, () => unknown[]>> = {
-          purgeCandidates: () => [
-            'q',
-            { ...everyState },
-            { limit: 1, after: { endedAtMs: 0, taskId: 't' } },
-          ],
-          purgeUnit: () => ['q', { taskId: 't', idempotencyKey: 'k' }, { ...everyState }],
-          purgeAdmission: () => ['q', { taskId: 't', idempotencyKey: 'k' }, { ...everyState }],
-        }
-        /** Every member of an argument, and of an object a member holds, by its path. */
-        const membersOf = (value: unknown, path: readonly string[]): string[][] =>
-          value !== null && typeof value === 'object'
-            ? Object.entries(value).flatMap(([key, inner]) => [
-                [...path, key],
-                ...membersOf(inner, [...path, key]),
-              ])
-            : []
         /** Whether the table of the port's strings names the place a path leads to. */
         const namedAt = (method: RetentionMethod, path: readonly string[]): boolean => {
           const passed = (spec: unknown): unknown =>
@@ -722,14 +737,9 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
         let named = 0
         for (const method of RETENTION_METHODS) {
           const call = retention[method] as (...made: unknown[]) => Promise<unknown>
-          const paths = wellFormed[method]().flatMap((argument, index) =>
-            membersOf(argument, [String(index)]),
-          )
-          for (const path of paths) {
-            const args = wellFormed[method]()
-            let holder = args as unknown as Record<string, unknown>
-            for (const step of path.slice(0, -1)) holder = holder[step] as Record<string, unknown>
-            const key = String(path[path.length - 1])
+          for (const path of memberPaths(method)) {
+            const args = WELL_FORMED[method]()
+            const { holder, key } = memberAt(args, path)
             const first = holder[key]
             const isNamed = namedAt(method, path)
             if (isNamed) named += 1
@@ -816,6 +826,70 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
         // The cap itself is taken, in one batch.
         await retention.purgeCandidates('q', CONTEST_POLICY, { limit: 1_000 })
         expect(recorder.batches.map((batch) => batch.label)).toEqual(['purge-candidates'])
+      })
+    })
+
+    it('refuses an object where a member is a number or a string by the kind that member is refused with, for every member the port reads, and sends nothing', async () => {
+      await withFixture(makeFixture, 'retention-object-members', async (f) => {
+        const recorder = new RecordingExecutor(f.raw)
+        const retention = f.retentionOver(recorder)
+        // Objects a caller can hand where a number or a string stands: a plain one, a boxed
+        // number, a date, an object with a member, and one with no prototype.
+        const objects: Readonly<Record<string, () => unknown>> = {
+          'an empty object': () => ({}),
+          'a boxed 5': () => new Number(5),
+          'a boxed 3600': () => new Number(3_600),
+          'a date': () => new Date(0),
+          'an object with a member': () => ({ seconds: 7_200 }),
+          'an object with no prototype': () => Object.create(null),
+        }
+        /**
+         * The kind DESIGN.md section 3.12 names for a member that is not what it must be: a
+         * window of the policy and the instant of a cursor are a port's refusal, the limit
+         * is a number out of range, and a string the port keeps is an invalid argument, as
+         * a cursor is that holds no such string.
+         */
+        const kindAt = (path: readonly string[]): string => {
+          const member = path[path.length - 1]
+          if (member === 'limit') return 'RangeError'
+          if (member === 'endedAtMs' || String(member).endsWith('Seconds'))
+            return 'PortRefusalError'
+          return 'InvalidDurableStringError'
+        }
+        const kindOf = (error: unknown): string =>
+          error instanceof InvalidDurableStringError
+            ? 'InvalidDurableStringError'
+            : error instanceof PortRefusalError
+              ? 'PortRefusalError'
+              : error instanceof RangeError
+                ? 'RangeError'
+                : `another kind: ${String(error)}`
+        const otherwise: string[] = []
+        let asked = 0
+        for (const method of RETENTION_METHODS) {
+          const call = retention[method] as (...made: unknown[]) => Promise<unknown>
+          for (const path of memberPaths(method)) {
+            for (const [what, made] of Object.entries(objects)) {
+              const args = WELL_FORMED[method]()
+              const { holder, key } = memberAt(args, path)
+              holder[key] = made()
+              asked += 1
+              const answered = await call(...args).then(() => 'taken', kindOf)
+              if (answered !== kindAt(path)) {
+                otherwise.push(`${method}[${path.join('.')}] as ${what}: ${answered}`)
+              }
+            }
+          }
+        }
+        expect(
+          { otherwise, asked, sent: recorder.batches.map((batch) => batch.label) },
+          'mutation-verdict:behavior:retention-port-refuses-an-object-by-its-members-kind',
+        ).toEqual({
+          otherwise: [],
+          // Seven members of a listing and five of each of the other two calls, six objects each.
+          asked: 17 * Object.keys(objects).length,
+          sent: [],
+        })
       })
     })
 
