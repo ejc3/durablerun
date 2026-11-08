@@ -435,15 +435,15 @@ else
   # The retryTask revival scopes and the wake scope run at their own small
   # constants on thirds of safety's freed share, so the shares still add up to
   # the budget and the other scopes keep MaxRetries 0 and MaxHops 1.
-  retry_heap=$((safety_heap / 3))
-  retry_workers=$((safety_workers / 3)); [[ "$retry_workers" -lt 2 ]] && retry_workers=2
-  tlc "$retry_heap" "$retry_workers" -metadir "$STATES/retry" \
+  scope_heap=$((safety_heap / 3))
+  scope_workers=$((safety_workers / 3)); [[ "$scope_workers" -lt 2 ]] && scope_workers=2
+  tlc "$scope_heap" "$scope_workers" -metadir "$STATES/retry" \
     -config SchedulerRetry.cfg Scheduler.tla >"$STATES/retry.log" 2>&1 &
   retry_pid=$!
-  tlc "$retry_heap" "$retry_workers" -metadir "$STATES/retry-infra" \
+  tlc "$scope_heap" "$scope_workers" -metadir "$STATES/retry-infra" \
     -config SchedulerRetryInfra.cfg Scheduler.tla >"$STATES/retry-infra.log" 2>&1 &
   retry_infra_pid=$!
-  tlc "$retry_heap" "$retry_workers" -metadir "$STATES/wake" \
+  tlc "$scope_heap" "$scope_workers" -metadir "$STATES/wake" \
     -config SchedulerWake.cfg Scheduler.tla >"$STATES/wake.log" 2>&1 &
   wake_pid=$!
   for g in 1 2 3 4 5; do

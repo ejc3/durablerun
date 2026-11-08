@@ -3647,9 +3647,12 @@ export function schedulerConformance(dialect: string, makeFixture: StoreFixtureF
       // transition that ends that worker's pass without failing consumes the wake, so no
       // later claim presents it again. A launch deferral ends no pass, and keeps it.
       describe('a wake is consumed by the transition that ends the pass it was handed to', () => {
+        const PAYLOAD_WAKE = { event: 'go', step: 'step', payloadJson: '{"n":1}' }
         const WAKES = {
-          'an emitted payload': { event: 'go', step: 'step', payloadJson: '{"n":1}' },
+          'an emitted payload': PAYLOAD_WAKE,
           'a timeout': { event: 'go', step: 'step', timedOut: true },
+          // The worker that was handed the payload failed, and its successor carries it.
+          'a payload a successor carried': PAYLOAD_WAKE,
         } as const
         type WakeKind = keyof typeof WAKES
         const NO_WAKE = { wake_event: null, event_payload: null, wake_step: null }
@@ -3676,7 +3679,15 @@ export function schedulerConformance(dialect: string, makeFixture: StoreFixtureF
           else await f.store.emitEvent(queue, 'go', '{"n":1}')
           const woken = await claimOne(f.store, queue, `wake-${queue}`)
           expect(woken.wake, `${queue}: the claim hands the wake`).toEqual(WAKES[kind])
-          return woken
+          if (kind !== 'a payload a successor carried') return woken
+          const failing = await activated(queue, woken)
+          await f.store.fail(queue, failing.runId, failing.claimToken, '{"name":"Boom"}', {
+            delaySeconds: 0,
+          })
+          const successor = await claimOne(f.store, queue, `carry-${queue}`)
+          expect(successor.runId, `${queue}: a successor is claimed`).not.toBe(woken.runId)
+          expect(successor.wake, `${queue}: the successor carries the wake`).toEqual(WAKES[kind])
+          return successor
         }
 
         async function activated(queue: string, run: ClaimedRun): Promise<ClaimedRun> {
