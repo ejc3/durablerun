@@ -7442,16 +7442,18 @@ these three things; nothing else in the system does I/O, time, or randomness.
     20,100 purges and 19,900 reads (PR5.5b measured it, and DESIGN.md section 3.11 states
     it). It sends more batches and takes nothing wrong.
     Trigger: a run an operator reports as slow on a queue of units kept by a held outcome.
-  - Option for text output that no value can forge a line of, not built, with its trigger.
-    In text mode a string prints as it is, so a line break in a value an operator typed
-    writes lines of the report: `sizes --queue` with a queue name of three lines prints
-    `finished: true` and `more: false` as lines of their own, and `inspect` of a task id
-    with a line break prints its second line as a field, on stderr. `--json` is not
-    affected. The cursor of `purge --after` was a third such value, and went with the flag.
-    Escaping in the one text printer is not a few lines, because the message of a usage
-    error carries a line break by design and prints through it. Trigger: a text report
-    that a program reads, or a value that reaches a report from anyone but the operator
-    who typed the command line.
+  - Text output that no value can forge a line of was an option here, with its trigger.
+    PR5.5b built it. In text mode a string printed as it is, so a line break in a value
+    an operator typed wrote lines of the report: `sizes --queue` with a queue name of
+    three lines printed `finished: true` and `more: false` as lines of their own, and
+    `inspect` of a task id with a line break printed its second line as a field, on
+    stderr. `--json` was not affected. The cursor of `purge --after` was a third such
+    value, and went with the flag. `purge --queue` was a fourth, which this pull request
+    added with the verb and which stayed: this entry did not name it. Escaping in the one
+    text printer was not a few lines, because the message of a usage error carried a line
+    break by design and printed through it. The trigger was a text report that a program
+    reads, or a value that reaches a report from anyone but the operator who typed the
+    command line.
   - The case of a week's turns runs a control week of its own on each dialect, because a
     control is shared within one test file and the case is in a file of its own, where it
     runs on every selected dialect. Its one test took 8.3 seconds on libSQL, 14.6 on

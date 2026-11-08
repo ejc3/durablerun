@@ -7079,6 +7079,20 @@ one JSON document on stdout, with every object's keys in code point order (each 
 ASCII name, so a plain sort gives it), which is the same on every dialect apart from the
 object under `dialect`: the URL scheme and the store's schema window.
 
+In human text no value writes a line of the report. One function writes every line
+(`humanText`), and what a line holds of a name or a value goes through one escape there
+(`oneLine`): each control character, and each line or paragraph separator, prints as `\u`
+and its four hex digits. That holds whoever typed or stored the value: a queue name, a task
+id, a refusal that quotes its argument, a text printed with `--reveal`. So a queue named
+with a line feed and `finished: true` after it prints as one `queue:` line, and the only
+line breaks in the text are the ones between fields. A backslash prints as itself, so an
+escape and the same six characters typed read alike in text, and `--json` is the form that
+tells them apart. No message carries a line break of its own: the usage line of a command
+line the parser refuses is a field beside the message, `error.usage`, in text and in
+`--json`. A case types a value of that kind into every argument of every line of the
+redaction sweep, for every command, and requires one line a field and the queue printed
+back whole by every command that takes one.
+
 In human text one rule decides the stream. An answer prints on stdout when the command exits
 0. An answer its handler marks as the snapshot the command exists to print also prints on
 stdout, whatever the command exits with, so the exit code alone tells a script how it ended.

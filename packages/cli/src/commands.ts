@@ -752,9 +752,19 @@ export function usage(spec: CommandSpec): string {
   return parts.join(' ')
 }
 
-/** A command line the table does not accept. Nothing was opened. */
+/**
+ * A command line the table does not accept. Nothing was opened. `usage` is the usage line
+ * of the command that was named, and it is a field of its own: no message carries a line
+ * break, so the text printer can escape every one a value holds.
+ */
 export class UsageError extends Error {
   override readonly name = 'UsageError'
+  constructor(
+    message: string,
+    readonly usage?: string,
+  ) {
+    super(message)
+  }
 }
 
 export interface Invocation {
@@ -790,9 +800,7 @@ export function parseInvocation(argv: readonly string[]): Invocation {
       tokens: true,
     })
   } catch (error) {
-    throw new UsageError(
-      `${error instanceof Error ? error.message : String(error)}\nusage: ${usage(spec)}`,
-    )
+    throw new UsageError(error instanceof Error ? error.message : String(error), usage(spec))
   }
   // A flag given twice is refused, whatever its values: the parser would keep the last, and
   // a command line that names a window as a hundred years and then as an hour is not one
@@ -802,7 +810,8 @@ export function parseInvocation(argv: readonly string[]): Invocation {
     if (token.kind !== 'option') continue
     if (given.has(token.name)) {
       throw new UsageError(
-        `--${token.name} is given twice: a command line names each flag once\nusage: ${usage(spec)}`,
+        `--${token.name} is given twice: a command line names each flag once`,
+        usage(spec),
       )
     }
     given.add(token.name)
@@ -814,8 +823,9 @@ export function parseInvocation(argv: readonly string[]): Invocation {
   if (parsed.positionals.length !== taken.length) {
     throw new UsageError(
       instead === undefined
-        ? `${word} takes ${spec.positionals.length} argument(s), got ${parsed.positionals.length}\nusage: ${usage(spec)}`
-        : `${word} takes <${instead.positional}> or --${instead.flag}, one of them and not both\nusage: ${usage(spec)}`,
+        ? `${word} takes ${spec.positionals.length} argument(s), got ${parsed.positionals.length}`
+        : `${word} takes <${instead.positional}> or --${instead.flag}, one of them and not both`,
+      usage(spec),
     )
   }
   const args = Object.fromEntries(
@@ -829,7 +839,7 @@ export function parseInvocation(argv: readonly string[]): Invocation {
       if (typeof value === 'string') strings[name] = value
       else if (flag.required === true) {
         const hint = flag.missing === undefined ? '' : `. ${flag.missing}`
-        throw new UsageError(`${word} requires --${name}${hint}\nusage: ${usage(spec)}`)
+        throw new UsageError(`${word} requires --${name}${hint}`, usage(spec))
       }
     } else {
       booleans[name] = value === true

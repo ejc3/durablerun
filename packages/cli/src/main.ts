@@ -171,9 +171,10 @@ export async function main(
   } catch (error) {
     if (!(error instanceof UsageError)) throw error
     const verb = argv[0]
+    const { message, usage } = error
     return emit(io, argv.includes('--json'), verb ?? null, undefined, {
       exit: 'usage',
-      view: { error: { kind: 'usage', message: error.message } },
+      view: { error: { kind: 'usage', message, ...(usage === undefined ? {} : { usage }) } },
     })
   }
   const { spec } = invocation

@@ -160,7 +160,7 @@ Deferred (recorded in BUILD.md):
 
 - A bound on the candidates one run examines, with a place to resume from. Its trigger is a queue on which `purge` reports more kept units than purged ones on two runs in a row, or a run an operator reports as slow for that reason. The record says what the next builder must close. Deferral is acceptable because no line of the exit test asks for it and the cost is printed in every report.
 - A second try of only the units a take could have freed by a held outcome. It sends more batches and takes nothing wrong.
-- Text output that no value can forge a line of. The class is older than this pull request, `--json` is not affected, and the one instance this pull request added is gone.
+- Text output that no value can forge a line of. The class is older than this pull request and `--json` is not affected. The cursor was not the one instance this pull request added, as this line said: `purge` also prints its `--queue` back as typed, as every command that takes a queue did, and that stayed. PR5.5b closes the class in the one text printer.
 - A read of the test clock's flag alone, and the shared control of the turns case, each a cost with a measurement beside it.
 - The count of periods of PR5.4 must read a unit printed under `outcomeNotKnown`. The entry for PR5.4 holds that.
 

@@ -104,31 +104,53 @@ function isUserValue(value: unknown): value is UserValue {
   )
 }
 
+/** A control character, or a separator that a terminal breaks a line at. */
+const BREAKS_OR_CONTROLS = /[\p{Cc}\p{Zl}\p{Zp}]/gu
+
+/**
+ * A text as it prints inside one line: each control character and each line or paragraph
+ * separator as `\u` and its four hex digits, so that nothing in the text ends the line or
+ * moves the cursor. A backslash prints as itself, so an escape that prints and the same six
+ * characters typed read alike: `--json` is the form that tells them apart.
+ */
+export function oneLine(text: string): string {
+  return text.replace(
+    BREAKS_OR_CONTROLS,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
+}
+
 /**
  * The same document as text, one `name: value` line for each field, indented under the
  * object it belongs to. A user's value prints as its text when it was revealed, and as its
  * length and sha256 when it was not.
+ *
+ * A line is written in one place, and what it holds of a name or a value goes through
+ * `oneLine` there. So no value can write a line of the report, whoever typed or stored it:
+ * a queue name, a task id, a refusal that quotes its argument, a revealed text. The only
+ * line breaks in the text are the ones between fields.
  */
 export function humanText(value: Record<string, unknown>): string {
   const lines: string[] = []
+  const line = (indent: string, name: string, shown?: string): void => {
+    lines.push(`${indent}${oneLine(name)}:${shown === undefined ? '' : ` ${oneLine(shown)}`}`)
+  }
   const walk = (entry: unknown, name: string, indent: string): void => {
     if (isUserValue(entry)) {
-      lines.push(
-        `${indent}${name}: ${entry.text ?? `<${entry.bytes} bytes, sha256 ${entry.sha256}>`}`,
-      )
+      line(indent, name, entry.text ?? `<${entry.bytes} bytes, sha256 ${entry.sha256}>`)
     } else if (Array.isArray(entry) && entry.every((item) => typeof item !== 'object')) {
-      lines.push(`${indent}${name}: ${entry.length === 0 ? '(none)' : entry.join(', ')}`)
+      line(indent, name, entry.length === 0 ? '(none)' : entry.join(', '))
     } else if (Array.isArray(entry)) {
-      lines.push(`${indent}${name}:`)
+      line(indent, name)
       entry.forEach((item, index) => walk(item, `[${index}]`, `${indent}  `))
     } else if (entry !== null && typeof entry === 'object') {
-      lines.push(`${indent}${name}:`)
+      line(indent, name)
       for (const key of Object.keys(entry).sort()) {
         const inner = (entry as Record<string, unknown>)[key]
         if (inner !== undefined) walk(inner, key, `${indent}  `)
       }
     } else {
-      lines.push(`${indent}${name}: ${String(entry)}`)
+      line(indent, name, String(entry))
     }
   }
   for (const key of Object.keys(value).sort()) {
