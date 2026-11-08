@@ -7387,7 +7387,8 @@ maintainer approved the two contract changes this section states below on
   and deletes any row with a statement of its own, so it is outside what the
   barrier holds. A case in core holds that, of everything retention's
   four modules export, the entry exports the factory, the walk and the size of
-  the walk's page, and nothing else. A case on libSQL
+  the walk's page, and nothing else, a function or an object under another
+  name included. A case on libSQL
   holds the state that showed the gap: a child that completed a moment ago
   under a parent that is still running, which nothing the entry exports can
   delete.
@@ -7427,11 +7428,19 @@ maintainer approved the two contract changes this section states below on
   condition a second time, from the model. The port takes one
   reading of every argument before anything else. An object is read member by
   member, each of its own members once, into a frozen copy, and an object a
-  member holds is read the same way. The check of strings and the method both
-  read that copy, so what the check read is what a batch binds, for the unit,
-  the cursor, the options and the policy, and for a member any of them gains.
+  member holds is read the same way. The reading stops there, two objects
+  deep, which is as deep as the port's arguments go: the options and the
+  cursor they hold. What a member of the second object holds is passed on as
+  it is, and so is an array at any depth. The port reads no member that deep
+  and no member of an array, so the check of strings and the method both read
+  the copy, and what the check read is what a batch binds, for the unit, the
+  cursor, the options and the policy, and for a member any of them gains. A
+  method that came to read a third object or an array would read the caller's
+  own, and the depth is kept by hand.
   A member an argument only inherits is not read, and is as one left out. Every
-  method then checks its strings as every store method does. Each refusal is
+  method then checks its strings as every store method does, and that check
+  refuses the options of a listing that were left out by the refusal it gives
+  options that are no object. Each refusal is
   thrown before anything is sent, and is one of three kinds. A string no store
   keeps, and a unit, a cursor or the options of a listing that must be an
   object and is not, the options left out included, is an

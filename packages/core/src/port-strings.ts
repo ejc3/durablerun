@@ -266,7 +266,18 @@ export function requirePortString(name: PortStringName, raw: unknown): void {
   if (rule === 'identifier') requireIdentifiersFit({ [name]: raw })
 }
 
-/** `where` is the place in the call, as a refusal shows it: `spawn[3].childOf`. */
+/**
+ * The one refusal of a value that is no object where the port takes an object: null, an
+ * array and every value of another kind. `where` is the place in the call, as the refusal
+ * shows it: `spawn[3].childOf`.
+ */
+function requireObject(where: string, value: unknown): asserts value is object {
+  if (typeof value !== 'object' || value === null || isArray(value)) {
+    throw new InvalidDurableStringError(`${where} must be an object`)
+  }
+}
+
+/** `where` is the place in the call, as a refusal shows it. */
 function requireNamed(named: NamedStrings | undefined, value: unknown, where: string): void {
   if (named === null || named === undefined) return
   if (typeof named !== 'string' && hasOwn(named, '?')) {
@@ -285,9 +296,7 @@ function requireNamed(named: NamedStrings | undefined, value: unknown, where: st
   // An options object. One that is passed is an object: null, an array and every other
   // value are refused. Read as an object such a value has no member, so whatever may be
   // left out would seem to have been, and the entry would go on as if `{}` had been passed.
-  if (value !== undefined && (typeof value !== 'object' || value === null || isArray(value))) {
-    throw new InvalidDurableStringError(`${where} must be an object`)
-  }
+  if (value !== undefined) requireObject(where, value)
   // One the port requires that was left out has every string in it left out.
   const properties = objectKeys(named)
   for (let index = 0; index < properties.length; index++) {
@@ -333,9 +342,7 @@ function requireSwitches(
   value: unknown,
 ): void {
   if (value === undefined) return
-  if (typeof value !== 'object' || value === null || isArray(value)) {
-    throw new InvalidDurableStringError(`${where} must be an object`)
-  }
+  requireObject(where, value)
   const names = objectKeys(switches)
   for (let index = 0; index < names.length; index++) {
     const name = names[index]
@@ -427,9 +434,14 @@ export const RETENTION_METHODS: readonly RetentionMethod[] = freeze(
  * The one check of the strings a call of the retention port carries, as
  * `requirePortStrings` is of a store call's. Core's implementation of the port puts it in
  * front of every method.
+ *
+ * The options of a listing may not be left out: they hold its limit, which is no string,
+ * so the table cannot require them. They are required here, by the refusal the table's
+ * walk gives options that are no object, so a caller meets one refusal for both.
  */
 export function requireRetentionStrings(method: RetentionMethod, args: readonly unknown[]): void {
   requireArguments(RETENTION_STRINGS[method], method, args)
+  if (method === 'purgeCandidates') requireObject('purgeCandidates[2]', args[2])
 }
 
 /** Every method the table names, which is every method of the port. */
