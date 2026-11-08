@@ -1984,9 +1984,10 @@ Every code path that makes work runnable **commits first, then pings**:
   wake binds to the exact await that requested it. The SDK matches a carried
   wake by `wake_step` (unique per await), never by the event name (shared across
   a task's awaits of the same event), so one await can never consume another's
-  wake. `wake_step` travels with the wake through every transition
-  (suspend/reschedule consume or preserve it as a unit; failure and
-  claim-timeout successors carry it forward).
+  wake. `wake_step` travels with the wake through every transition:
+  `complete`, `reschedule` and `suspendRun` consume the three columns as a
+  unit, `deferLaunch` preserves them, and a failure, claim-timeout or revival
+  successor carries them forward (the event-wake disposition of §3.4).
 - Hook/webhook arrivals (HTTP routes) → same.
 - Worker suspending or finishing with any future work created (its own sleep, a
   scheduled retry, remaining backlog) → ping, unconditionally (§3.2).
@@ -3617,10 +3618,18 @@ own condition.
 
 **Event-wake disposition:** a carried wake (`wake_event`/`event_payload`) is
 CONSUMED by the transition that ends the attempt that processed it
-(`complete` and `reschedule`); it is CARRIED to
+(`complete`, and `reschedule` and `suspendRun`, which share one
+compare-and-set); it is CARRIED to
 failure successors (`fail` retry, sweep claim-timeout — §3.8.2, the attempt
 never processed it); it is PRESERVED by the rolling-deploy deferral (`deferLaunch`, §3.2: a worker
 that cannot dispatch the task consumes nothing).
+The claim after a consuming transition hands its worker no wake. The store
+clears the columns whether or not the worker recorded the wake's answer, so
+the answer must be a checkpoint before the pass that was handed the wake
+suspends or completes. `specs/Scheduler.tla` states the disposition as the
+action properties `WakeConsumedByItsPass` and `PayloadAuthority`, and the
+conformance cases under "a wake is consumed by the transition that ends the
+pass it was handed to" hold it on every dialect.
 
 **Structural enforcement (the mechanisms behind the rules).** The contract
 rules above started as review checklist items; each now has a mechanism
