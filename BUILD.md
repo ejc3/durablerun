@@ -76,8 +76,11 @@ and 44 cite the four, lines 38 and 39 for each dialect, and DESIGN.md section
 3.12 says the fifth holds on every selected dialect. CI's verify job ran them
 on libSQL and PostgreSQL, and no job ran them on MySQL, where they passed on
 2026-11-08 before the change. The job's list is written by hand, so a case of
-`enrollment.test.ts` now finds every test file that runs once for each
-selected dialect, by what it imports, and requires the list to hold it. No
+`enrollment.test.ts` now finds the test files that take the selection of
+dialects, by what each imports or reads of the selection's variable, and
+requires the job that runs the script to be handed each. It finds no file
+that reaches the selection only through a helper of another file, which the
+options below record. No
 milestone is
 current: the maintainer has named none. The maintainer's live week on the
 deployed alpha is receipt M1, outside the numbered lines. It is NOT MET, as its
@@ -1194,13 +1197,20 @@ difference between a model and the code that PR5.5 found and did not change.
   code, which PR5.5 does not change. Trigger: the next change to the messages
   of those commands.
 - Holding the MySQL job's list to the files a job runs. The case PR5.5 added
-  to `enrollment.test.ts` reads the import statements of each test file and
-  the list in `dialect-conformance.sh`. The property is which test files run
-  their cases for a dialect, and which of them a job runs. The case finds no
-  file that reaches the selection through a namespace import or a helper, and
-  none that reads the variable through a bracket. Trigger: a test file that
-  runs once for each dialect found outside the MySQL job while the case
-  passes.
+  to `enrollment.test.ts` read the import statements of each test file with a
+  regular expression, and the list in `dialect-conformance.sh`. PR5.5b reads
+  each file's syntax tree instead (`per-dialect-files.ts`): a named import, a
+  namespace import whose member is read, a dynamic import, and a read of the
+  selection's variable with a dot, a bracket or a destructuring, and no
+  comment or string. It reads from the workflow which jobs run the script, and
+  a file is run when each of those jobs is handed it. Cases hold each shape
+  of the reader, and a registered mutation holds each condition of the case.
+  The property is which test files run their cases for a dialect, and which
+  of them a job runs. What is still not held: a file that reaches the
+  selection only through a helper of another file, as a function of a shared
+  module that reads the selection for it, and a job that is handed a path and
+  runs none of its tests. Trigger: a test file that runs once for each dialect
+  found outside the MySQL job while the case passes.
 - `specs/Scheduler.tla` and what a sleep's suspension leaves on a run. The
   model's `SleepSuspend` leaves `wakeEvent` and `runPayload` unchanged, and
   its comments say the implementation clears neither. The code clears them:

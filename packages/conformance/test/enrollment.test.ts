@@ -1,10 +1,12 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { parse as parseYaml } from 'yaml'
 import type { StoreFixtureFactory } from '../src/fixture.js'
 import * as conformance from '../src/index.js'
 import { bindStoreConformanceSurfaces, storeConformance } from '../src/store-conformance.js'
 import { DIALECT_FIXTURES } from './dialect-fixtures.js'
+import { selectsADialect } from './per-dialect-files.js'
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 const REGISTRY = `${ROOT}/packages/conformance/test/dialect-fixtures.ts`
@@ -109,27 +111,38 @@ describe('a dialect with a CI job of its own runs every test file that runs once
   // runs packages/conformance/bin/dialect-conformance.sh, which hands vitest a list of
   // paths. A test file that runs its cases once for each selected dialect and is not on
   // that list runs on that dialect in no job, while its record says "on each dialect". The
-  // list is written by hand. So this case finds those files by what they import, and
-  // requires each to be a path the script runs or to be named below with the reason it is
-  // left out. It holds no file that reaches a dialect another way.
-  const SCRIPT = `${ROOT}/packages/conformance/bin/dialect-conformance.sh`
-  /** What a test file imports to run once for each selected dialect. */
-  const SELECTS = [
-    'SELECTED_DIALECT_FIXTURES',
-    'selectedDialects',
-    'SELECTED',
-    'parseDialectSelection',
-  ]
-  /** The variable those read. A test file that reads it takes the selection itself. */
-  const READS_THE_SELECTION = /process\.env\.DURABLERUN_CONFORMANCE_DIALECTS/
+  // list is written by hand. So this case finds those files by what they import, read from
+  // each file's syntax tree (per-dialect-files.ts), and requires each to be a path the
+  // script's job hands vitest, or to be named below with the reason it is left out. It
+  // holds no file that reaches a dialect another way.
+  const SCRIPT = 'packages/conformance/bin/dialect-conformance.sh'
+  const WORKFLOW = '.github/workflows/ci.yml'
   /** The test files that select and that the script leaves out, each with its reason. */
   const LEFT_OUT: Readonly<Record<string, string>> = {
     'packages/conformance/test/dialect-selection.test.ts':
       'it calls the parser of the selection with lists of its own, and opens no store',
   }
 
-  /** The paths the script hands vitest, with `$dialect` as the script writes it. */
-  const listedPaths = (script: string): string[] => {
+  /** The dialects CI runs the script for: each `run` of the workflow that names the script. */
+  const scriptDialects = (workflow: string): string[] => {
+    const { jobs } = parseYaml(workflow) as {
+      jobs: Record<string, { steps?: { run?: unknown }[] }>
+    }
+    return Object.values(jobs)
+      .flatMap((job) => job.steps ?? [])
+      .flatMap((step) => (typeof step.run === 'string' ? step.run : []))
+      .flatMap((run) =>
+        [...run.matchAll(/dialect-conformance\.sh\s+([a-z0-9]+)/g)].map(
+          ([, dialect]) => dialect ?? '',
+        ),
+      )
+  }
+  /**
+   * The paths the script hands vitest for one dialect. This is the one place the script's
+   * `$dialect` is expanded: `packages/store-$dialect/test` is a store's own tests, for that
+   * store's dialect alone.
+   */
+  const listedFor = (script: string, dialect: string): string[] => {
     const lines = script.split('\n')
     const run = lines.findIndex((line) => line.includes('pnpm exec vitest run'))
     const paths: string[] = []
@@ -139,29 +152,10 @@ describe('a dialect with a CI job of its own runs every test file that runs once
         .replace(/\s*\\$/, '')
         .replace(/^"|"$/g, '')
       if (path.startsWith('--')) break
-      paths.push(path)
+      paths.push(path.replaceAll('$dialect', dialect))
     }
     return paths
   }
-  /**
-   * The names a source imports inside braces, without `type` and without what each is
-   * renamed to. A comment inside the braces is taken out, so it hides no name, and a
-   * default import may stand before the braces.
-   */
-  const importedNames = (source: string): string[] =>
-    [...source.matchAll(/import\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from/g)].flatMap(
-      ([, names = '']) =>
-        names
-          .replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')
-          .split(',')
-          .map(
-            (name) =>
-              name
-                .trim()
-                .replace(/^type\s+/, '')
-                .split(/\s+as\s+/)[0] ?? '',
-          ),
-    )
   /** Every test file under the `test` directory of a package or an app, as a repository path. */
   const testFiles = (): string[] =>
     ['packages', 'apps'].flatMap((top) =>
@@ -175,48 +169,43 @@ describe('a dialect with a CI job of its own runs every test file that runs once
     )
 
   it('finds them by what they import, and requires each to be a path the script runs or to be named with its reason', () => {
-    const listed = listedPaths(readFileSync(SCRIPT, 'utf8'))
-    const forEachDialect = [
-      ...new Set(
-        EXPECTED_DIALECTS.flatMap((dialect) =>
-          listed.map((path) => path.replaceAll('$dialect', dialect)),
-        ),
-      ),
-    ]
+    const script = readFileSync(`${ROOT}/${SCRIPT}`, 'utf8')
+    const dialects = scriptDialects(readFileSync(`${ROOT}/${WORKFLOW}`, 'utf8'))
+    const listed = dialects.map((dialect) => listedFor(script, dialect))
     const selecting = testFiles()
-      .filter((file) => {
-        const source = readFileSync(`${ROOT}/${file}`, 'utf8')
-        return (
-          importedNames(source).some((name) => SELECTS.includes(name)) ||
-          READS_THE_SELECTION.test(source)
-        )
-      })
+      .filter((file) => selectsADialect(file, readFileSync(`${ROOT}/${file}`, 'utf8')))
       .sort()
-    // A file is run when the list covers it for each dialect: `packages/store-$dialect/test`
-    // covers a store's own tests for that store's dialect alone.
-    const runs = (file: string) =>
-      EXPECTED_DIALECTS.every((dialect) =>
-        listed
-          .map((path) => path.replaceAll('$dialect', dialect))
-          .some((path) => file === path || file.startsWith(`${path}/`)),
-      )
+    // A file is run when every job that runs the script hands it to vitest: the job's list
+    // names it, or names a directory it is under.
+    const runs = (file: string): boolean =>
+      listed.every((paths) => paths.some((path) => file === path || file.startsWith(`${path}/`)))
 
+    // The script runs in the one job the workflow has for a dialect with no server in the
+    // verify job. A second such job, or none, changes what "run" means below.
     expect(
-      {
-        // The search and the script's list meet: when they share no file, nothing below can fail.
-        found: selecting.some(runs),
-        selectedAndNotRun: selecting.filter((file) => !runs(file) && !(file in LEFT_OUT)),
-        listedAndNotThere: forEachDialect.filter((path) => !existsSync(`${ROOT}/${path}`)),
-        leftOutAndNotSelecting: Object.keys(LEFT_OUT).filter((file) => !selecting.includes(file)),
-        leftOutAndRun: Object.keys(LEFT_OUT).filter(runs),
-      },
-      'regression:one-dialect-script-runs-every-per-dialect-test-file',
-    ).toEqual({
-      found: true,
-      selectedAndNotRun: [],
-      listedAndNotThere: [],
-      leftOutAndNotSelecting: [],
-      leftOutAndRun: [],
-    })
+      dialects,
+      'mutation-verdict:behavior:per-dialect-files-read-the-jobs-that-run-the-script',
+    ).toEqual(['mysql'])
+    // The search and the script's list meet: when they share no file, nothing below can fail.
+    expect(
+      selecting.some(runs),
+      'mutation-verdict:behavior:per-dialect-files-search-meets-the-list',
+    ).toBe(true)
+    expect(
+      listed.flat().filter((path) => !existsSync(`${ROOT}/${path}`)),
+      'mutation-verdict:behavior:per-dialect-files-listed-paths-are-there',
+    ).toEqual([])
+    expect(
+      selecting.filter((file) => !runs(file) && !(file in LEFT_OUT)),
+      'mutation-verdict:behavior:per-dialect-files-are-run-or-left-out-with-a-reason',
+    ).toEqual([])
+    expect(
+      Object.keys(LEFT_OUT).filter((file) => !selecting.includes(file)),
+      'mutation-verdict:behavior:per-dialect-files-left-out-take-the-selection',
+    ).toEqual([])
+    expect(
+      Object.keys(LEFT_OUT).filter(runs),
+      'mutation-verdict:behavior:per-dialect-files-left-out-are-not-run',
+    ).toEqual([])
   })
 })
