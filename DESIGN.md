@@ -5680,8 +5680,14 @@ fake clock's setter and `claim` cannot be written, nor any call a worker makes u
 it bypasses section 3.5's hosted authorization port, which decides only the hosted
 routes' four operations, and the rows it reaches hold params, checkpoints and event
 payloads in plaintext (section 3.5, observability). So the CLI's own messages never
-quote the token or a credential of the store URL: of the URL they print only what
-`--target` names. A URL that does not parse, one whose user name or
+quote the token or the password of the store URL. Of the URL the CLI prints what
+`--target` names, the host or the file path, and the scheme, under `dialect` in every
+`--json` answer of a command that opened a store and in every text answer but the lines
+`migrate --yes` prints for the versions it applies. A store's own error message prints
+only with `--reveal`, and a driver's message can then name the user and the database of
+the URL: PostgreSQL answers `password authentication failed for user` with the user and
+`database ... does not exist` with the database, and MySQL answers `Access denied for
+user` with the user and `Unknown database` with the database. A URL that does not parse, one whose user name or
 password does not percent-decode, one with an @ after the end of its authority, and a
 libSQL server's URL that carries a user name or password, which its client would quote in
 an error, are refused with exit 2 before anything opens. The authority ends at the first

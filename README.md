@@ -131,9 +131,14 @@ DESIGN.md section 3.11 says what each one does.
 **The environment.** `DURABLERUN_STORE_URL` names the database, and
 `DURABLERUN_STORE_TOKEN` holds the token of a libSQL server. No other variable
 is read for the store. A database credential is full admin, so the CLI never
-prints the token or a credential of the URL. Of the URL it prints the host or
-the file path, which `--target` names, and the scheme, in every answer of a
-command that opened a store. Every command that writes names its store a second
+prints the token or the password of the URL. Without `--reveal` it prints two
+things of the URL: the host or the file path, which `--target` names, and the
+scheme. The scheme is in every `--json` answer of a command that opened a
+store, and in every text answer but the lines `migrate --yes` prints for the
+versions it applies. With `--reveal` a store's own error message prints too,
+and a driver's message can name the user and the database of the URL: a
+server that refuses the user says which user, and one that has no such
+database says which. Every command that writes names its store a second
 time with `--target`: the host of the URL, or the path of a `file:` URL. A
 `--target` that names another store changes nothing and exits 2. In the lines
 below, `<host>` stands for that host and `example-queue` for the queue.
