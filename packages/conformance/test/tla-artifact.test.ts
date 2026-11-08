@@ -88,6 +88,12 @@ if [[ "$meta" == */mutants/* ]]; then
       ;;
   esac
 fi
+if [[ -n "\${STUB_FAILING_CFG:-}" && "$cfg" == "$STUB_FAILING_CFG" ]]; then
+  printf '%s\\n' 'Error: Invariant Stub is violated.'
+  exit 12
+fi
+# TLC's count of states, which the full scope prints after safety.
+printf '%s\\n' '1 states generated, 1 distinct states found, 0 states left on queue.'
 printf '%s\\n' 'Model checking completed. No error has been found.'
 `,
   )
@@ -355,6 +361,46 @@ describe('TLA tool artifact', () => {
       expect(line('AlphaProbeWitness.cfg')).toContain('-Xmx256m')
       expect(line('ProbeNoThing1.cfg')).toContain('-Xmx512m')
     })
+  })
+
+  // Some guards of Scheduler.tla are reachable only at constants the main scopes do not
+  // have: a revival needs MaxRetries 1, and a run that was woken suspends again only at
+  // MaxHops 2. Each has a small configuration of its own, and a scope of the gate that
+  // stopped running one would leave what it reaches checked by nothing, with the gate green.
+  describe('the scopes of the scheduler model', () => {
+    const SMALL_SCOPES = ['SchedulerRetry.cfg', 'SchedulerRetryInfra.cfg', 'SchedulerWake.cfg']
+
+    async function runScope(scope: 'ci' | 'full', failing?: string) {
+      const root = await mkdtemp(join(tmpdir(), 'durablerun-tla-scope-'))
+      scratch.push(root)
+      const commands = await fakeCommands(root)
+      const result = runTla(repoRoot, commands, {
+        TLA_ONLY: '',
+        TLA_SCOPE: scope,
+        STUB_PROBES_WITNESSED: '1',
+        STUB_MUTANTS: 'caught',
+        ...(failing === undefined ? {} : { STUB_FAILING_CFG: failing }),
+      })
+      const javaLog = await readIfPresent(commands.javaLog)
+      return {
+        output: `${result.stdout}\n${result.stderr}`,
+        ran: SMALL_SCOPES.filter((cfg) => javaLog.includes(`-config ${cfg} Scheduler.tla`)),
+        status: result.status,
+      }
+    }
+
+    for (const scope of ['ci', 'full'] as const) {
+      it(`the ${scope} scope runs each small configuration, and fails when one of them fails`, async () => {
+        const passing = await runScope(scope)
+        expect(passing.status, passing.output).toBe(0)
+        expect(passing.ran).toEqual(SMALL_SCOPES)
+        for (const cfg of SMALL_SCOPES) {
+          const failing = await runScope(scope, cfg)
+          expect(failing.status, `${cfg}: ${failing.output}`).not.toBe(0)
+          expect(failing.output, cfg).toContain('Invariant Stub is violated')
+        }
+      })
+    }
   })
 
   it('rejects a corrupted repository checker before Java starts', async () => {
