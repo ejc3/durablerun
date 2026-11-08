@@ -439,6 +439,47 @@ describe('a call of the port that fails', () => {
   })
 })
 
+describe('a unit whose purge was not answered', () => {
+  it('ends the walk with what it kept still listed as kept and more to do, and the walk run again takes what it kept, whether its purge had committed or not', async () => {
+    const shown = async (committed: boolean) => {
+      // The purge of the child is the first sent, and its parent's is the second.
+      const queue = queueOf([childOf('parent', 'child', 1), free('parent', 2)], {
+        call: 'purgeUnit',
+        occurrence: 2,
+        committed,
+      })
+      const first = await purgeWalk(queue.port, Q, POLICY, { limit: 10, execute: true })
+      const left = [...queue.there.keys()]
+      const again = await purgeWalk(queue.port, Q, POLICY, { limit: 10, execute: true })
+      return {
+        first: { ...said(first), notKnown: first.outcomeNotKnown.map(({ taskId }) => taskId) },
+        left,
+        again: said(again).taken,
+        leftAfter: [...queue.there.keys()],
+      }
+    }
+    // The parent may have gone, so it is a unit that left. The walk stops at its purge,
+    // and the try it owes the child is the next walk's.
+    const first = {
+      taken: [],
+      kept: [['child', ['parentCannotRunAgain']]],
+      gone: [],
+      examined: 2,
+      more: true,
+      notKnown: ['parent'],
+    }
+    expect({ committed: await shown(true), notCommitted: await shown(false) }).toEqual({
+      committed: { first, left: ['child'], again: ['child'], leftAfter: [] },
+      notCommitted: {
+        first,
+        left: ['child', 'parent'],
+        again: ['parent', 'child'],
+        leftAfter: [],
+      },
+    })
+  })
+})
+
 describe('a second try whose look is lost', () => {
   it('keeps the unit in the report: as it last read when the read of the barrier is lost, and as one whose outcome is not known when its purge is', async () => {
     // `held` is kept while `holder` stands, and `holder` is kept for good. The take of

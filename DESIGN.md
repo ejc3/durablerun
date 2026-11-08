@@ -6684,7 +6684,10 @@ row moves between the listing and the read of the barrier, which the test plants
 
 One run is one pass from the oldest candidate, and `--limit` is its one bound. A pass takes
 what it frees: a unit kept only by a unit the same run then purges, as a child is by a
-failed parent that is listed after it, is tried again and goes in that run. `--limit` is the
+failed parent that is listed after it, is tried again and goes in that run. A unit the run
+lists as `gone` frees what it kept in the same way, and so does a unit under
+`outcomeNotKnown`, which may have gone: the run stops at that unit, says `more`, and the
+same command line run again tries what it kept. `--limit` is the
 most units one run purges, or lists as ones it would purge, 100 by default and at most
 1,000. Nothing bounds the candidates a run examines but the queue. One run sends a listing
 for every 100 candidates (`PURGE_WALK_PAGE`), a purge for every candidate it reaches but
@@ -7393,12 +7396,14 @@ maintainer approved the two contract changes this section states below on
   page and looks at each once: with `execute` it sends the unit's purge and
   reads what the barrier says of a unit the purge kept, and without it only
   reads. A pass is applied until it lets nothing more go. A kept unit is tried
-  again when a unit the walk took since could be what kept it: every condition
-  that is false of it must be one a purge can make hold, which B3, B4 and B5
-  are, and where its parent is what keeps it, the walk must have taken the task
-  its key names. That is repeated until a round finds none, and a round is owed
-  only after a take, so the rounds end. A walk without `execute` deletes nothing
-  and tries nothing again. One number bounds a walk: `limit`, the most units it
+  again when a unit that left the queue since could be what kept it. A unit
+  leaves in three ways, and one place in the walk counts all three: the walk
+  took it, it was gone when the walk looked, or its purge was sent and not
+  answered. Every condition that is false of the kept unit must be one a purge
+  can make hold, which B3, B4 and B5 are, and where its parent is what keeps
+  it, the task its key names must be one that left. That is repeated until a
+  round finds none, and a round is owed only after a unit left, so the rounds
+  end. A walk without `execute` deletes nothing and tries nothing again. One number bounds a walk: `limit`, the most units it
   takes. Nothing bounds the candidates it looks at but the queue, and `examined`
   says how many looks it took. `more` is false only when the walk reached its
   end: every candidate was looked at, and no kept unit was owed another try. A

@@ -26,11 +26,13 @@ import { requirePositiveInt } from './validate.js'
  * One walk is one pass from the oldest candidate. It lists the candidates a page at a time
  * and looks at each once: with `execute` it sends the unit's purge, and reads what the
  * barrier says of a unit the purge kept; without, it only reads. A pass is applied until it
- * lets nothing more go: the purge of a unit can be what another unit was waiting for, a
- * parent that could run again or a run that held an outcome, so a kept unit is tried again
- * when a unit the walk took since could be what kept it, and that is repeated until a round
- * takes nothing. A walk without `execute` deletes nothing, so it tries nothing again: it
- * reads each unit as the database stands.
+ * lets nothing more go: a unit that leaves the queue can be what another unit was waiting
+ * for, a parent that could run again or a run that held an outcome, so a kept unit is tried
+ * again when a unit that left since could be what kept it, and that is repeated until a
+ * round finds no unit to try. A unit leaves in three ways, and each counts: the walk took
+ * it, it was gone when the walk looked (another purge took it, or the store delivered this
+ * walk's purge twice), or its purge was sent and not answered. A walk without `execute`
+ * deletes nothing, so it tries nothing again: it reads each unit as the database stands.
  *
  * One number bounds a walk: `limit`, the most units it takes. Nothing bounds the candidates
  * it looks at but the queue. A walk sends a listing for every page of candidates, a purge
@@ -77,7 +79,7 @@ export interface PurgeWalkReport {
   readonly taken: readonly PurgeWalkTaken[]
   /** The units the barrier keeps, oldest first. */
   readonly kept: readonly PurgeWalkKept[]
-  /** The candidates that were not there when the walk looked: another purge took them, or a purge of this walk was delivered twice. */
+  /** The candidates that were not there when the walk looked: another purge took them, or a purge of this walk was delivered twice. What such a unit kept is tried again, as what a taken unit kept is. */
   readonly gone: readonly PurgeCandidate[]
   /** The unit whose purge was sent and not answered. Whether it went is not known. */
   readonly outcomeNotKnown: readonly PurgeCandidate[]
@@ -104,10 +106,17 @@ const FREED_BY_A_PURGE: readonly PurgeBarrierCondition[] = Object.freeze([
 const letsGo = (admission: PurgeAdmission): boolean =>
   PURGE_BARRIER_CONDITIONS.every((condition) => admission.holds[condition])
 
-/** A kept unit, and how many units the walk had taken when it last looked. */
+/** A kept unit, and how many units had left the queue when the walk last looked at it. */
 interface Kept extends PurgeWalkKept {
   readonly asOf: number
 }
+
+/** What one look found of a unit: the barrier keeps it, or it left the queue in one of three ways. */
+type Seen =
+  | { readonly as: 'kept'; readonly admission: PurgeAdmission }
+  | { readonly as: 'taken'; readonly rows: PurgedUnit['rows'] | null }
+  | { readonly as: 'gone' }
+  | { readonly as: 'outcomeNotKnown' }
 
 export async function purgeWalk(
   retention: Retention,
@@ -118,18 +127,35 @@ export async function purgeWalk(
   const limit = requirePositiveInt('purgeWalk limit', bounds.limit)
   const execute = bounds.execute === true
   const taken: PurgeWalkTaken[] = []
-  /** The place in `taken` of each unit taken, by its task. */
-  const takenAt = new Map<string, number>()
   const kept = new Map<string, Kept>()
   const gone: PurgeCandidate[] = []
   const outcomeNotKnown: PurgeCandidate[] = []
+  /** Each unit that left the queue under this walk, by its task: how many had left before it. */
+  const leftAt = new Map<string, number>()
   let examined = 0
   const atTheLimit = (): boolean => taken.length === limit
 
   /**
-   * One look at a candidate: its purge, and what keeps it when the purge did not take it. A
-   * unit leaves the list of kept units only when a look settles it.
+   * The one place a look's outcome reaches the walk's lists. A unit is kept, or it left
+   * the queue: the walk took it, it was gone at the look, or its purge was sent and not
+   * answered, so it may have gone. However it left, it is kept no longer and it is counted
+   * among the units that left, which is all the second tries read. Without `execute` a
+   * unit a purge would take is listed as taken, and nothing reads what left.
    */
+  const settle = (candidate: PurgeCandidate, seen: Seen): void => {
+    const { taskId } = candidate
+    if (seen.as === 'kept') {
+      kept.set(taskId, { candidate, admission: seen.admission, asOf: leftAt.size })
+      return
+    }
+    kept.delete(taskId)
+    leftAt.set(taskId, leftAt.size)
+    if (seen.as === 'taken') taken.push({ candidate, rows: seen.rows })
+    else if (seen.as === 'gone') gone.push(candidate)
+    else outcomeNotKnown.push(candidate)
+  }
+
+  /** One look at a candidate: its purge, and what keeps it when the purge did not take it. */
   const look = async (candidate: PurgeCandidate): Promise<PurgeWalkFailure | null> => {
     const { taskId } = candidate
     examined += 1
@@ -139,14 +165,11 @@ export async function purgeWalk(
         purged = await retention.purgeUnit(queue, candidate, policy)
       } catch (error) {
         // The batch was sent and no answer came: it may have committed.
-        kept.delete(taskId)
-        outcomeNotKnown.push(candidate)
+        settle(candidate, { as: 'outcomeNotKnown' })
         return { call: 'purgeUnit', taskId, error }
       }
       if (purged !== null) {
-        kept.delete(taskId)
-        takenAt.set(taskId, taken.length)
-        taken.push({ candidate, rows: purged.rows })
+        settle(candidate, { as: 'taken', rows: purged.rows })
         return null
       }
     }
@@ -154,32 +177,30 @@ export async function purgeWalk(
     try {
       admission = await retention.purgeAdmission(queue, candidate, policy)
     } catch (error) {
-      // A unit under a second try stays listed as kept, as it last read.
+      // Nothing is settled: a unit under a second try stays listed as kept, as it last read.
       return { call: 'purgeAdmission', taskId, error }
     }
-    if (admission === null) {
-      kept.delete(taskId)
-      gone.push(candidate)
-    } else if (!execute && letsGo(admission)) taken.push({ candidate, rows: null })
-    else kept.set(taskId, { candidate, admission, asOf: taken.length })
+    if (admission === null) settle(candidate, { as: 'gone' })
+    else if (!execute && letsGo(admission)) settle(candidate, { as: 'taken', rows: null })
+    else settle(candidate, { as: 'kept', admission })
     return null
   }
 
   /**
-   * Whether a unit the walk took since its last look could be what kept this one. Every
+   * Whether a unit that left since the walk's last look could be what kept this one. Every
    * condition that is false must be one a purge can make hold. A parent that could run
-   * again is no longer there once the walk took the task the unit's key names. What held
-   * an outcome or waited on it is a run of another task, which the read does not name, so
-   * any unit taken since may have been it.
+   * again is no longer there once the task the unit's key names left. What held an outcome
+   * or waited on it is a run of another task, which the read does not name, so any unit
+   * that left since may have been it.
    */
   const owedAnotherTry = ({ candidate, admission, asOf }: Kept): boolean => {
     const notHeld = PURGE_BARRIER_CONDITIONS.filter((condition) => !admission.holds[condition])
     if (notHeld.length === 0) return false
     if (!notHeld.every((condition) => FREED_BY_A_PURGE.includes(condition))) return false
-    if (admission.holds.parentCannotRunAgain) return taken.length > asOf
+    if (admission.holds.parentCannotRunAgain) return leftAt.size > asOf
     const parent = spawningParent(candidate.idempotencyKey ?? null)
     if (!parent.known || parent.taskId === null) return false
-    const at = takenAt.get(parent.taskId)
+    const at = leftAt.get(parent.taskId)
     return at !== undefined && at >= asOf
   }
 
@@ -220,9 +241,9 @@ export async function purgeWalk(
   }
 
   // The second tries, whether or not the limit stopped the first looks: the kept units a
-  // unit taken since may have freed, round after round, until a round finds none. A round
-  // is owed only after a take, so the rounds end. At the limit nothing more is taken, and
-  // a unit that is owed a try says so through `more`.
+  // unit that left since may have freed, round after round, until a round finds none. A
+  // round is owed only after a unit left, and a unit leaves once, so the rounds end. At
+  // the limit nothing more is taken, and a unit that is owed a try says so through `more`.
   if (execute && failed === null) {
     rounds: for (;;) {
       const again = [...kept.values()].filter(owedAnotherTry)

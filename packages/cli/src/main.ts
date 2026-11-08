@@ -1245,7 +1245,8 @@ async function notAtTheBuildsVersion(
  * that read, which is a unit another purge took or this call delivered twice.
  *
  * One run is one pass from the oldest candidate. A pass takes what it frees: a unit kept
- * only by a unit the same run then purges is tried again and goes with it. `--limit` is the
+ * only by a unit the same run then purges, or lists as gone, is tried again and goes in
+ * that run. `--limit` is the
  * most units a run takes, and its one bound: nothing bounds the candidates it examines but
  * the queue, and `examined` prints how many it looked at. `finished` says every call was
  * answered. `more` is false only when the run reached its end: every candidate was
