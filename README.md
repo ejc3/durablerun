@@ -248,9 +248,12 @@ A week receipt is one JSON document that holds what the CLI printed with
 - `days`: for each day, a `stats` report, a `sizes` report, and the day's
   `purge --execute` reports, every run's as printed, a run the store failed
   (exit 6 or 7) beside the one that finished. A purge the command refused was
-  no run and its report is left out, but for one: a purge refused because the
-  database's test clock was set goes in, and the checker refuses the week for
-  the clock, as `test-clock-set`;
+  no run and its report is left out, and so is one that ended before it
+  reached a unit on a schema version the build does not read (exit 5) or on
+  a defect of the CLI (exit 1): neither deleted anything. The checker refuses
+  a day that holds such a report and says which one it is. One refusal goes
+  in: a purge refused because the database's test clock was set, and the
+  checker refuses the week for the clock, as `test-clock-set`;
 - `failedDryRun`: a dry run of `purge` with `--failed-after 1h`, taken after
   the end sample beside the windows the week's purges ran under. An hour is
   the shortest window the verb takes, so the dry run lists every failed task

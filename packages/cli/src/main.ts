@@ -1371,6 +1371,21 @@ const purge: Handler = async (context) => {
  * does, and a call that answered otherwise exits `failed`. Running it again on the same
  * queue is refused once a task was written: the next run takes another queue.
  */
+/**
+ * How a selftest ends over a store that kept no record of the batches a step sent. The
+ * bin's opener keeps one for selftest, so this is reached only by an opener that does not.
+ */
+const NO_RECORD_OF_WHAT_WAS_SENT: Answer = {
+  exit: 'internal',
+  view: {
+    error: {
+      kind: 'internal',
+      message:
+        'the store kept no record of the batches a step sent, so selftest cannot say what any label answered. This is a defect of the CLI',
+    },
+  },
+}
+
 const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
   const queue = invocation.strings.queue ?? ''
   const reports: StepReport[] = []
@@ -1404,14 +1419,31 @@ const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
           .map((batch) => batch.label),
       ),
     ]
+    let found: string | null
+    let threw: { readonly error: unknown } | null = null
     try {
-      const found = await check()
+      found = await check()
+    } catch (error) {
+      found = null
+      threw = { error }
+    }
+    // A floor: every step sends at least the batch of its own call. A step that ran and
+    // left nothing in the record ran over a store that keeps none, and a report read from
+    // an empty record says every label was not sent and passes. That is a defect of the
+    // opener, and the run ends as one.
+    if (store.sent().length === sentBefore) {
+      ended.stopped = NO_RECORD_OF_WHAT_WAS_SENT
+      reports.push({ ...named, result: 'failed' })
+      return
+    }
+    if (threw === null) {
       if (found === null) reports.push({ ...named, result: 'ok' })
       else {
         ended.answeredOtherwise = [...port.labels, ...answeredUnder()]
         reports.push({ ...named, result: 'unexpected', found })
       }
-    } catch (error) {
+    } else {
+      const { error } = threw
       const failed = failure(error, reveal)
       // The last batch this step sent, which need not be its own call's.
       const last = store.sent().slice(sentBefore).at(-1)
@@ -1435,17 +1467,15 @@ const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
         return
       }
       ended.stopped = failed
-      // An error with a name of its own and no batch that failed was raised from an answer
-      // the store gave, such as a schema version it does not read. The labels the step was
-      // answered under are then not ok, and they are what the step names.
-      const answered = last?.answered === false ? [] : answeredUnder()
+      // The batch the store failed is where the step failed. With none failed, the error
+      // has a name of its own and was raised from an answer the store gave, such as a
+      // schema version it does not read: the labels the step was answered under are then
+      // not ok, and they are what the step names.
+      const failedBatch = last?.answered === false ? last.label : null
+      const answered = failedBatch === null ? answeredUnder() : []
       if (answered.length > 0) ended.answeredOtherwise = answered
-      reports.push({
-        ...named,
-        result: 'failed',
-        ...(last?.answered === false ? { failedAt: last.label } : {}),
-        ...(answered.length > 0 ? { failedAt: answered.join(' or ') } : {}),
-      })
+      const failedAt = failedBatch ?? (answered.length > 0 ? answered.join(' or ') : null)
+      reports.push({ ...named, result: 'failed', ...(failedAt === null ? {} : { failedAt }) })
     }
   }
   // The two reads the refusals rest on are calls the table declares too, so each has its

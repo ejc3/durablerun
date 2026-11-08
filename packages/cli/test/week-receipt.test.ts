@@ -277,6 +277,10 @@ describe('the week receipt checker', () => {
     ])
   })
 
+  /** What the checker says of a purge of the third day that ended before any unit and was no run. */
+  const NO_RUN =
+    'days[2].purges[0] is not a run of a purge: it ended before it reached a unit, on no failure of the store, so it deleted nothing and its report is left out of the day'
+
   /** The well-formed week with one more report first among its third day's purges. */
   const withInTheThirdDay = (report: Json): WeekReceipt => {
     const receipt = genuineWeek()
@@ -392,6 +396,19 @@ describe('the week receipt checker', () => {
         },
         'mutation-verdict:behavior:week-receipt-reads-no-refusal-of-a-purge-as-a-run',
       ).toEqual({ kind, beside: ['malformed'], alone: ['malformed'] })
+      // The refusal says what the document is and what to do with it, and quotes nothing
+      // of it. A document that is no purge at all is only said not to be a report.
+      const said = (report: Json) =>
+        weekReceiptErrors(withInTheThirdDay(report)).map((refusal) => refusal.detail)
+      expect(
+        { kind, beside: said(beside), alone: said(alone), noPurge: said({ command: 'sizes' }) },
+        'mutation-verdict:behavior:week-receipt-says-which-purge-was-no-run',
+      ).toEqual({
+        kind,
+        beside: [NO_RUN],
+        alone: [NO_RUN],
+        noPurge: ['days[2].purges[0] is not a purge report of the queue'],
+      })
     }
   })
 

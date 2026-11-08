@@ -76,7 +76,9 @@ export function selftestPort(call: PortUse['call']): PortUse {
  * What a step may print of an answer: a count, a flag, the counts of the queue's tables,
  * and names of the barrier's conditions, which selftest holds itself. No text a database
  * answered is among them. An id is compared before it gets here, and what arrives is
- * whether it is the one selftest expects. A state goes through `stateDiffers`.
+ * whether it is the one selftest expects. An id a read by key answered goes through
+ * `keyDiffers`, which says whether the read found no task or another, and a state goes
+ * through `stateDiffers`.
  */
 type MayPrint =
   | number
@@ -92,7 +94,23 @@ type MayPrint =
  */
 function differs(what: string, found: MayPrint, expected: MayPrint): string | null {
   const [was, wanted] = [JSON.stringify(found), JSON.stringify(expected)]
-  return was === wanted ? null : `${what} is ${was}, not ${wanted}`
+  return was === wanted ? null : isNot(what, was, wanted)
+}
+
+/** The one sentence a difference prints as. Both values arrive as the JSON that prints. */
+const isNot = (what: string, was: string, wanted: string): string =>
+  `${what} is ${was}, not ${wanted}`
+
+/**
+ * What a read by key found against the task selftest expects there, in words, or null when
+ * it found that task. Whether the read found no task, or a task of another id, is not a
+ * text a database stores, so it prints. Neither id does.
+ */
+function keyDiffers(key: string, found: string | null, expected: string): string | null {
+  if (found === expected) return null
+  return found === null
+    ? `${key} finds no task, not the task spawned under it`
+    : `${key} finds another task than the one spawned under it`
 }
 
 /** The first of several checks that names a difference, or null. */
@@ -132,7 +150,7 @@ export function selftestSteps(
   ): string | null => {
     if (found === expected) return null
     const was = typeof found === 'string' ? stateView(found, reveal) : null
-    return `${what} is ${JSON.stringify(was)}, not ${JSON.stringify(expected)}`
+    return isNot(what, JSON.stringify(was), JSON.stringify(expected))
   }
   /** The queue's row counts, under the names of the tables a queue has, in their order. */
   const rowsOf = async (): Promise<Record<string, number>> => {
@@ -158,11 +176,7 @@ export function selftestSteps(
     }),
     step('scheduler.spawn', 'a spawn under a key of this run', async () => {
       a = (await scheduler.spawn(queue, SELFTEST_TASK, 'null', { idempotencyKey: keyOfA })).taskId
-      return differs(
-        'whether the key finds the task it spawned',
-        (await operator.taskIdByKey(queue, keyOfA)) === a,
-        true,
-      )
+      return keyDiffers('the key', await operator.taskIdByKey(queue, keyOfA), a)
     }),
     step('scheduler.spawn', 'the same spawn again', async () => {
       const again = await scheduler.spawn(queue, SELFTEST_TASK, 'null', { idempotencyKey: keyOfA })
@@ -184,11 +198,7 @@ export function selftestSteps(
       },
     ),
     step('operator.taskIdByKey', 'a read of a task by its key', async () =>
-      differs(
-        'whether the second key finds the second task',
-        (await operator.taskIdByKey(queue, keyOfB)) === b,
-        true,
-      ),
+      keyDiffers('the second key', await operator.taskIdByKey(queue, keyOfB), b),
     ),
     step('operator.taskFacts', 'a snapshot of the first task', async () => {
       const facts = await operator.taskFacts(queue, a)

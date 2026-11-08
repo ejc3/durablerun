@@ -6834,6 +6834,11 @@ that was running, because a step sends more batches than its own call's: it read
 the call left. The opener keeps that record of the batches it sent only for `selftest`,
 the one command that reads it: every other command's opener keeps none, so a long purge or
 sweep holds nothing for each batch, and a case walks the command table and requires that.
+The record has a floor. Every step sends at least the batch of its own call, so a step that
+ran and left nothing in the record ran over a store that keeps none, and a report read from
+an empty record would say every label was not sent and pass. Such a run ends at that step,
+which is its first, with exit 1, as a defect of the CLI: the bin's opener keeps the record,
+so only an opener that does not reaches it, and a case hands `selftest` one.
 A label whose batch the store failed prints `failed`, a label the store
 answered prints `ok`, and a label that was not sent prints `not-run`. The step that was
 running names the label that failed under `failedAt`. A case refuses every batch of a run
@@ -6845,7 +6850,11 @@ and the step names them under `failedAt`, and the exit stays the error's. A call
 call that answered otherwise exits 11, with what it answered under `found`: a count, a
 flag, names of the purge barrier's conditions, or a state as every command prints a stored
 one, the engine's own as it is and any other hidden unless revealed. An id is compared
-and not printed: what prints is whether it is the expected one.
+and not printed: what prints is whether it is the expected one. Of a read of a task by its
+key, what prints is which way it missed: the key finds no task, or it finds another task
+than the one spawned under it. Which of the two it was is no stored text, and neither id
+prints. The generated case of bent answers requires both sentences, of the bend that
+answers no row and of the one that replaces every text.
 
 An answer the store cannot read is an answer that is not the engine's, so it exits 11 too
 and never 1, which is a defect of the CLI. Every error the CLI has no name for was asked

@@ -21,7 +21,8 @@ import {
  * period failed after five attempts, and a purge with no failed window keeps it. One
  * period was tried twice. One task that awaits an event nobody emits was injected, and the
  * deployment parked it, before the start sample, and the operator cancelled it after the
- * third day's sample, as the README's steps of the sealed injection say.
+ * second day's sample (`CANCELLED_AFTER_DAY`), during the week, as the README's steps of
+ * the sealed injection say.
  */
 
 const QUEUE = 'digest'

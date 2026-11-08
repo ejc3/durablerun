@@ -194,7 +194,7 @@ The second cause is the copy made for one place: a shell for the cases, a reques
 
 Built in this PR:
 
-- The allowance of the injected task as a measured constant: the week on the release alpha.1 injects both kinds, reads each one's rows from the enqueue through the operator's cancel, and stops if the most either held differs from the constant (rung 3). It is in `packages/cli/test/alpha1-week.ts` and `apps/dogfood/src/week-receipt.ts`.
+- The allowance of the injected task as a measured constant: the week on the release alpha.1 injects both kinds, reads each one's rows from the moment alpha.1 has taken the task, which is when `explain` first names the cause it keeps, through the operator's cancel, and stops if the most either held differs from the constant (rung 3). It is in `packages/cli/test/alpha1-week.ts` and `apps/dogfood/src/week-receipt.ts`.
 - One record of the batches a command sent, kept by the opener, from which `selftest` reads each label (rung 1, a single source), and a case that refuses every batch of a run in turn (rung 2). They are in `packages/cli/src/open-store.ts` and `packages/cli/test/selftest.test.ts`.
 - A case that bends the answer to every declared label four ways and requires that no run exits 1 and that no bent label prints `ok` in a run it ended (rung 2, generated from the command table).
 - The checker's reader of a purge that reached no unit, held by a case on what the CLI prints for an outage and for a refusal, and the refusal `failed-window-too-long` with its doctored receipt (rung 3).
