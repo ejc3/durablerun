@@ -19,11 +19,13 @@
 # single group without it to localize).
 #
 # Once safety finishes, the two retryTask revival scopes (SchedulerRetry.cfg and
-# SchedulerRetryInfra.cfg) split safety's share while the liveness groups continue.
+# SchedulerRetryInfra.cfg) and the wake scope (SchedulerWake.cfg, two hops, so a
+# run that was woken suspends again) split safety's share while the liveness
+# groups continue.
 #
 # TLA_SCOPE=ci replaces phase 2 with SchedulerCI.cfg (safety + liveness at the
-# CI-sized scope, ~570k states) followed by both revival scopes — the PR gate on
-# small runners.
+# CI-sized scope, ~560k states) followed by both revival scopes and the wake
+# scope. It is the PR gate on small runners.
 set -euo pipefail
 
 TLA_SHA256="eabd140a70f49eb9305a3bd3f3df944eddf87e5a90d329789085f8953a80533a"
@@ -392,6 +394,8 @@ elif [[ "${TLA_SCOPE:-full}" == "ci" ]]; then
   tlc "$TLA_HEAP_MB" "$CORES" -metadir "$STATES/retry" -config SchedulerRetry.cfg Scheduler.tla
   echo "== phase 2 (ci scope): retryTask revival after infrastructure retries, safety only"
   tlc "$TLA_HEAP_MB" "$CORES" -metadir "$STATES/retry-infra" -config SchedulerRetryInfra.cfg Scheduler.tla
+  echo "== phase 2 (ci scope): a woken run suspends again, at two hops, safety only"
+  tlc "$TLA_HEAP_MB" "$CORES" -metadir "$STATES/wake" -config SchedulerWake.cfg Scheduler.tla
 else
   echo "== phase 2: exhaustive safety + 5 liveness groups, all concurrent"
   # Budget shares are shaped by measurement, not symmetry. The temporal
@@ -428,17 +432,20 @@ else
   else
     fail=1
   fi
-  # The retryTask revival scopes run at their own small constants on halves of
-  # safety's freed share, so the shares still add up to the budget and the
-  # other scopes keep MaxRetries 0.
-  retry_heap=$((safety_heap / 2))
-  retry_workers=$((safety_workers / 2)); [[ "$retry_workers" -lt 2 ]] && retry_workers=2
+  # The retryTask revival scopes and the wake scope run at their own small
+  # constants on thirds of safety's freed share, so the shares still add up to
+  # the budget and the other scopes keep MaxRetries 0 and MaxHops 1.
+  retry_heap=$((safety_heap / 3))
+  retry_workers=$((safety_workers / 3)); [[ "$retry_workers" -lt 2 ]] && retry_workers=2
   tlc "$retry_heap" "$retry_workers" -metadir "$STATES/retry" \
     -config SchedulerRetry.cfg Scheduler.tla >"$STATES/retry.log" 2>&1 &
   retry_pid=$!
   tlc "$retry_heap" "$retry_workers" -metadir "$STATES/retry-infra" \
     -config SchedulerRetryInfra.cfg Scheduler.tla >"$STATES/retry-infra.log" 2>&1 &
   retry_infra_pid=$!
+  tlc "$retry_heap" "$retry_workers" -metadir "$STATES/wake" \
+    -config SchedulerWake.cfg Scheduler.tla >"$STATES/wake.log" 2>&1 &
+  wake_pid=$!
   for g in 1 2 3 4 5; do
     code=0
     wait "${group_pids[$((g - 1))]}" || code=$?
@@ -450,5 +457,8 @@ else
   code=0
   wait "$retry_infra_pid" || code=$?
   report "retryTask revival after infrastructure retries" "$code" "$STATES/retry-infra.log" || fail=1
+  code=0
+  wait "$wake_pid" || code=$?
+  report "a woken run suspends again" "$code" "$STATES/wake.log" || fail=1
   exit "$fail"
 fi

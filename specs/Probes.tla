@@ -41,4 +41,13 @@ ProbeNoRefusedSuspension ==
 \* Witness: a failed task revived by retryTask whose revival run completed.
 ProbeNoRetriedTask ==
   \A t \in Tasks : ~(retries[t] > 0 /\ taskState[t] = "completed")
+\* Witnesses, one for each transition that consumes a wake: a worker whose run
+\* holds a wake ends its pass by a sleep, by a chain, and by completing.  Each
+\* is an action property, because the step leaves no wake to see afterwards.
+\* Without them WakeConsumedByItsPass could hold with nothing to consume.
+WokenRunEndsItsPassBy(action) ==
+  lastAction' = action /\ wakeEvent[lastCtx'.run] # NoEvent
+ProbeNoWokenRunSleeps == [][~WokenRunEndsItsPassBy("Sleep")]_vars
+ProbeNoWokenRunChains == [][~WokenRunEndsItsPassBy("Chain")]_vars
+ProbeNoWokenRunCompletes == [][~WokenRunEndsItsPassBy("Complete")]_vars
 =========================================================================

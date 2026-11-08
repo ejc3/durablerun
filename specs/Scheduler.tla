@@ -1489,6 +1489,40 @@ PayloadAuthority ==
              /\ runState[r] = "unused"
     ]_vars
 
+\* PROPERTY (events): A WAKE IS CONSUMED BY THE PASS IT WAS HANDED TO.  A run
+\* that is running and activated for its current claim has a worker that
+\* was handed whatever wake the row holds.  When such a run leaves "running"
+\* for pending, sleeping or completed, it holds no wake afterwards, unless
+\* it left by a new await, which parks it on that await's event with no
+\* payload.  So the next claim of a run that slept on a timer hands its
+\* worker no wake, and a wake is never presented twice across a suspension.
+\* The property is stated on the shape of the step and not on action names,
+\* so it speaks for every suspension and for completion, and for a
+\* suspension added later.  A run that was claimed and never activated is
+\* outside it: DeferLaunch and SweepLostLaunch keep the wake, because no
+\* worker was handed it.  A run that fails or is cancelled is outside it
+\* too: the failed run keeps the wake for its successor.
+\* The three vacuity probes ProbeNoWokenRunSleeps, ProbeNoWokenRunChains and
+\* ProbeNoWokenRunCompletes witness a step of each kind taken by a run that
+\* holds a wake, so a model whose suspension or completion left the wake in
+\* place fails here.  A run parks on an event and later sleeps only with two
+\* hops, which SchedulerWake.cfg allows; the other scopes allow one and see
+\* the completion alone.
+\* Executable twin: the conformance case "a wake is consumed by the
+\* transition that ends the pass it was handed to", one case for each of
+\* reschedule, suspend and complete, in the suite every dialect runs.
+WakeConsumedByItsPass ==
+  [][ \A r \in RunIds :
+        (/\ runState[r] = "running"
+         /\ activatedGen[r] = claimGen[r]
+         /\ runState'[r] \in {"pending", "sleeping", "completed"}) =>
+          \/ /\ wakeEvent'[r] = NoEvent
+             /\ runPayload'[r] = NoPayload
+          \/ /\ waitEv'[r] # NoEvent
+             /\ wakeEvent'[r] = waitEv'[r]
+             /\ runPayload'[r] = NoPayload
+    ]_vars
+
 \* PROPERTY (S3.8.2): every path that creates a successor carries the parked
 \* wake.  A run row that comes into use for a task that already owns runs
 \* copies wake_event and event_payload from the task's top run.
