@@ -2687,8 +2687,10 @@ export class PostgresSchedulerStore extends HeldPort implements SchedulerStore {
     })
     // Wait registration FIRST, fenced on the LIVE claim token + running + task
     // eligible: a stale invocation whose token was consumed matches zero and
-    // writes nothing, so a run left sleeping under the same wake_step (e.g. by
-    // a preserve reschedule) cannot have a wait recreated on it. The single
+    // writes nothing, so a run left sleeping under the same wake_step (parked
+    // by that await, or by a deferred launch, which keeps the wake where a
+    // suspension, a chain and a completion clear it) cannot have a wait
+    // recreated on it. The single
     // eligibility decision — including the cancellation deadline, which is
     // database time — and the timeout deadline are computed exactly once here.
     //
