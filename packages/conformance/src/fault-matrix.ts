@@ -949,7 +949,13 @@ export async function runFaultMatrixCase(
             `the purge that failed at ${purged.failed.call} lists ${JSON.stringify(inDoubt)} as in doubt, and its failed call was for ${JSON.stringify(named)}`,
           )
         }
-        await purge()
+        // The purge run again must be answered, or it purged nothing of what the first left.
+        const again = await purge()
+        if (again === null || again.failed !== null) {
+          purgeReports.push(
+            `the purge run again after one that failed at ${purged.failed.call} was not answered: it failed at ${again?.failed?.call ?? 'a throw'}, having examined ${again?.examined ?? 0}`,
+          )
+        }
       }
       if (label !== 'purge-admission') await dry()
     })
