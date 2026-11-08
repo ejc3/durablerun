@@ -359,51 +359,16 @@ jobs:
                   for marker in markers
               )
               return repaired.replace(table, table + entries)
-          if digest == 'd92ef6f06c840199a9b596620f0d89a4cec25739e956601708b777e621f5f975':
-              # The self-test command, the week receipt's checker and the workflow of the week
-              # register forty-six mutations: seventeen caught by cases of `selftest` and of the
-              # opener, twenty-two by cases of the week receipt's checker, and seven by cases that
-              # read the week's workflow. Their cases carry thirty-seven verdict markers, because
-              # nine of the mutations are caught under the marker of another. Each marker is newer
-              # than the base registry, so each is exempted there. No base entry is re-aimed.
+          if digest == '3b33b17acde617303a2e5bdd881fcb821243d9ad3cbad8411f252fb8dbdc2c3f':
+              # Three mutations of what a transition leaves of the wake a run holds: a
+              # suspension that keeps it, a completion that keeps it, and a launch deferral
+              # that clears it. Each is caught by a case of the conformance suite under its
+              # own verdict marker. Each marker is newer than the base registry, so each is
+              # exempted there. No base entry is re-aimed.
               repaired = exempt(previous, candidate, (
-                  "mutation-verdict:behavior:cli-keeps-what-is-sent-for-selftest-alone",
-                  "mutation-verdict:behavior:cli-opener-keeps-a-record-only-when-asked",
-                  "mutation-verdict:behavior:cli-selftest-checks-what-each-call-answered",
-                  "mutation-verdict:behavior:cli-selftest-declares-or-names-every-label",
-                  "mutation-verdict:behavior:cli-selftest-marks-every-label-a-step-was-answered-under",
-                  "mutation-verdict:behavior:cli-selftest-names-the-labels-a-step-that-failed-was-answered-under",
-                  "mutation-verdict:behavior:cli-selftest-prints-a-label-by-what-was-sent",
-                  "mutation-verdict:behavior:cli-selftest-prints-a-stored-state-as-any-command-does",
-                  "mutation-verdict:behavior:cli-selftest-prints-no-text-a-database-answered",
-                  "mutation-verdict:behavior:cli-selftest-reads-a-refused-row-as-an-answer",
-                  "mutation-verdict:behavior:cli-selftest-refuses-a-queue-that-holds-rows",
-                  "mutation-verdict:behavior:cli-selftest-refuses-a-schema-that-is-not-the-builds",
-                  "mutation-verdict:behavior:operable-week-workflow-enqueues-under-the-periods-key",
-                  "mutation-verdict:behavior:operable-week-workflow-is-off-until-enabled",
-                  "mutation-verdict:behavior:operable-week-workflow-names-the-pinned-target",
-                  "mutation-verdict:behavior:operable-week-workflow-purges-until-no-more-remain",
-                  "mutation-verdict:behavior:operable-week-workflow-requires-the-pinned-database",
-                  "mutation-verdict:behavior:operable-week-workflow-stops-at-a-report-it-cannot-read",
-                  "mutation-verdict:behavior:week-receipt-allows-the-injected-task-its-rows",
-                  "mutation-verdict:behavior:week-receipt-allows-the-runs-it-shows",
-                  "mutation-verdict:behavior:week-receipt-counts-a-unit-whose-answer-was-lost",
-                  "mutation-verdict:behavior:week-receipt-fails-closed",
-                  "mutation-verdict:behavior:week-receipt-reads-a-purge-that-reached-no-unit",
-                  "mutation-verdict:behavior:week-receipt-reads-no-refusal-of-a-purge-as-a-run",
-                  "mutation-verdict:behavior:week-receipt-reads-what-the-cli-prints",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-count-over-the-bound",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-day-without-a-purge",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-failed-window-too-long",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-missing-daily-snapshot",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-seal-that-does-not-match",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-span-under-seven-days",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-test-clock",
-                  "mutation-verdict:behavior:week-receipt-refuses-an-explanation-of-another-cause",
-                  "mutation-verdict:behavior:week-receipt-refuses-an-unknown-kind",
-                  "mutation-verdict:behavior:week-receipt-refuses-fewer-than-160-periods",
-                  "mutation-verdict:behavior:week-receipt-refuses-no-selftest-record",
-                  "mutation-verdict:behavior:week-receipt-unit-rows-are-the-measured-rows",
+                  "mutation-verdict:behavior:completion-consumes-the-wake",
+                  "mutation-verdict:behavior:launch-deferral-keeps-the-wake",
+                  "mutation-verdict:behavior:suspension-consumes-the-wake",
               ))
           else:
               print('Base registry does not need the re-aim bridge.')

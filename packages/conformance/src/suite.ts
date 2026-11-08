@@ -3642,6 +3642,159 @@ export function schedulerConformance(dialect: string, makeFixture: StoreFixtureF
         expect(await engineInvariantViolations(f.raw)).toEqual([])
       })
 
+      // The twin of specs/Scheduler.tla's WakeConsumedByItsPass and of the channels its
+      // PayloadAuthority names. A claim hands a worker the wake its run holds. The
+      // transition that ends that worker's pass without failing consumes the wake, so no
+      // later claim presents it again. A launch deferral ends no pass, and keeps it.
+      describe('a wake is consumed by the transition that ends the pass it was handed to', () => {
+        const WAKES = {
+          'an emitted payload': { event: 'go', step: 'step', payloadJson: '{"n":1}' },
+          'a timeout': { event: 'go', step: 'step', timedOut: true },
+        } as const
+        type WakeKind = keyof typeof WAKES
+        const NO_WAKE = { wake_event: null, event_payload: null, wake_step: null }
+        let nowMs = START_MS
+
+        beforeEach(() => {
+          nowMs = START_MS
+        })
+
+        async function advance(ms: number): Promise<void> {
+          nowMs += ms
+          await f.admin.setFakeNowEpochMs(nowMs)
+        }
+
+        /** A run of `queue` parked on an await and woken as `kind` says, claimed with the wake. */
+        async function claimedWithWake(queue: string, kind: WakeKind): Promise<ClaimedRun> {
+          await f.store.spawn(queue, 'waiter', '{}')
+          const parked = await claimActivated(f.store, queue, `park-${queue}`)
+          const timeout = kind === 'a timeout' ? 30 : null
+          expect(await awaitOwned(f.store, queue, parked, 'step', 'go', timeout)).toEqual({
+            emitted: false,
+          })
+          if (kind === 'a timeout') await advance(31_000)
+          else await f.store.emitEvent(queue, 'go', '{"n":1}')
+          const woken = await claimOne(f.store, queue, `wake-${queue}`)
+          expect(woken.wake, `${queue}: the claim hands the wake`).toEqual(WAKES[kind])
+          return woken
+        }
+
+        async function activated(queue: string, run: ClaimedRun): Promise<ClaimedRun> {
+          const live = await f.store.activate(queue, run.runId, run.claimToken, run.claimGen)
+          if (!live) throw new Error(`${queue}: expected to activate the woken run`)
+          return live
+        }
+
+        const wakeHeld = (runId: string) =>
+          readOne(f.raw, `SELECT wake_event, event_payload, wake_step FROM runs WHERE run_id = ?`, [
+            runId,
+          ])
+
+        /** The wake the next claim of `queue` hands its worker, once `waitMs` has passed. */
+        async function nextClaimWake(queue: string, runId: string, waitMs: number) {
+          await advance(waitMs)
+          const next = await claimOne(f.store, queue, `next-${queue}`)
+          expect(next.runId, `${queue}: the same run is claimed again`).toBe(runId)
+          return next.wake ?? null
+        }
+
+        // Each suspension is the one compare-and-set `reschedule` and `suspend` share, to a
+        // later instant (the model's SleepSuspend) and to now (its VoluntaryChain).
+        const SUSPENSIONS: Record<
+          string,
+          { waitMs: number; suspend: (queue: string, run: ClaimedRun) => Promise<void> }
+        > = {
+          'reschedule to a later instant': {
+            waitMs: 11_000,
+            suspend: (queue, run) =>
+              f.store.reschedule(queue, run.runId, run.claimToken, { inSeconds: 10 }),
+          },
+          'reschedule to now': {
+            waitMs: 0,
+            suspend: (queue, run) =>
+              f.store.reschedule(queue, run.runId, run.claimToken, { inSeconds: 0 }),
+          },
+          'suspend to a later instant': {
+            waitMs: 11_000,
+            suspend: (queue, run) =>
+              f.store.suspendRun(
+                queue,
+                run.runId,
+                run.claimToken,
+                { inSeconds: 10 },
+                { key: 'slept', stateJson: '{}' },
+              ),
+          },
+          'suspend to now': {
+            waitMs: 0,
+            suspend: (queue, run) =>
+              f.store.suspendRun(
+                queue,
+                run.runId,
+                run.claimToken,
+                { inSeconds: 0 },
+                { key: 'slept', stateJson: '{}' },
+              ),
+          },
+        }
+
+        it('every suspension of the worker that was handed a wake clears it, and the next claim hands none', async () => {
+          const seen: Record<string, unknown> = {}
+          const expected: Record<string, unknown> = {}
+          let cell = 0
+          for (const kind of Object.keys(WAKES) as WakeKind[]) {
+            for (const [name, { waitMs, suspend }] of Object.entries(SUSPENSIONS)) {
+              const queue = `${Q}-suspended-${cell++}`
+              const run = await activated(queue, await claimedWithWake(queue, kind))
+              await suspend(queue, run)
+              const held = await wakeHeld(run.runId)
+              seen[`${kind} / ${name}`] = {
+                held,
+                nextClaim: await nextClaimWake(queue, run.runId, waitMs),
+              }
+              expected[`${kind} / ${name}`] = { held: NO_WAKE, nextClaim: null }
+            }
+          }
+          expect(seen, 'mutation-verdict:behavior:suspension-consumes-the-wake').toEqual(expected)
+          expect(await engineHistoryViolations(f.raw)).toEqual([])
+        })
+
+        it('completing clears the wake the worker was handed', async () => {
+          const seen: Record<string, unknown> = {}
+          const expected: Record<string, unknown> = {}
+          let cell = 0
+          for (const kind of Object.keys(WAKES) as WakeKind[]) {
+            const queue = `${Q}-completed-${cell++}`
+            const run = await activated(queue, await claimedWithWake(queue, kind))
+            await f.store.complete(queue, run.runId, run.claimToken, '1')
+            seen[kind] = await wakeHeld(run.runId)
+            expected[kind] = NO_WAKE
+          }
+          expect(seen, 'mutation-verdict:behavior:completion-consumes-the-wake').toEqual(expected)
+          expect(await engineHistoryViolations(f.raw)).toEqual([])
+        })
+
+        it('a launch deferral ends no pass: it keeps the wake, and the next claim hands it again', async () => {
+          const seen: Record<string, unknown> = {}
+          const expected: Record<string, unknown> = {}
+          let cell = 0
+          for (const kind of Object.keys(WAKES) as WakeKind[]) {
+            const queue = `${Q}-deferred-${cell++}`
+            const run = await claimedWithWake(queue, kind)
+            const before = await wakeHeld(run.runId)
+            await f.store.deferLaunch(queue, run.runId, run.claimToken, run.claimGen, 15)
+            seen[kind] = {
+              kept: await wakeHeld(run.runId),
+              nextClaim: await nextClaimWake(queue, run.runId, 16_000),
+            }
+            expected[kind] = { kept: before, nextClaim: WAKES[kind] }
+            expect(before?.wake_event, `${kind}: the run held a wake to keep`).toBe('go')
+          }
+          expect(seen, 'mutation-verdict:behavior:launch-deferral-keeps-the-wake').toEqual(expected)
+          expect(await engineHistoryViolations(f.raw)).toEqual([])
+        })
+      })
+
       it('no resurrection: cancelling a waiting task removes its wait; emit wakes nothing', async () => {
         const spawned = await f.store.spawn(Q, 'doomed', '{}')
         const run = await claimActivated(f.store, Q, 'w1')
