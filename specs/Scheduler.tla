@@ -36,13 +36,15 @@
 \*                            at FIRST start, recomputed idempotently on
 \*                            every re-activation)
 \*   Heartbeat            <-> db.batch('heartbeat')
-\*   CompleteRun          <-> complete()  (clears the cancel deadline)
+\*   CompleteRun          <-> complete()  (clears the cancel deadline and
+\*                            the wake the pass was handed)
 \*   FailRunWithRetry /
 \*     FailRunTerminal    <-> fail()  (two branches of one batch; Terminal is
 \*                            the max-attempts branch; the retry successor
 \*                            carries wake_event/event_payload forward)
 \*   SleepSuspend /
-\*     VoluntaryChain     <-> reschedule()
+\*     VoluntaryChain     <-> reschedule() and suspend(): one compare-and-set,
+\*                            which clears the wake the pass was handed
 \*   DeferLaunch          <-> 'defer-launch' (SPEC-FIRST): the rolling-deploy
 \*                            deferral, decided before activation from the
 \*                            claimed task's name, fenced on the claim receipt
@@ -213,12 +215,35 @@
 \*    parked copy equals the event row) is non-vacuous.  NoPayload = 0 is
 \*    SQL NULL: a claimed run with wake_event set and payload NULL is the
 \*    TimeoutError wake (decodeClaimedRun's timedOut branch).
-\*  - wake_event/event_payload persist on the run row after delivery until
-\*    the next await overwrites them or a successor carries them (faithful:
-\*    no impl transition clears them).  IMPLEMENTATION NOTE: the SDK must treat them
-\*    as "latest wake reason", memoizing consumption via checkpoints -- a
-\*    resumed run that suspends again via plain sleepFor will re-see stale
-\*    wake fields at its next claim.
+\*  - A WAKE IS CONSUMED BY THE TRANSITION THAT ENDS THE PASS IT WAS HANDED
+\*    TO.  wake_event/event_payload stay on the run row from the await that
+\*    parks the run until the worker that was handed them ends its pass
+\*    without failing: CompleteRun, SleepSuspend and VoluntaryChain clear
+\*    both (impl: complete, and the one compare-and-set reschedule and
+\*    suspend share, set wake_event, event_payload and wake_step to NULL).
+\*    A new await replaces them (AwaitEventMiss).  A failure keeps them: the
+\*    failed run holds them and its successor carries them (FailRunWithRetry,
+\*    SweepClaimTimeout, RetryTask), because that pass may not have finished
+\*    with the wake.  A transition no worker pass stands behind keeps them
+\*    too: DeferLaunch and SweepLostLaunch park a run that was claimed and
+\*    never activated, so nothing was handed the wake.  The dead rows of a
+\*    failure or a cancellation keep theirs: a revival carries a failed
+\*    run's, and a purge's barrier reads them (Retention.tla).
+\*    WakeConsumedByItsPass states the clearing for every transition of that
+\*    shape, and PayloadAuthority that nothing else changes the payload.
+\*    wake_step, the step of the await a wake answers, is not modeled: the
+\*    implementation writes and clears it with wake_event.
+\*    WHAT THIS PUTS ON THE SDK: the claim after a suspension hands no wake,
+\*    so a wake is presented to one pass and, after a failure, to the
+\*    successor's.  The answer a wake carries (the payload, or that the
+\*    await timed out) must therefore be durable, as the await's
+\*    checkpoint, before the pass that was handed it suspends or completes.
+\*    A wake cleared with no checkpoint behind it is lost: the replayed
+\*    await asks the store again, an emitted event answers the same payload,
+\*    and a timeout is forgotten and the await waits once more.  The other
+\*    half is that a carried wake can name an await whose checkpoint the
+\*    failed pass already wrote, so a memoized await retires its wake unread.
+\*    This model does not check the obligation: checkpoints are outside it.
 \*  - Cancel canonicalizes availableAt/leaseDeadline/waitAt of the runs it
 \*    kills to 0 (impl: claim_expires_at = NULL, wait rows deleted).
 \*    Nothing reads these fields off non-live runs; zeroing merges
@@ -260,7 +285,8 @@
 \*     write: a replay under a live fence re-extends from now, which is a
 \*     legal fresh heartbeat; after fence loss it is zero-row)
 \*   'complete' -> CompleteRun  [cas-fenced]  (replay finds state #
-\*     'running': zero-row)
+\*     'running': zero-row; the compare-and-set clears the wake the pass was
+\*     handed)
 \*   'fail' -> FailRunWithRetry / FailRunTerminal  [cas-fenced]  (two arms of
 \*     one batch, Terminal at the budget; replay zero-row; the successor
 \*     insert keys on the CAS stamp, so no double successor)
@@ -268,12 +294,14 @@
 \*     same transition of the run, either arm, taken by a failed rollback of a
 \*     task that is rolling back; what it means for the saga is Sagas.tla's
 \*     RollbackRetry and RollbackHalts)
-\*   'reschedule' -> SleepSuspend / VoluntaryChain  [cas-fenced]
+\*   'reschedule' -> SleepSuspend / VoluntaryChain  [cas-fenced]  (the wake
+\*     the pass was handed is cleared by the compare-and-set itself)
 \*   'defer-launch' -> DeferLaunch  [cas-fenced]  (fenced on the claim receipt:
 \*     a replay finds the run parked, or activated, and matches nothing)
 \*   'retry-task' -> RetryTask  [cas-fenced]  (a replay finds the task no longer
 \*     failed, or its revival run live, and writes nothing)
-\*   'suspend' -> SleepSuspend  [cas-fenced]  (reschedule's transition plus
+\*   'suspend' -> SleepSuspend / VoluntaryChain  [cas-fenced]  (reschedule's
+\*     compare-and-set, so either arm and the same cleared wake, plus
 \*     the suspension MARKER in the same batch — the marker's meaning, "the
 \*     wake already happened", is only sound if it commits with the park;
 \*     checkpoint content itself stays unmodeled (header), the atomicity
@@ -475,7 +503,8 @@ VARIABLES
   relaunchCount,  \* lost-launch reopens of this row (per-row, never reset)
   leaseDeadline,  \* claim_expires_at; meaningful only while running
   availableAt,    \* due time while pending/sleeping; Inf = untimed wait
-  wakeEvent,      \* runs.wake_event: last event this run waited on (parked)
+  wakeEvent,      \* runs.wake_event: the event of the wake this run holds,
+                  \* from its await until the pass handed the wake ends
   runPayload,     \* runs.event_payload: parked payload, NoPayload = NULL
   nextRun,        \* pool allocation pointer
   \* -- waits table (serial: at most one outstanding wait per run, S3.8.3;
@@ -542,6 +571,13 @@ ReceiptFenced(m) ==
 MarkDispatched(c) == dispatched' = [dispatched EXCEPT ![runTask[c.run]] = TRUE]
 
 CtxKey(c) == [run |-> c.run, gen |-> c.gen]
+
+\* The wake a pass was handed is consumed when the pass ends without failing
+\* (header note).  The twin of the stores' cleared wake columns, which
+\* complete and the compare-and-set of reschedule and suspend both assign.
+ConsumeWake(r) ==
+  /\ wakeEvent'  = [wakeEvent EXCEPT ![r] = NoEvent]
+  /\ runPayload' = [runPayload EXCEPT ![r] = NoPayload]
 
 -----------------------------------------------------------------------------
 
@@ -781,19 +817,22 @@ Heartbeat(c) ==
 \* CompleteRun <-> complete(): fenced terminal transition; context exits.
 \* The task's cancel deadline is cleared (impl: cancel_at_ms = NULL).
 \* fail() deliberately does NOT clear it: max_duration keeps metering the
-\* task across user retries, anchored at first start.
+\* task across user retries, anchored at first start.  The wake the pass was
+\* handed is consumed (header note): a completed run holds no wake, and
+\* fail() keeps it for the successor.
 CompleteRun(c) ==
   /\ c \in contexts
   /\ Fenced(c)
   /\ runState'  = [runState EXCEPT ![c.run] = "completed"]
   /\ taskState' = [taskState EXCEPT ![runTask[c.run]] = "completed"]
   /\ cancelAt'  = [cancelAt EXCEPT ![runTask[c.run]] = Inf]
+  /\ ConsumeWake(c.run)
   /\ contexts' = contexts \ {c}
   /\ tokRuns' = tokRuns \ {c.run}   \* impl stamps claimed_by on exit
   /\ MarkDispatched(c)
   /\ UNCHANGED <<maxAttempts, retries, now, attempts, infraRetries, hops, policy, firstStarted,
                  runTask, runAttempt, claimGen, activatedGen, relaunchCount,
-                 leaseDeadline, availableAt, wakeEvent, runPayload, waitEv,
+                 leaseDeadline, availableAt, waitEv,
                  waitAt, eventState, nextRun, channel, nextCtx>>
   /\ lastAction' = "Complete" /\ lastCtx' = CtxKey(c)
 
@@ -846,9 +885,10 @@ FailRunTerminal(c) ==
                  waitAt, eventState, nextRun, channel, nextCtx>>
   /\ lastAction' = "FailRunTerminal" /\ lastCtx' = CtxKey(c)
 
-\* SleepSuspend <-> reschedule() with a future wake (S3.2 sleepFor): SAME
-\* run row re-scheduled, no accounting consumed; context exits.  Parked
-\* wake fields are deliberately NOT cleared (header note).
+\* SleepSuspend <-> reschedule() or suspend() with a future wake (S3.2
+\* sleepFor): SAME run row re-scheduled, no accounting consumed; context
+\* exits.  The wake the pass was handed is consumed (header note): the next
+\* claim of this run is a timer's, and it hands the worker no wake.
 \*
 \* Like every suspension, it requires the owning TASK to be eligible: its
 \* cancellation deadline not yet due.  Fenced(c) already implies the task is
@@ -867,18 +907,21 @@ SleepSuspend(c) ==
        /\ availableAt' = [availableAt EXCEPT ![c.run] = Clip(now + SleepDur)]
        /\ taskState'   = [taskState EXCEPT ![t] = "sleeping"]
        /\ hops'        = [hops EXCEPT ![t] = @ + 1]
+  /\ ConsumeWake(c.run)
   /\ contexts' = contexts \ {c}
   /\ tokRuns' = tokRuns \ {c.run}   \* impl stamps claimed_by on exit
   /\ MarkDispatched(c)
   /\ UNCHANGED <<maxAttempts, retries, now, attempts, infraRetries, policy, cancelAt,
                  firstStarted, runTask, runAttempt, claimGen, activatedGen,
-                 relaunchCount, leaseDeadline, wakeEvent, runPayload,
+                 relaunchCount, leaseDeadline,
                  waitEv, waitAt, eventState, nextRun, channel, nextCtx>>
   /\ lastAction' = "Sleep" /\ lastCtx' = CtxKey(c)
 
-\* VoluntaryChain <-> reschedule(now) (S3.2 voluntary attempt-neutral
-\* chaining): same row, same attempt, due immediately; context exits.  The
-\* sanctioned continuation path -- costs nothing but a hop.
+\* VoluntaryChain <-> reschedule(now), or suspend() with a wake already due
+\* (S3.2 voluntary attempt-neutral chaining): same row, same attempt, due
+\* immediately; context exits.  The sanctioned continuation path: it costs
+\* nothing but a hop.  It is SleepSuspend's compare-and-set, so it consumes
+\* the wake the pass was handed as that does.
 VoluntaryChain(c) ==
   /\ c \in contexts
   /\ Fenced(c)
@@ -889,12 +932,13 @@ VoluntaryChain(c) ==
        /\ availableAt' = [availableAt EXCEPT ![c.run] = now]
        /\ taskState'   = [taskState EXCEPT ![t] = "pending"]
        /\ hops'        = [hops EXCEPT ![t] = @ + 1]
+  /\ ConsumeWake(c.run)
   /\ contexts' = contexts \ {c}
   /\ tokRuns' = tokRuns \ {c.run}   \* impl stamps claimed_by on exit
   /\ MarkDispatched(c)
   /\ UNCHANGED <<maxAttempts, retries, now, attempts, infraRetries, policy, cancelAt,
                  firstStarted, runTask, runAttempt, claimGen, activatedGen,
-                 relaunchCount, leaseDeadline, wakeEvent, runPayload,
+                 relaunchCount, leaseDeadline,
                  waitEv, waitAt, eventState, nextRun, channel, nextCtx>>
   /\ lastAction' = "Chain" /\ lastCtx' = CtxKey(c)
 
@@ -921,8 +965,8 @@ AwaitEventHit(c, e) ==
 \* register `WHERE (SELECT payload...) IS NULL` folds the branch into the
 \* guard; no client round trip between check and sleep).  The run sleeps
 \* with available_at = the timeout (or Inf for untimed waits -- claimable
-\* only via emit's flip); wake_event is parked with a NULL payload; any
-\* stale wake fields from a previous wake are overwritten.  Consumes a hop
+\* only via emit's flip); wake_event is parked with a NULL payload; a wake
+\* the pass was handed and still holds is replaced.  Consumes a hop
 \* (header note).  The serial-wait constraint (S3.8.3: ONE outstanding wait
 \* per run) is structural: the wait is a per-run field, and a running run
 \* has no wait (WaitIntegrity), so registration never finds one to violate.
@@ -1469,13 +1513,19 @@ EmitAuthority ==
     ]_vars
 
 \* PROPERTY (events): the parked payload slot (runs.event_payload) changes
-\* only through the three sanctioned channels -- (a) an emit delivering to
+\* only through the four sanctioned channels: (a) an emit delivering to
 \* a run that was REGISTERED (pre-state wait row!), writing exactly the
 \* event's payload; (b) a new await registration clearing the slot for the
 \* run of the acting fenced context; (c) successor creation copying onto a
-\* fresh (pre-state unused) row.  Together with WaitIntegrity this is the
-\* no-resurrection theorem in action form: after a timeout consumed the
-\* wait, no emit can ever set this run's payload.
+\* fresh (pre-state unused) row; (d) the pass that was handed the payload
+\* ending without failing (a sleep, a chain, or a completion by the acting
+\* fenced context), which clears the slot of that context's run and of no
+\* other.  Only (a) writes a payload onto a row that exists, so together
+\* with WaitIntegrity this is the no-resurrection theorem in action form:
+\* after a timeout consumed the wait, no emit can ever set this run's
+\* payload.  It is also what holds the transitions that must KEEP a wake:
+\* a deferral, a lost-launch reopen, a failure or a cancellation that
+\* dropped a payload is none of the four.
 PayloadAuthority ==
   [][ \A r \in RunIds :
         (runPayload'[r] # runPayload[r]) =>
@@ -1487,6 +1537,9 @@ PayloadAuthority ==
              /\ runPayload'[r] = NoPayload
           \/ /\ lastAction' \in {"SweepClaimTimeout", "FailRunWithRetry", "RetryTask"}
              /\ runState[r] = "unused"
+          \/ /\ lastAction' \in {"Sleep", "Chain", "Complete"}
+             /\ lastCtx'.run = r
+             /\ runPayload'[r] = NoPayload
     ]_vars
 
 \* PROPERTY (events): A WAKE IS CONSUMED BY THE PASS IT WAS HANDED TO.  A run
