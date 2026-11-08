@@ -7379,7 +7379,13 @@ maintainer approved the two contract changes this section states below on
   namespace that names no parent. A policy's windows are a nominal type that
   `retentionWindowsMs` alone makes, after it has held each window to the floor,
   so a window under the floor takes a cast to write. The stamp proof is the
-  dialect's fragment. A case in core holds that, of everything retention's
+  dialect's fragment, and the clock the windows are measured from is the clock
+  of the batch the dialect opens. A store's own port is therefore the one way
+  in for a caller that holds a port. A caller that writes a dialect of its own
+  and hands it to `createRetention` chooses both, and deletes a task whose
+  window has not passed. That caller holds a raw executor to run its batch on,
+  and deletes any row with a statement of its own, so it is outside what the
+  barrier holds. A case in core holds that, of everything retention's
   four modules export, the entry exports the factory, the walk and the size of
   the walk's page, and nothing else. A case on libSQL
   holds the state that showed the gap: a child that completed a moment ago

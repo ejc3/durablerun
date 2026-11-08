@@ -112,6 +112,8 @@ Deferred (recorded in BUILD.md):
 
 A builder of the purge exported through a module the entry case does not read would ship: the case names three modules. The property is that nothing the entry exports can build the marked statement, and nothing computes that.
 
+A caller that writes a `RetentionDialect` of its own and hands it to `createRetention` chooses two of the barrier's inputs: the clock of the batch the dialect opens, and the proof that a stamp is stored. With a clock ten years ahead and a proof that is always true, such a port deletes a task that completed a moment ago, which a store's own port keeps. The one read of this fold, on 2026-11-08, wrote and ran that. Nothing is changed for it: that caller runs its batch on a raw executor, which deletes any row with a statement of its own, so it is outside what the barrier holds. What was wrong is what three comments said, that nothing outside core chooses the barrier's inputs, and PR5.5b corrects them to say that a store's own port is the one way in for a caller that holds a port.
+
 A purge built inside core with windows written through a cast would ship. A brand is a compile-time fact.
 
 Every other statement builder of the engine is still exported from the entry with its binds its caller's, because the stores, which are other packages, build their batches from them. A caller can build a batch of the engine's own statements with values of its choosing. The rule that only a purge deletes holds that such a batch deletes no row of a unit. It holds nothing else about it.
