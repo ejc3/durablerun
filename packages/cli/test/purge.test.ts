@@ -1004,6 +1004,51 @@ describe('a purge whose store answers otherwise than a clean run', () => {
     })
   })
 
+  it('takes a unit that a unit it lists as gone had kept: the purge of a failed parent is delivered twice, and its child goes in the same run', () =>
+    onDb('purge-gone-parent', async (db) => {
+      const { parent, child } = await childOfAFailedParent(db)
+      await aged(db)
+      // The child is listed first and kept. The second purge sent is its parent's.
+      const first = await purge(
+        db,
+        [...PURGE_EVERY_STATE, '--execute'],
+        faultAt({ label: 'purge-unit', occurrence: 2 }, 'duplicate'),
+      )
+      const left = await tasksLeft(db)
+      const again = await purge(db, [...PURGE_EVERY_STATE, '--execute'])
+      const said = ({ exit, answer }: Awaited<ReturnType<typeof purge>>) => ({
+        exit,
+        purged: idsOf(answer.purged),
+        kept: idsOf(answer.kept),
+        gone: idsOf(answer.gone),
+        examined: answer.examined,
+        more: answer.more,
+        finished: answer.finished,
+      })
+      expect({ first: said(first), left, again: said(again) }).toEqual({
+        first: {
+          exit: 0,
+          purged: [child],
+          kept: [],
+          gone: [parent],
+          examined: 3,
+          more: false,
+          finished: true,
+        },
+        left: [],
+        // A run that says no more remain leaves nothing for the same command line.
+        again: {
+          exit: 0,
+          purged: [],
+          kept: [],
+          gone: [],
+          examined: 0,
+          more: false,
+          finished: true,
+        },
+      })
+    }))
+
   it('prints the units that went before an outage, exits 6 and says where it stopped, and run again purges what is left', async () => {
     for (const fault of ['crash-before', 'crash-after'] as const) {
       await onDb(`purge-outage-${fault}`, async (db) => {

@@ -255,6 +255,41 @@ describe('one walk is one pass', () => {
       more: false,
     })
   })
+
+  it('tries again a unit that a unit it lists as gone had kept: a parent another purger takes, a parent whose purge is delivered twice, and the holder of an outcome', async () => {
+    const heldBy = (holder: string): Unit => ({
+      taskId: 'kept',
+      endedAtMs: 1,
+      keptBy: (there) => (there.has(holder) ? ['noRunHoldsTheOutcome'] : []),
+    })
+    /** A port over `units` whose purge of `leaver` answers that no unit was there. */
+    const walked = async (units: readonly Unit[], leaver: string, how: 'another' | 'twice') => {
+      const queue = queueOf(units)
+      const port: Retention = {
+        ...queue.port,
+        purgeUnit: async (name, unit, policy) => {
+          if (unit.taskId !== leaver) return queue.port.purgeUnit(name, unit, policy)
+          // Another purger takes the unit before this purge, or this purge is delivered
+          // twice and the second answer is the one read.
+          if (how === 'another') queue.there.delete(leaver)
+          else await queue.port.purgeUnit(name, unit, policy)
+          return queue.port.purgeUnit(name, unit, policy)
+        },
+      }
+      const first = await purgeWalk(port, Q, POLICY, { limit: 10, execute: true })
+      return { first: said(first), left: [...queue.there.keys()] }
+    }
+    // The kept unit is listed first, and what keeps it leaves the queue after that look.
+    const went = (leaver: string) => ({
+      first: { taken: ['kept'], kept: [], gone: [leaver], examined: 3, more: false },
+      left: [],
+    })
+    expect({
+      another: await walked([childOf('parent', 'kept', 1), free('parent', 2)], 'parent', 'another'),
+      twice: await walked([childOf('parent', 'kept', 1), free('parent', 2)], 'parent', 'twice'),
+      holder: await walked([heldBy('holder'), free('holder', 2)], 'holder', 'twice'),
+    }).toEqual({ another: went('parent'), twice: went('parent'), holder: went('holder') })
+  })
 })
 
 describe('what bounds a walk', () => {
