@@ -65,6 +65,8 @@ interface DriveOptions {
   readonly others?: Record<string, TaskHandler>
   /** How `main` is spawned: its attempts, when a case fails one. */
   readonly spawn?: SpawnOptions
+  /** Every checkpoint write of a pass waits a turn of the event loop, as a store over a network does. */
+  readonly overANetwork?: boolean
 }
 
 /**
@@ -104,6 +106,10 @@ async function drive(f: Fixture, main: TaskHandler, options: DriveOptions = {}):
         getCheckpoints: async (...args) => {
           await during()
           return f.store.getCheckpoints(...args)
+        },
+        setCheckpoint: async (...args) => {
+          if (options.overANetwork) await new Promise((resolve) => setImmediate(resolve))
+          return f.store.setCheckpoint(...args)
         },
         awaitEvent: (...args) => {
           registered.push(args[4])
@@ -420,4 +426,50 @@ describe('a pass that is handed a wake stores its answer before it can end', () 
       f.close()
     }
   })
+})
+
+/**
+ * Two flows that record under one step name. The name is numbered in the order the calls
+ * arrive, so the flow whose result reaches it first takes `rec`, on every pass. The pass that
+ * is handed the timeout hands it to the awaiting flow while the other flow is suspending the
+ * run, and what that flow stores before the park lands is read by the pass after it.
+ */
+describe('flows that share a step name, one behind a sleep and one behind an await that times out', () => {
+  const waits = async (ctx: TaskContext) => [
+    await answered(ctx.awaitEvent('go', { timeoutSeconds: 30 })),
+    await ctx.step('rec', () => 'the awaiting flow'),
+  ]
+  const sleeps = async (ctx: TaskContext) => {
+    await ctx.sleepFor(100)
+    return ['slept', await ctx.step('rec', () => 'the sleeping flow')]
+  }
+  const ORDERS = {
+    'the awaiting flow started first': async (ctx: TaskContext) => {
+      const waited = waits(ctx)
+      const slept = sleeps(ctx)
+      return Promise.all([waited, slept])
+    },
+    'the sleeping flow started first': async (ctx: TaskContext) => {
+      const slept = sleeps(ctx)
+      const waited = waits(ctx)
+      return Promise.all([waited, slept])
+    },
+  }
+  for (const [order, task] of Object.entries(ORDERS)) {
+    for (const overANetwork of [false, true]) {
+      it(`${order}, on a store that answers ${overANetwork ? 'a turn later' : 'at once'}: each flow is handed the step it ran`, async () => {
+        const f = await fx(`wake-answer shared ${order} ${overANetwork}`)
+        try {
+          const run = await drive(f, task, { overANetwork })
+          expect.soft(run.result, 'what the task completed with').toEqual([
+            ['timeout', 'the awaiting flow'],
+            ['slept', 'the sleeping flow'],
+          ])
+          expect.soft(run.endedAtSeconds, 'when the task ended').toBe(130)
+        } finally {
+          f.close()
+        }
+      })
+    }
+  }
 })
