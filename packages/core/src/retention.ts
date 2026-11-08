@@ -37,6 +37,7 @@ import {
   MAX_EPOCH_MS,
   PERSISTED_INTEGER_BOUNDS,
   decodeBoundedInteger,
+  refusedValue,
 } from './validate.js'
 
 const {
@@ -130,7 +131,7 @@ export function retentionWindowsMs(policy: RetentionPolicy): RetentionWindows {
       seconds > MAX_RETENTION_SECONDS
     ) {
       throw new PortRefusalError(
-        `retention policy ${member} must be a whole number of seconds from ${MIN_RETENTION_SECONDS} to ${MAX_RETENTION_SECONDS}, got ${stringFrom(seconds)}`,
+        `retention policy ${member} must be a whole number of seconds from ${MIN_RETENTION_SECONDS} to ${MAX_RETENTION_SECONDS}, got ${refusedValue(seconds)}`,
       )
     }
     return seconds * 1000
@@ -167,7 +168,7 @@ function startAfter(after: PurgeCursor | undefined): PurgeCursor {
     endedAtMs > MAX_EPOCH_MS
   ) {
     throw new PortRefusalError(
-      `purgeCandidates after.endedAtMs must be an integer epoch-ms in [0, ${MAX_EPOCH_MS}], got ${stringFrom(endedAtMs)}`,
+      `purgeCandidates after.endedAtMs must be an integer epoch-ms in [0, ${MAX_EPOCH_MS}], got ${refusedValue(endedAtMs)}`,
     )
   }
   return { endedAtMs, taskId: after.taskId }

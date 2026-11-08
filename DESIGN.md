@@ -7433,7 +7433,11 @@ maintainer approved the two contract changes this section states below on
   window is under 3,600 seconds, is no whole number, or is missing, and a
   cursor whose instant is no epoch-ms in range, is a `PortRefusalError`. A
   limit that is no whole number from 1 to 1,000 is a `RangeError`, as it is for
-  an operator's read.
+  an operator's read. The kind is the member's, whatever stands in the member's
+  place. An object where a window, an instant or the limit is read is refused
+  by that member's kind, and the refusal names it as an object and converts it
+  to no text: a conversion runs the caller's code, and it throws for an object
+  that has no way to a primitive value, as the copy of an object member is.
 - **The walk.** `purgeWalk(retention, queue, policy, { limit, execute? })` is
   the one way a caller goes through a queue's candidates, in core beside the
   port. The verb, the simulated week and the fault matrix run it, where each had
