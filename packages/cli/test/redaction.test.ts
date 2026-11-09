@@ -494,6 +494,22 @@ describe('redaction', () => {
     }
   })
 
+  it('refuses a server URL with no // after its scheme, with exit 2', async () => {
+    // With no //, a driver reads user:password@host out of what the URL's own form calls a path.
+    for (const url of [
+      'postgres:admin:secret%40db.example.io/app',
+      'postgresql:admin:secret%40127.0.0.1:1/app',
+      'mysql:root:secret%40127.0.0.1:1/app',
+      'postgres:/app',
+      'mysql:app',
+    ]) {
+      const run = await runCli(['doctor', '--queue', QUEUE, '--json'], {
+        DURABLERUN_STORE_URL: url,
+      })
+      expect({ url, exit: run.exit }).toEqual({ url, exit: 2 })
+    }
+  })
+
   it("the bin's last catch prints an unexpected error's name and nothing of its message or fields", async () => {
     let printed = ''
     const io: Io = {
