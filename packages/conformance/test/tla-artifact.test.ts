@@ -446,11 +446,21 @@ describe('TLA tool artifact', () => {
       SCOPE_LIMIT_MS,
     )
 
+    // What a transition does to a wake is four action properties, and every configuration
+    // that checks one checks the four: the ci scope, each small configuration, and one
+    // liveness group of the full scope, which is the only place a nightly target checks
+    // them. A configuration that dropped one would pass with a model that is wrong there.
+    const WAKE_PROPERTIES = [
+      'PayloadAuthority',
+      'WakeEventAuthority',
+      'SuccessorCarriesWake',
+      'WakeConsumedByItsPass',
+    ] as const
     // A property about a wake has something to check only at a scope that reaches the
     // wake, and a probe is its witness only at that scope's constants.
     // WakeConsumedByItsPass needs a run that was woken to suspend again, and a deferral
     // needs a woken run to chain on, each of which takes two hops. A lost-launch reopen
-    // of a woken run needs a launch that can be lost. A scope that stopped listing its
+    // of a woken run needs a launch that can be lost. A scope that stopped listing a
     // property, or fell below the constant, would pass with a model that is wrong there,
     // and a probe run at other constants would go on being witnessed beside it.
     const WAKE_SCOPES = [
@@ -458,7 +468,6 @@ describe('TLA tool artifact', () => {
         title:
           'the wake scope checks that a wake is consumed at two hops, and its probes run at its constants',
         scope: 'SchedulerWake.cfg',
-        properties: ['WakeConsumedByItsPass', 'WakeEventAuthority'],
         reaches: { constant: 'MaxHops', atLeast: 2 },
         probes: [
           'ProbeNoWokenRunChains.cfg',
@@ -471,7 +480,6 @@ describe('TLA tool artifact', () => {
         title:
           'a scope that can lose a launch checks that the reopen keeps the wake, and its probe runs at its constants',
         scope: 'SchedulerCI.cfg',
-        properties: ['WakeEventAuthority'],
         reaches: { constant: 'RelaunchCap', atLeast: 1 },
         probes: ['ProbeNoWokenRunIsReopened.cfg'],
       },
@@ -489,13 +497,14 @@ describe('TLA tool artifact', () => {
         .map((line) => line.trim())
         .filter(Boolean)
     }
-    for (const { title, scope, properties, reaches, probes } of WAKE_SCOPES) {
+    const wakePropertiesMissingFrom = async (cfg: string) => {
+      const listed = section(await readFile(join(specs, cfg), 'utf8'), /^PROPERTY$/)
+      return WAKE_PROPERTIES.filter((property) => !listed.includes(property))
+    }
+    for (const { title, scope, reaches, probes } of WAKE_SCOPES) {
       it(title, async () => {
-        const text = await readFile(join(specs, scope), 'utf8')
-        const constants = section(text, /^CONSTANTS$/)
-        const listed = section(text, /^PROPERTY$/)
-        for (const property of properties)
-          expect(listed, `${scope} ${property}`).toContain(property)
+        const constants = section(await readFile(join(specs, scope), 'utf8'), /^CONSTANTS$/)
+        expect(await wakePropertiesMissingFrom(scope), scope).toEqual([])
         const prefix = `${reaches.constant} = `
         const line = constants.find((entry) => entry.startsWith(prefix))
         expect(Number(line?.slice(prefix.length)), `${scope} ${line}`).toBeGreaterThanOrEqual(
@@ -508,6 +517,16 @@ describe('TLA tool artifact', () => {
         }
       })
     }
+
+    it('the ci scope, each small configuration and one liveness group check every property of a wake', async () => {
+      for (const cfg of ['SchedulerCI.cfg', ...(await smallScopes())])
+        expect(await wakePropertiesMissingFrom(cfg), cfg).toEqual([])
+      const groups = (await readdir(specs)).filter((file) =>
+        /^SchedulerLiveness[1-5]\.cfg$/.test(file),
+      )
+      const missing = await Promise.all(groups.map(wakePropertiesMissingFrom))
+      expect(missing, groups.join(' ')).toContainEqual([])
+    })
 
     it('every probe of a woken run belongs to one of the scopes held above', async () => {
       const probes = (await readdir(specs)).filter((file) => /^ProbeNoWokenRun.+\.cfg$/.test(file))
