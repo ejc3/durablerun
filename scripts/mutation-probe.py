@@ -17939,7 +17939,7 @@ MUTATION_SPECS.extend(
         (
             "libsql-url-refuses-another-scheme",
             "packages/store-libsql/src/store-url.ts",
-            "  if (!SERVER.test(url)) {\n",
+            "  if (!SERVER_SCHEMES.some((scheme) => url.toLowerCase().startsWith(scheme))) {\n",
             "  if (false) { // MUTATION: any text goes to the reader of a server's URL\n",
             "a URL under no scheme of libSQL's is refused by the sentence for a server's URL, which names no file: and no :memory: form",
         ),

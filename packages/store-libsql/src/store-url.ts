@@ -20,7 +20,6 @@ export interface LibsqlUrl {
 }
 
 const FILE = /^file:(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?(#.*)?$/is
-const SERVER = /^(?:libsql|https?|wss?):/i
 const SERVER_SCHEMES = ['libsql:', 'https:', 'http:', 'wss:', 'ws:']
 const CACHE = /^cache=(?:shared|private)$/
 
@@ -121,7 +120,7 @@ function readWithoutToken(url: string): LibsqlUrl | StoreUrlRefusal {
   if (url === ':memory:') return { scheme: ':memory:', target: ':memory:', url }
   const file = FILE.exec(url)
   if (file !== null) return readFileUrl(file)
-  if (!SERVER.test(url)) {
+  if (!SERVER_SCHEMES.some((scheme) => url.toLowerCase().startsWith(scheme))) {
     return {
       refused:
         'must be :memory:, or start with file: and name a path, or start with libsql://, https://, http://, wss:// or ws:// and name a host',

@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process'
 import { inspect } from 'node:util'
 import {
   REASON_CANCELLED,
@@ -12,19 +11,16 @@ import { type Io, lastCatch } from '../src/main.js'
 import { readStore } from '../src/open-store.js'
 import { failureReason, resultView } from '../src/render.js'
 import {
-  BIN,
   COMPLETED_KEY,
   type CliDb,
   OWN_QUEUE,
   PURGE_EVERY_STATE,
   PURGE_WINDOWS,
   QUEUE,
-  ROOT,
   SENTINEL,
   type SeededTasks,
   capturingConsole,
   openCliDb,
-  recordingOpener,
   runCli,
   seedTasks,
   writeFlags,
@@ -352,15 +348,6 @@ const targetOf = (url: string): Promise<string> =>
     () => 'x',
   )
 
-/** The bin as a child process, with only PATH and the store URL in its environment. */
-function runBin(url: string, argv: readonly string[]) {
-  return spawnSync(process.execPath, ['--import', 'tsx', BIN, ...argv], {
-    cwd: ROOT,
-    env: { PATH: process.env.PATH ?? '', DURABLERUN_STORE_URL: url },
-    encoding: 'utf8',
-  })
-}
-
 describe('redaction', () => {
   it('a credential in the store URL or its token prints in no stream of any command, and every command answers with an exit code', async () => {
     expect(Object.keys(CREDENTIAL_LINES).sort()).toEqual([...VERBS].sort())
@@ -406,34 +393,6 @@ describe('redaction', () => {
       }
     }
   }, 120_000)
-
-  it("refuses a store URL that does not parse, a password that does not percent-decode, and a libSQL server's URL with a password, with exit 2", async () => {
-    for (const url of [
-      `postgres://admin:x@${CREDENTIAL}#y@db.example.io/app`,
-      `mysql://root:a@b?${CREDENTIAL}@db.example.io/app`,
-      `postgres://admin:p@${CREDENTIAL}/word@db.example.io/app`,
-      `https://tok:${DIGIT_CREDENTIAL}\\${CREDENTIAL}@db.example.io`,
-      `mysql://root:${CREDENTIAL}#x@db.example.io:3306/app`,
-      `postgres://admin:${CREDENTIAL}@[bad/app`,
-      `mysql://root:${CREDENTIAL}%zz@127.0.0.1:1/app`,
-      `postgres://admin:${CREDENTIAL}%zz@127.0.0.1:1/app`,
-      `postgres://admin:${DIGIT_CREDENTIAL}#${CREDENTIAL}@db.example.io/app`,
-      `libsql://tok:${CREDENTIAL}@127.0.0.1:1`,
-      `https://tok:${CREDENTIAL}@127.0.0.1:1`,
-    ]) {
-      const { opener, sent } = recordingOpener()
-      const run = await runCli(
-        ['doctor', '--queue', QUEUE, '--json'],
-        { DURABLERUN_STORE_URL: url },
-        opener,
-      )
-      expect({
-        url: url.replaceAll(CREDENTIAL, '<credential>'),
-        exit: run.exit,
-        sent: sent().length,
-      }).toEqual({ url: url.replaceAll(CREDENTIAL, '<credential>'), exit: 2, sent: 0 })
-    }
-  })
 
   it('refuses a MySQL URL whose query holds a name the store does not take, with exit 2, and prints nothing of the name', async () => {
     // A password pasted after a second separator reads as the name of a query member.
@@ -512,41 +471,6 @@ describe('redaction', () => {
     expect(printed).not.toContain(CREDENTIAL)
     expect(await lastCatch(io, () => Promise.resolve(0))).toBe(0)
   })
-
-  it('the bin prints no credential from a store URL that does not parse, and exits 2', () => {
-    for (const url of [
-      `mysql://root:${CREDENTIAL}#x@db.example.io:3306/app`,
-      `postgres://admin:${CREDENTIAL}@[bad/app`,
-      `libsql://tok:${CREDENTIAL}@exa mple.io`,
-    ]) {
-      const child = runBin(url, ['doctor', '--queue', QUEUE, '--json'])
-      expect({
-        url: url.replaceAll(CREDENTIAL, '<credential>'),
-        exit: child.status,
-        printed: `${child.stdout}${child.stderr}`.includes(CREDENTIAL),
-      }).toEqual({ url: url.replaceAll(CREDENTIAL, '<credential>'), exit: 2, printed: false })
-    }
-  }, 60_000)
-
-  it('the bin prints no credential in any stream, --reveal included, for any URL of the credential sweep', () => {
-    for (const url of CREDENTIAL_URLS) {
-      for (const extra of [[], ['--reveal']]) {
-        const child = runBin(url, ['doctor', '--queue', QUEUE, ...extra])
-        const printed = `${child.stdout}${child.stderr}`
-        expect({
-          url: JSON.stringify(url).replaceAll(CREDENTIAL, '<credential>'),
-          reveal: extra.length > 0,
-          printed: printed.includes(CREDENTIAL) || printed.includes(DIGIT_CREDENTIAL),
-          exited: typeof child.status === 'number',
-        }).toEqual({
-          url: JSON.stringify(url).replaceAll(CREDENTIAL, '<credential>'),
-          reveal: extra.length > 0,
-          printed: false,
-          exited: true,
-        })
-      }
-    }
-  }, 120_000)
 
   it('walks the command table: every command has a sentinel case, and none prints the sentinel without --reveal', async () => {
     expect(Object.keys(CASES).sort()).toEqual([...VERBS].sort())

@@ -362,18 +362,18 @@ export const openStore: StoreOpener = async (reading, ids, options = {}) => {
       reading.window,
     )
   }
-  const opened = reading.open()
+  const client = reading.open()
   // The record is kept outside a test's wrapper, so it sees the batch as the ports did.
-  const wrapped = options.wrapExecutor?.(opened.executor) ?? opened.executor
+  const wrapped = options.wrapExecutor?.(client.executor) ?? client.executor
   const kept =
     options.keepsWhatIsSent === true
       ? keepingWhatIsSent(wrapped)
       : { executor: wrapped, sent: () => NOTHING_KEPT }
   const db = kept.executor
-  const admin = opened.admin(db)
-  const scheduler = opened.scheduler(db, ids)
-  const operator = opened.operator(db)
-  const retention = opened.retention(db, ids)
+  const admin = client.admin(db)
+  const scheduler = client.scheduler(db, ids)
+  const operator = client.operator(db)
+  const retention = client.retention(db, ids)
   return {
     scheme: reading.scheme,
     window: reading.window,
@@ -419,6 +419,6 @@ export const openStore: StoreOpener = async (reading, ids, options = {}) => {
         retention.purgeAdmission(queue, unit, policy),
     }),
     sent: kept.sent,
-    close: () => opened.close(),
+    close: () => client.close(),
   }
 }

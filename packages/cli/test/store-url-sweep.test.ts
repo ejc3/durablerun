@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { type AddressInfo, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { inspect } from 'node:util'
 import { describe, expect, it } from 'vitest'
+import { exitCode } from '../src/exit.js'
 import { DIAL_LINE, type Dial, guardDials } from './dial-guard.js'
 import { BIN, QUEUE, ROOT, capturingConsole, runCli } from './support.js'
 
@@ -39,9 +40,9 @@ async function closedPort(): Promise<number> {
   }
 }
 
-const EXIT_USAGE = 2
-const EXIT_SCHEMA = 5
-const EXIT_UNAVAILABLE = 6
+const EXIT_USAGE = exitCode('usage')
+const EXIT_SCHEMA = exitCode('schema')
+const EXIT_UNAVAILABLE = exitCode('unavailable')
 
 function holdsSecret(text: string): boolean {
   const lower = text.toLowerCase()
@@ -128,30 +129,41 @@ const inProcess: Runner = async ({ url, token }, argv) => {
 
 const GUARD = pathToFileURL(join(ROOT, 'packages', 'cli', 'test', 'dial-guard.ts')).href
 
-/** The bin as a child process, with the dial guard loaded before it. */
-const asChild: Runner = async ({ url, token }, argv) => {
-  const ran = spawnSync(process.execPath, ['--import', 'tsx', '--import', GUARD, BIN, ...argv], {
-    cwd: ROOT,
-    env: {
-      PATH: process.env.PATH ?? '',
-      DURABLERUN_STORE_URL: url,
-      ...(token === undefined ? {} : { DURABLERUN_STORE_TOKEN: token }),
-      DURABLERUN_TEST_DIAL_GUARD: 'stderr',
-    },
-    encoding: 'utf8',
-    timeout: LIMIT_MS,
+/**
+ * The bin as a child process, with the dial guard loaded before it. The child is waited for
+ * and never blocked on, so this file's worker answers its runner while a child runs.
+ */
+const asChild: Runner = ({ url, token }, argv) =>
+  new Promise((ran) => {
+    execFile(
+      process.execPath,
+      ['--import', 'tsx', '--import', GUARD, BIN, ...argv],
+      {
+        cwd: ROOT,
+        env: {
+          PATH: process.env.PATH ?? '',
+          DURABLERUN_STORE_URL: url,
+          ...(token === undefined ? {} : { DURABLERUN_STORE_TOKEN: token }),
+          DURABLERUN_TEST_DIAL_GUARD: 'stderr',
+        },
+        encoding: 'utf8',
+        timeout: LIMIT_MS,
+      },
+      (error, stdout, stderr) => {
+        const lines = stderr.split('\n')
+        // A child that was stopped at the limit, or never started, has no exit status.
+        const status = error === null ? 0 : error.code
+        ran({
+          exit: typeof status === 'number' ? status : 'hung',
+          stdout,
+          printed: `${stdout}${lines.filter((line) => !line.startsWith(DIAL_LINE)).join('\n')}`,
+          dials: lines
+            .filter((line) => line.startsWith(DIAL_LINE))
+            .map((line) => JSON.parse(line.slice(DIAL_LINE.length)) as Dial),
+        })
+      },
+    )
   })
-  const lines = ran.stderr.split('\n')
-  return {
-    // A child that was stopped at the limit has no exit status.
-    exit: ran.status ?? 'hung',
-    stdout: ran.stdout,
-    printed: `${ran.stdout}${lines.filter((line) => !line.startsWith(DIAL_LINE)).join('\n')}`,
-    dials: lines
-      .filter((line) => line.startsWith(DIAL_LINE))
-      .map((line) => JSON.parse(line.slice(DIAL_LINE.length)) as Dial),
-  }
-}
 
 /** A write whose --target names no store: it prints the target of a URL that is taken. */
 const PROBE = ['migrate', '--yes', '--target', 'sweep-elsewhere', '--json']
@@ -188,7 +200,7 @@ async function probe(testCase: SweepCase, run: Runner, problems: string[]) {
       `is ${told?.answer ?? `answered with exit ${seen.exit}`} where the rule says ${testCase.expect}`,
     )
   }
-  return { seen, target: told?.target }
+  return { seen, answer: told?.answer, target: told?.target }
 }
 
 /** What every command line of every case holds: nothing thrown, and no run of the secret. */
@@ -210,10 +222,13 @@ function printedProblems(
 const named = (dials: readonly Dial[]): string =>
   dials.map((dial) => `${dial.host}:${dial.port}`).join(', ')
 
-/** The problems of one case on a server's URL, and none when the rule holds. */
-async function serverProblems(testCase: SweepCase, run: Runner): Promise<string[]> {
+/** The probe's answer for one case on a server's URL, and the case's problems: none when the rule holds. */
+async function serverProblems(
+  testCase: SweepCase,
+  run: Runner,
+): Promise<{ answer: Answer | undefined; problems: string[] }> {
   const problems: string[] = []
-  const { seen: probeSeen, target } = await probe(testCase, run, problems)
+  const { seen: probeSeen, answer, target } = await probe(testCase, run, problems)
   const runs: [readonly string[], Seen][] = [[PROBE, probeSeen]]
   for (const argv of [READ, ...writesTo(target ?? 'sweep-elsewhere')]) {
     runs.push([argv, await run(testCase, argv)])
@@ -241,11 +256,10 @@ async function serverProblems(testCase: SweepCase, run: Runner): Promise<string[
     if (seen.exit !== EXIT_UNAVAILABLE) problems.push(`${line} exits ${seen.exit}`)
     if (seen.dials.length === 0) problems.push(`${line} dialed nothing`)
   }
-  return problems
+  return { answer, problems }
 }
 
 interface ServerDialect {
-  readonly name: string
   /** The schemes the CLI opens this store by. */
   readonly schemes: readonly string[]
   /** Whether a URL of this store takes a user name and a password. */
@@ -259,7 +273,6 @@ interface ServerDialect {
 }
 
 const POSTGRESQL: ServerDialect = {
-  name: 'PostgreSQL',
   schemes: ['postgres:', 'postgresql:'],
   credentials: true,
   free: ['options'],
@@ -267,7 +280,6 @@ const POSTGRESQL: ServerDialect = {
   token: false,
 }
 const MYSQL: ServerDialect = {
-  name: 'MySQL',
   schemes: ['mysql:'],
   credentials: true,
   free: [],
@@ -275,7 +287,6 @@ const MYSQL: ServerDialect = {
   token: false,
 }
 const LIBSQL: ServerDialect = {
-  name: 'libSQL',
   schemes: ['libsql:', 'https:', 'wss:'],
   credentials: false,
   free: ['authToken'],
@@ -365,6 +376,7 @@ function serverCases(dialect: ServerDialect, scheme: string, port: number): Swee
   add('the host', `${scheme}//${credentials}${SECRET}:${port}/app`, 'taken')
   if (dialect.credentials) add('the host', `${scheme}//${SECRET}:${port}/app`, 'taken')
   add('the host', `${scheme}//${credentials}127.0.0.1\\${SECRET}:${port}/app`, 'refused')
+  add('the password before a host that is none', `${scheme}//u:${SECRET}@[bad/app`, 'refused')
   // A port with a zero before it is the same port, and --target names it as the driver dials it.
   add(
     'a port written with a zero before it',
@@ -406,7 +418,7 @@ function serverCases(dialect: ServerDialect, scheme: string, port: number): Swee
   return cases
 }
 
-/** One line for each case that broke the rule, and the counts that show the sweep ran. */
+/** One line for each case that broke the rule, and how many URLs a command answered each way. */
 interface Swept {
   readonly broken: readonly string[]
   readonly taken: number
@@ -415,17 +427,17 @@ interface Swept {
 
 async function sweep(cases: readonly SweepCase[], run: Runner): Promise<Swept> {
   const broken: string[] = []
+  let taken = 0
+  let refused = 0
   for (const testCase of cases) {
-    const problems = await serverProblems(testCase, run)
+    const { answer, problems } = await serverProblems(testCase, run)
+    if (answer === 'taken') taken++
+    if (answer === 'refused') refused++
     if (problems.length > 0) {
       broken.push(`${testCase.position}: ${JSON.stringify(testCase.url)}: ${problems.join('; ')}`)
     }
   }
-  return {
-    broken,
-    taken: cases.filter((testCase) => testCase.expect === 'taken').length,
-    refused: cases.filter((testCase) => testCase.expect === 'refused').length,
-  }
+  return { broken, taken, refused }
 }
 
 /** Sweeps one store's schemes in process. `marker` names the mutation a broken case answers. */
@@ -434,11 +446,9 @@ async function sweepsClean(dialect: ServerDialect, marker: string): Promise<void
   const cases = dialect.schemes.flatMap((scheme) => serverCases(dialect, scheme, port))
   const swept = await sweep(cases, inProcess)
   expect(swept.broken, marker).toEqual([])
-  // The sweep did something: each scheme has cases the rule takes and cases it refuses.
-  expect({
-    taken: swept.taken >= 4 * dialect.schemes.length,
-    refused: swept.refused >= 40 * dialect.schemes.length,
-  }).toEqual({ taken: true, refused: true })
+  // The sweep did something: on each scheme a command took some URLs and refused others.
+  expect(swept.taken).toBeGreaterThanOrEqual(4 * dialect.schemes.length)
+  expect(swept.refused).toBeGreaterThanOrEqual(40 * dialect.schemes.length)
 }
 
 describe('the sweep of a secret through every position of a store URL', () => {
@@ -542,9 +552,7 @@ describe('the sweep of a secret through every position of a store URL', () => {
     expect(sample).toHaveLength(SERVERS.length * SAMPLED.size)
     const swept = await sweep(sample, asChild)
     expect(swept.broken).toEqual([])
-    expect({ taken: swept.taken >= 4, refused: swept.refused >= 6 }).toEqual({
-      taken: true,
-      refused: true,
-    })
+    expect(swept.taken).toBeGreaterThanOrEqual(4)
+    expect(swept.refused).toBeGreaterThanOrEqual(6)
   }, 300_000)
 })

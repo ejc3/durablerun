@@ -106,7 +106,10 @@ export function readServerUrl(
   const at = authority.lastIndexOf('@')
   const credentials = at < 0 ? undefined : authority.slice(0, at)
   const colon = credentials?.indexOf(':') ?? -1
-  const user = credentials === undefined ? undefined : decoded(credentials.split(':', 1)[0] ?? '')
+  const user =
+    credentials === undefined
+      ? undefined
+      : decoded(colon < 0 ? credentials : credentials.slice(0, colon))
   const password =
     credentials === undefined || colon < 0 ? undefined : decoded(credentials.slice(colon + 1))
   const path = decoded(rawPath)
@@ -142,10 +145,7 @@ export function readServerUrl(
     if (name === undefined || value === undefined) return { refused: DOES_NOT_DECODE }
     if (!members.includes(name)) {
       return {
-        refused:
-          members.length === 0
-            ? 'must hold no query'
-            : `holds a query member this store does not take; it takes ${members.join(', ')}`,
+        refused: `holds a query member this store does not take; it takes ${members.join(', ')}`,
       }
     }
     if (taken.has(name)) return { refused: 'names a query member twice' }

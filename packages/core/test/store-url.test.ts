@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { readServerUrl } from '../src/store-url.js'
 
-const read = (url: string, members: readonly string[] = ['mode', 'options']) =>
-  readServerUrl(url, ['db:', 'dbs:'], members)
+const read = (url: string) => readServerUrl(url, ['db:', 'dbs:'], ['mode', 'options'])
 
 /** The refusal of `url`, or 'taken' when it is read. */
-function refusal(url: string, members?: readonly string[]): string {
-  const answer = read(url, members)
+function refusal(url: string): string {
+  const answer = read(url)
   return 'refused' in answer ? answer.refused : 'taken'
 }
 
@@ -163,9 +162,8 @@ describe('the one reader of a server URL', () => {
         expect({ url, says: refusal(url).includes(says) }, marker).toEqual({ url, says: true })
       }
     }
-    // A store that takes no member says so, and names none.
-    expect(refusal('db://db.example.io/app?mode=x', [])).toBe('must hold no query')
-    expect(refusal('db://db.example.io/app?', [])).toBe('taken')
+    // A query with no member in it is no query.
+    expect(refusal('db://db.example.io/app?')).toBe('taken')
   })
 
   it('answers a refusal that is one of its own sentences, whatever the URL holds', () => {
