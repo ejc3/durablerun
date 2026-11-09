@@ -213,7 +213,10 @@ describe('the one reader of a server URL', () => {
       'db://db.example.io/app\u007f',
       'other://db.example.io/app\n',
     ]) {
-      expect({ url, says: refusal(url).includes(SPACE) }).toEqual({ url, says: true })
+      expect(
+        { url, says: refusal(url).includes(SPACE) },
+        'mutation-verdict:behavior:store-url-refuses-a-space-or-a-control-character',
+      ).toEqual({ url, says: true })
     }
     // A space that is percent-encoded, or a + in the query, is a space of the value it is in.
     expect(read('db://me:p%20w@db.example.io/a%20b?mode=x+y&options=-c%20k')).toMatchObject({
@@ -233,6 +236,7 @@ describe('the fields a configuration states beside a URL', () => {
   it('lays a field stated with a value over what the URL says, and adds one the URL does not write', () => {
     expect(
       statedOverUrl<Record<string, unknown>>(read, { host: 'other.example.io', max: 2 }),
+      'mutation-verdict:behavior:store-url-stated-fields-stand-over-the-reading',
     ).toEqual({
       host: 'other.example.io',
       port: 5433,
@@ -251,7 +255,10 @@ describe('the fields a configuration states beside a URL', () => {
   })
 
   it('takes a field stated as undefined as not stated, so it erases nothing the URL says', () => {
-    expect(statedOverUrl(read, { host: undefined, tls: undefined, port: 5999 })).toEqual({
+    expect(
+      statedOverUrl(read, { host: undefined, tls: undefined, port: 5999 }),
+      'mutation-verdict:behavior:store-url-a-field-stated-as-undefined-states-nothing',
+    ).toEqual({
       host: 'db.example.io',
       port: 5999,
       tls: true,

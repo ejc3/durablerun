@@ -7876,7 +7876,7 @@ these three things; nothing else in the system does I/O, time, or randomness.
     listens. It requires that the URL is taken or refused as the rule says, that no run
     of the secret's characters prints in any stream, and that every connection goes to
     the host `--target` names.
-  - The registry holds 1572 mutations where main held 1528: fifty registered on the
+  - The registry holds 1584 mutations where main held 1528: sixty-two registered on the
     readers and the sweep, and six of the CLI's own reading retired with the code they
     mutated.
   - Option for the libSQL client's second reading, not built, with its trigger: a

@@ -75,6 +75,48 @@ describe('the MySQL reading of a store URL', () => {
     }
   })
 
+  it('hands the driver, for each ssl-mode, the TLS setting written here beside all the URL writes', () => {
+    // What the driver is handed for each mode is written here by hand, and is not read from
+    // the reader's table, so a value changed there fails here. DISABLED hands no TLS setting.
+    const modes: readonly (readonly [string, PoolOptions['ssl'] | undefined])[] = [
+      ['DISABLED', undefined],
+      ['REQUIRED', { rejectUnauthorized: false }],
+      ['VERIFY_CA', { rejectUnauthorized: true }],
+      ['VERIFY_IDENTITY', { rejectUnauthorized: true, verifyIdentity: true }],
+    ]
+    const handed = (ssl: PoolOptions['ssl'] | undefined) => ({
+      host: 'db.example.io',
+      port: 3307,
+      user: 'root',
+      password: 's@cret',
+      database: 'app',
+      ...(ssl === undefined ? {} : { ssl }),
+    })
+    // Each of the user name, the password and the database is handed when the URL writes it
+    // alone, and then every mode is read beside all three.
+    expect(
+      optionsOf('mysql://root@db.example.io'),
+      'mutation-verdict:behavior:mysql-url-hands-the-user-it-writes',
+    ).toEqual({ host: 'db.example.io', port: 3306, user: 'root' })
+    expect(
+      optionsOf('mysql://:s%40cret@db.example.io'),
+      'mutation-verdict:behavior:mysql-url-hands-the-password-it-writes',
+    ).toEqual({ host: 'db.example.io', port: 3306, password: 's@cret' })
+    expect(
+      optionsOf('mysql://db.example.io/app'),
+      'mutation-verdict:behavior:mysql-url-hands-the-database-it-writes',
+    ).toEqual({ host: 'db.example.io', port: 3306, database: 'app' })
+    expect(
+      Object.fromEntries(
+        modes.map(([mode]) => [
+          mode,
+          optionsOf(`mysql://root:s%40cret@db.example.io:3307/app?ssl-mode=${mode}`),
+        ]),
+      ),
+      'mutation-verdict:behavior:mysql-url-verify-identity-checks-the-name',
+    ).toStrictEqual(Object.fromEntries(modes.map(([mode, ssl]) => [mode, handed(ssl)])))
+  })
+
   it('refuses a query member outside ssl-mode, so none sets an option of the pool', () => {
     const MEMBER = 'holds a query member this store does not take; it takes ssl-mode'
     for (const url of [

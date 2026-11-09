@@ -16518,6 +16518,27 @@ QUESTION_TOKEN_DELTA_REASONS = {
     "libsql-server-url-holds-no-token": (
         "replacement removes a TypeScript conditional token and a string holding a question mark, not SQL binds"
     ),
+    "postgres-url-defaults-its-port-whatever-the-environment": (
+        "replacement removes a TypeScript nullish-coalescing token, not a SQL bind"
+    ),
+    "postgres-url-hands-the-user-it-writes": (
+        "replacement removes a TypeScript conditional token, not a SQL bind"
+    ),
+    "postgres-url-hands-the-password-it-writes": (
+        "replacement removes a TypeScript conditional token, not a SQL bind"
+    ),
+    "postgres-url-hands-the-database-it-writes": (
+        "replacement removes a TypeScript conditional token, not a SQL bind"
+    ),
+    "mysql-url-hands-the-user-it-writes": (
+        "replacement removes a TypeScript conditional token, not a SQL bind"
+    ),
+    "mysql-url-hands-the-password-it-writes": (
+        "replacement removes a TypeScript conditional token, not a SQL bind"
+    ),
+    "mysql-url-hands-the-database-it-writes": (
+        "replacement removes a TypeScript conditional token, not a SQL bind"
+    ),
 }
 
 # PR3.3b, the hoists of the child-task review. Core holds the lock a statement names, so the
@@ -17806,8 +17827,8 @@ MUTATION_SPECS.extend(
         (
             "postgres-pool-is-handed-no-url",
             "packages/store-postgres/src/store-url.ts",
-            "  return { ...read.config, ...stated }\n",
-            "  return { ...read.config, ...stated, connectionString } // MUTATION: the pool is handed the URL as well\n",
+            "  return statedOverUrl(read.config, stated)\n",
+            "  return { ...statedOverUrl(read.config, stated), connectionString } // MUTATION: the pool is handed the URL as well\n",
             "the pool is handed the URL's text beside its reading, and the driver reads the URL a second time by its own rules",
         ),
         (
@@ -17848,8 +17869,8 @@ MUTATION_SPECS.extend(
         (
             "mysql-pool-is-handed-no-url",
             "packages/store-mysql/src/store-url.ts",
-            "  return { ...read.options, ...stated }\n",
-            "  return { ...read.options, ...stated, uri } // MUTATION: the pool is handed the URL as well\n",
+            "  return statedOverUrl(read.options, stated)\n",
+            "  return { ...statedOverUrl(read.options, stated), uri } // MUTATION: the pool is handed the URL as well\n",
             "the pool is handed the URL's text beside its reading, and the driver reads the URL a second time, its query members included",
         ),
         (
@@ -17984,6 +18005,90 @@ MUTATION_SPECS.extend(
             "        'names a host before the path of its file, and a file: URL takes none; an absolute path is written file:/path or file:///path',\n",
             "        `names the host ${host} before the path of its file, and a file: URL takes none; an absolute path is written file:/path or file:///path`, // MUTATION: a refusal quotes the host it refuses\n",
             "a file: URL's refusal quotes the host it refuses, which is whatever a mistyped URL holds there, and every command prints it",
+        ),
+        (
+            "store-url-refuses-a-space-or-a-control-character",
+            "packages/core/src/store-url.ts",
+            "  if (holdsASpace(url)) return { refused: HOLDS_A_SPACE }\n",
+            "  if (false) return { refused: HOLDS_A_SPACE } // MUTATION: a URL that holds a space or a control character is read\n",
+            "a URL with a line end after it, as a line read from a file has, is read, and the driver is handed a database whose name ends in the line end",
+        ),
+        (
+            "store-url-a-field-stated-as-undefined-states-nothing",
+            "packages/core/src/store-url.ts",
+            "  const states = Object.entries(stated).filter(([, value]) => value !== undefined)\n",
+            "  const states = Object.entries(stated) // MUTATION: a field stated as undefined is laid over the reading\n",
+            "a field stated as undefined beside a URL erases what the URL says, so a connection the URL says is encrypted is not, or goes to the host the environment names",
+        ),
+        (
+            "store-url-stated-fields-stand-over-the-reading",
+            "packages/core/src/store-url.ts",
+            "  return { ...read, ...Object.fromEntries(states) }\n",
+            "  return { ...Object.fromEntries(states), ...read } // MUTATION: the reading stands over the stated fields\n",
+            "a field a configuration states beside a URL is dropped where the URL writes the same field, so the store's own search path or a caller's TLS setting does not apply",
+        ),
+        (
+            "postgres-url-defaults-its-port-whatever-the-environment",
+            "packages/store-postgres/src/store-url.ts",
+            "      port: read.port ?? 5432,\n",
+            "      port: read.port as number, // MUTATION: the default port is left to the driver\n",
+            "with no port in the URL the driver takes the port PGPORT names, and the CLI dials a port --target does not name",
+        ),
+        (
+            "postgres-url-require-verifies-the-server",
+            "packages/store-postgres/src/store-url.ts",
+            "  ['require', true],\n",
+            "  ['require', { rejectUnauthorized: false }], // MUTATION: require encrypts and verifies nothing\n",
+            "sslmode=require encrypts and does not verify the server's certificate, so a server in the path that presents any certificate is taken for the store",
+        ),
+        (
+            "postgres-url-hands-the-user-it-writes",
+            "packages/store-postgres/src/store-url.ts",
+            "      ...(read.user ? { user: read.user } : {}),\n",
+            "      // MUTATION: the user name is read and not handed to the driver\n",
+            "the user name a URL writes is not handed to the driver, which connects as the user its environment or the operating system names",
+        ),
+        (
+            "postgres-url-hands-the-password-it-writes",
+            "packages/store-postgres/src/store-url.ts",
+            "      ...(read.password ? { password: read.password } : {}),\n",
+            "      // MUTATION: the password is read and not handed to the driver\n",
+            "the password a URL writes is not handed to the driver, which sends the one its environment names or none",
+        ),
+        (
+            "postgres-url-hands-the-database-it-writes",
+            "packages/store-postgres/src/store-url.ts",
+            "      ...(database === '' ? {} : { database }),\n",
+            "      // MUTATION: the database is read and not handed to the driver\n",
+            "the database a URL names is not handed to the driver, which opens the one its environment names or the one named as the user",
+        ),
+        (
+            "mysql-url-verify-identity-checks-the-name",
+            "packages/store-mysql/src/store-url.ts",
+            "  ['VERIFY_IDENTITY', { rejectUnauthorized: true, verifyIdentity: true }],\n",
+            "  ['VERIFY_IDENTITY', { rejectUnauthorized: true }], // MUTATION: VERIFY_IDENTITY does not check the server's name\n",
+            "ssl-mode=VERIFY_IDENTITY verifies the certificate chain and not the server's name, so a server with any certificate of the same authority is taken for the store",
+        ),
+        (
+            "mysql-url-hands-the-user-it-writes",
+            "packages/store-mysql/src/store-url.ts",
+            "      ...(read.user ? { user: read.user } : {}),\n",
+            "      // MUTATION: the user name is read and not handed to the driver\n",
+            "the user name a URL writes is not handed to the driver, which connects with no user name",
+        ),
+        (
+            "mysql-url-hands-the-password-it-writes",
+            "packages/store-mysql/src/store-url.ts",
+            "      ...(read.password ? { password: read.password } : {}),\n",
+            "      // MUTATION: the password is read and not handed to the driver\n",
+            "the password a URL writes is not handed to the driver, which sends none",
+        ),
+        (
+            "mysql-url-hands-the-database-it-writes",
+            "packages/store-mysql/src/store-url.ts",
+            "      ...(database === '' ? {} : { database }),\n",
+            "      // MUTATION: the database is read and not handed to the driver\n",
+            "the database a URL names is not handed to the driver, and every statement of the store runs with no database chosen",
         ),
     )
 )
@@ -18252,6 +18357,78 @@ VERDICTS.update(
             "packages/cli/test/store-url-sweep.test.ts",
             "the sweep of a secret through every position of a store URL a libSQL file: a secret outside the path is refused, and a write creates the file --target names and no other",
             "mutation-verdict:behavior:cli-url-sweep-libsql-file",
+        ),
+        "store-url-refuses-a-space-or-a-control-character": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL that holds a space or a control character anywhere, and reads a percent-encoded space as one",
+            "mutation-verdict:behavior:store-url-refuses-a-space-or-a-control-character",
+        ),
+        "store-url-a-field-stated-as-undefined-states-nothing": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the fields a configuration states beside a URL takes a field stated as undefined as not stated, so it erases nothing the URL says",
+            "mutation-verdict:behavior:store-url-a-field-stated-as-undefined-states-nothing",
+        ),
+        "store-url-stated-fields-stand-over-the-reading": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the fields a configuration states beside a URL lays a field stated with a value over what the URL says, and adds one the URL does not write",
+            "mutation-verdict:behavior:store-url-stated-fields-stand-over-the-reading",
+        ),
+        "postgres-url-defaults-its-port-whatever-the-environment": ExpectedVerdict(
+            "behavior",
+            "packages/cli/test/store-url-sweep.test.ts",
+            "the sweep of a secret through every position of a store URL PostgreSQL: with no port in the URL the bin dials the host the URL names at 5432, whatever host and port its environment names",
+            "mutation-verdict:behavior:postgres-url-defaults-its-port-whatever-the-environment",
+        ),
+        "postgres-url-require-verifies-the-server": ExpectedVerdict(
+            "behavior",
+            "packages/store-postgres/test/store-url.test.ts",
+            "the PostgreSQL reading of a store URL hands the driver, for each sslmode, the TLS setting written here beside all the URL writes",
+            "mutation-verdict:behavior:postgres-url-require-verifies-the-server",
+        ),
+        "postgres-url-hands-the-user-it-writes": ExpectedVerdict(
+            "behavior",
+            "packages/store-postgres/test/store-url.test.ts",
+            "the PostgreSQL reading of a store URL hands the driver, for each sslmode, the TLS setting written here beside all the URL writes",
+            "mutation-verdict:behavior:postgres-url-hands-the-user-it-writes",
+        ),
+        "postgres-url-hands-the-password-it-writes": ExpectedVerdict(
+            "behavior",
+            "packages/store-postgres/test/store-url.test.ts",
+            "the PostgreSQL reading of a store URL hands the driver, for each sslmode, the TLS setting written here beside all the URL writes",
+            "mutation-verdict:behavior:postgres-url-hands-the-password-it-writes",
+        ),
+        "postgres-url-hands-the-database-it-writes": ExpectedVerdict(
+            "behavior",
+            "packages/store-postgres/test/store-url.test.ts",
+            "the PostgreSQL reading of a store URL hands the driver, for each sslmode, the TLS setting written here beside all the URL writes",
+            "mutation-verdict:behavior:postgres-url-hands-the-database-it-writes",
+        ),
+        "mysql-url-verify-identity-checks-the-name": ExpectedVerdict(
+            "behavior",
+            "packages/store-mysql/test/store-url.test.ts",
+            "the MySQL reading of a store URL hands the driver, for each ssl-mode, the TLS setting written here beside all the URL writes",
+            "mutation-verdict:behavior:mysql-url-verify-identity-checks-the-name",
+        ),
+        "mysql-url-hands-the-user-it-writes": ExpectedVerdict(
+            "behavior",
+            "packages/store-mysql/test/store-url.test.ts",
+            "the MySQL reading of a store URL hands the driver, for each ssl-mode, the TLS setting written here beside all the URL writes",
+            "mutation-verdict:behavior:mysql-url-hands-the-user-it-writes",
+        ),
+        "mysql-url-hands-the-password-it-writes": ExpectedVerdict(
+            "behavior",
+            "packages/store-mysql/test/store-url.test.ts",
+            "the MySQL reading of a store URL hands the driver, for each ssl-mode, the TLS setting written here beside all the URL writes",
+            "mutation-verdict:behavior:mysql-url-hands-the-password-it-writes",
+        ),
+        "mysql-url-hands-the-database-it-writes": ExpectedVerdict(
+            "behavior",
+            "packages/store-mysql/test/store-url.test.ts",
+            "the MySQL reading of a store URL hands the driver, for each ssl-mode, the TLS setting written here beside all the URL writes",
+            "mutation-verdict:behavior:mysql-url-hands-the-database-it-writes",
         ),
     }
 )
@@ -27508,7 +27685,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
                     TREE_CONDITIONS_WITHOUT_A_MUTATION.get(tree_rule_file, {}),
                 )
             )
-        if len(MUTATIONS) != 1572:
+        if len(MUTATIONS) != 1584:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18

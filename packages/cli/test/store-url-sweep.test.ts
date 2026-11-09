@@ -670,7 +670,10 @@ describe('the sweep of a secret through every position of a store URL', () => {
       env: { PGHOST: 'sweep-other.example', PGPORT: '6432' },
     }
     const swept = await sweep([underEnvironment], asChild)
-    expect(swept.broken).toEqual([])
+    expect(
+      swept.broken,
+      'mutation-verdict:behavior:postgres-url-defaults-its-port-whatever-the-environment',
+    ).toEqual([])
     expect(swept.taken).toBe(1)
   }, 120_000)
 })

@@ -430,10 +430,10 @@ jobs:
               # password in a libSQL URL, and the two of how a file: URL is read. Three base
               # entries are re-aimed, because their lines are written another way now: the read
               # that creates no file, the refusal that prints no credential, and the client that
-              # throws as it is made. Fifty mutations of the readers are registered, nineteen
-              # in core, six in the PostgreSQL store, six in the MySQL store, fifteen in the libSQL
-              # store, and four caught by the sweep of a secret through every position of a URL.
-              # Their cases carry forty-four verdict markers, because six of the mutations are
+              # throws as it is made. Sixty-two mutations of the readers are registered, twenty-two
+              # in core, ten in the PostgreSQL store, ten in the MySQL store, fifteen in the libSQL
+              # store, and five caught by the sweep of a secret through every position of a URL.
+              # Their cases carry fifty-six verdict markers, because six of the mutations are
               # caught under the marker of another. Each marker is newer than the base registry,
               # so each is exempted there.
               repaired = retire(previous, candidate, (
@@ -471,16 +471,26 @@ jobs:
                   "mutation-verdict:behavior:libsql-url-takes-a-token-once",
                   "mutation-verdict:behavior:mysql-pool-is-handed-no-url",
                   "mutation-verdict:behavior:mysql-url-hands-a-port-always",
+                  "mutation-verdict:behavior:mysql-url-hands-the-database-it-writes",
                   "mutation-verdict:behavior:mysql-url-hands-the-host-it-names",
+                  "mutation-verdict:behavior:mysql-url-hands-the-password-it-writes",
+                  "mutation-verdict:behavior:mysql-url-hands-the-user-it-writes",
                   "mutation-verdict:behavior:mysql-url-reads-ssl-mode",
                   "mutation-verdict:behavior:mysql-url-refuses-an-ssl-mode-not-listed",
                   "mutation-verdict:behavior:mysql-url-takes-one-query-member",
+                  "mutation-verdict:behavior:mysql-url-verify-identity-checks-the-name",
                   "mutation-verdict:behavior:postgres-pool-is-handed-no-url",
+                  "mutation-verdict:behavior:postgres-url-defaults-its-port-whatever-the-environment",
                   "mutation-verdict:behavior:postgres-url-hands-a-port-always",
+                  "mutation-verdict:behavior:postgres-url-hands-the-database-it-writes",
                   "mutation-verdict:behavior:postgres-url-hands-the-host-it-names",
+                  "mutation-verdict:behavior:postgres-url-hands-the-password-it-writes",
+                  "mutation-verdict:behavior:postgres-url-hands-the-user-it-writes",
                   "mutation-verdict:behavior:postgres-url-reads-sslmode",
                   "mutation-verdict:behavior:postgres-url-refuses-an-sslmode-not-listed",
+                  "mutation-verdict:behavior:postgres-url-require-verifies-the-server",
                   "mutation-verdict:behavior:postgres-url-takes-two-query-members",
+                  "mutation-verdict:behavior:store-url-a-field-stated-as-undefined-states-nothing",
                   "mutation-verdict:behavior:store-url-last-at-ends-the-credentials",
                   "mutation-verdict:behavior:store-url-names-the-port-read",
                   "mutation-verdict:behavior:store-url-needs-its-slashes",
@@ -493,8 +503,10 @@ jobs:
                   "mutation-verdict:behavior:store-url-refuses-a-port-that-is-no-port",
                   "mutation-verdict:behavior:store-url-refuses-a-query-that-does-not-decode",
                   "mutation-verdict:behavior:store-url-refuses-a-scheme-not-listed",
+                  "mutation-verdict:behavior:store-url-refuses-a-space-or-a-control-character",
                   "mutation-verdict:behavior:store-url-refuses-a-user-name-that-does-not-decode",
                   "mutation-verdict:behavior:store-url-refuses-an-at-after-the-host",
+                  "mutation-verdict:behavior:store-url-stated-fields-stand-over-the-reading",
               ))
           else:
               print('Base registry does not need the re-aim bridge.')

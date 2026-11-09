@@ -120,7 +120,7 @@ Built in this PR:
 - The CLI's opener takes a reading and no URL, and the CLI's own reading of a URL is deleted: its target, its scheme table, its end of the host, its refusal of an `@` and its model of the file path. Rung 1 for the CLI: a reading holds no text to read again.
 - The sweep, `packages/cli/test/store-url-sweep.test.ts`: a marked secret in every position of a URL, on every scheme the CLI opens, through a read and two writes, in process and on a sample as a child process. It holds that the URL is taken or refused as the rule says, that no four characters of the secret print in a row in any stream, and that every connection a command asks for goes to the host `--target` names. Rung 3, with 4 mutations.
 - The walk case that every command that opens a store takes `--reveal`, and two cases of `migrate`, in `packages/cli/test/redaction.test.ts` and `packages/cli/test/migrate.test.ts`. Rung 3.
-- The registry holds 1572 mutations where main held 1528: fifty added and six retired with the CLI's reading. Three more were aimed at the cases that hold their property now.
+- The registry holds 1584 mutations where main held 1528: sixty-two added and six retired with the CLI's reading. Three more were aimed at the cases that hold their property now.
 
 Deferred (recorded in BUILD.md):
 

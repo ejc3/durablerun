@@ -86,6 +86,49 @@ describe('the PostgreSQL reading of a store URL', () => {
     }
   })
 
+  it('hands the driver, for each sslmode, the TLS setting written here beside all the URL writes', () => {
+    // What the driver is handed for each mode is written here by hand, and is not read from
+    // the reader's table, so a value changed there fails here.
+    const modes: readonly (readonly [string, PoolConfig['ssl']])[] = [
+      ['disable', false],
+      ['require', true],
+      ['verify-ca', true],
+      ['verify-full', true],
+      ['no-verify', { rejectUnauthorized: false }],
+    ]
+    const handed = (ssl: PoolConfig['ssl']) => ({
+      host: 'db.example.io',
+      port: 5433,
+      user: 'me',
+      password: 's@cret',
+      database: 'app',
+      ssl,
+    })
+    // Each of the user name, the password and the database is handed when the URL writes it
+    // alone, and then every mode is read beside all three.
+    expect(
+      configOf('postgres://me@db.example.io'),
+      'mutation-verdict:behavior:postgres-url-hands-the-user-it-writes',
+    ).toEqual({ host: 'db.example.io', port: 5432, user: 'me' })
+    expect(
+      configOf('postgres://:s%40cret@db.example.io'),
+      'mutation-verdict:behavior:postgres-url-hands-the-password-it-writes',
+    ).toEqual({ host: 'db.example.io', port: 5432, password: 's@cret' })
+    expect(
+      configOf('postgres://db.example.io/app'),
+      'mutation-verdict:behavior:postgres-url-hands-the-database-it-writes',
+    ).toEqual({ host: 'db.example.io', port: 5432, database: 'app' })
+    expect(
+      Object.fromEntries(
+        modes.map(([mode]) => [
+          mode,
+          configOf(`postgres://me:s%40cret@db.example.io:5433/app?sslmode=${mode}`),
+        ]),
+      ),
+      'mutation-verdict:behavior:postgres-url-require-verifies-the-server',
+    ).toEqual(Object.fromEntries(modes.map(([mode, ssl]) => [mode, handed(ssl)])))
+  })
+
   it('refuses a query member outside sslmode and options, so none can name another server', () => {
     const MEMBER = 'holds a query member this store does not take; it takes sslmode, options'
     for (const url of [
