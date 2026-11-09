@@ -1374,6 +1374,36 @@ describe('a context is made only of the checkpoints that were loaded with the an
     return { store, calls }
   }
 
+  it('stores the answer under a number: of two flows that share a step name, one behind a sleep that started first and one behind the await, each is handed the step it ran', async () => {
+    // The watch is read at the end and not while the task runs, so with no marker stored the
+    // case fails on what the flows were handed.
+    const w = await watched('wake-answer numbered answer')
+    const f: Fixture = { store: w.store, ...(await fakeClockOver(w.admin)), close: async () => {} }
+    const run = await drive(
+      f,
+      (ctx) => {
+        const slept = (async () => {
+          await ctx.sleepFor(100)
+          return ['slept', await ctx.step('rec', () => 'the sleeping flow')]
+        })()
+        const waited = (async () => {
+          const waitedFor = await answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))
+          return [waitedFor, await ctx.step('rec', () => 'the awaiting flow')]
+        })()
+        return Promise.all([waited, slept])
+      },
+      { firstSuspension: 'the await registers first' },
+    )
+    expect(
+      run.result,
+      'mutation-verdict:behavior:the-answer-of-a-wake-is-stored-as-a-recorded-result',
+    ).toEqual([
+      ['timeout', 'the awaiting flow'],
+      ['slept', 'the sleeping flow'],
+    ])
+    expect(w.violations).toEqual([])
+  })
+
   it('stores the marker and then the answer before the task function runs, and stores nothing where the answer is', async () => {
     const f = await watched('context loaded')
     try {
@@ -1384,10 +1414,11 @@ describe('a context is made only of the checkpoints that were loaded with the an
         calls,
         'mutation-verdict:behavior:the-answer-of-a-wake-is-stored-before-the-task-function-runs',
       ).toContain('setCheckpoint $await:go')
-      expect(
-        calls,
-        'mutation-verdict:behavior:the-answer-of-a-wake-is-stored-as-a-recorded-result',
-      ).toEqual(['getCheckpoints', 'setCheckpoint $order:1', 'setCheckpoint $await:go'])
+      expect(calls, 'the calls of the pass before the task function ran').toEqual([
+        'getCheckpoints',
+        'setCheckpoint $order:1',
+        'setCheckpoint $await:go',
+      ])
       expect(loaded.map((checkpoint) => [checkpoint.checkpointName, checkpoint.stateJson])).toEqual(
         [
           ['$order:1', '"$await:go"'],

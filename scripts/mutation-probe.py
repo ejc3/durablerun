@@ -23003,7 +23003,7 @@ MUTATION_SPECS.extend(
 VERDICTS["the-answer-of-a-wake-is-stored-as-a-recorded-result"] = ExpectedVerdict(
     "behavior",
     "packages/sdk/test/wake-answer.test.ts",
-    "a context is made only of the checkpoints that were loaded with the answer of its wake stores the marker and then the answer before the task function runs, and stores nothing where the answer is",
+    "a context is made only of the checkpoints that were loaded with the answer of its wake stores the answer under a number: of two flows that share a step name, one behind a sleep that started first and one behind the await, each is handed the step it ran",
     "mutation-verdict:behavior:the-answer-of-a-wake-is-stored-as-a-recorded-result",
 )
 MUTATION_SPECS.extend(
