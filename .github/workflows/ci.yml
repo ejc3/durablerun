@@ -272,9 +272,9 @@ jobs:
               ),
               (
                   'scripts/published-surface-v0.1.0-alpha.1.json',
-                  'dad0f5ca4450cf395c5c161d9626c2a85d43afb577eee573b952beb3cdbfeb4f',
                   '224dd070b486711207ac36e8e7c5947c67f3681314985fab495b200756903825',
-                  'FENCE_RELATIONS is recorded with the two relations a purge follows, and FencedBatch with the generated statements that take no set',
+                  '8eeaf047d571033ed089220d599dcdba8c8fcda1f4a27312c89824bc09ee91ce',
+                  'ReplayContext is recorded with the checkpoints its constructor takes, which are the list replayCheckpoints loaded for its run, and without the wake it no longer reads',
               ),
           )
           def sha(data):
