@@ -316,7 +316,7 @@ Built in this PR:
 - The port refuses a cancel option its table does not name and hands the store the switches it read once (97; rung 1 and rung 3).
 - The CLI names the two codes for which a route gives a 500, and a case asks the router for each (102; rung 3).
 - An answer that does not exit done says in its type whether it is a snapshot or a refusal, cases read each stream in text, and a case holds BUILD.md's count of the words (110, 113, 121; rung 1, rung 3 and rung 2).
-- 74 mutations are registered on the guards above and 26 are aimed again, which takes the registry from 1528 to 1602.
+- 74 mutations are registered on the guards above and 26 are aimed again, which takes the registry from 1584 to 1658.
 
 Deferred (recorded in BUILD.md):
 - A unit the purge keeps for a run that nothing reads (finding 65), as an option of the backlog with its trigger.

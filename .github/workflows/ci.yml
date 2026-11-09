@@ -350,25 +350,12 @@ jobs:
           previous = base.read_text()
           candidate = Path('scripts/mutation-probe.py').read_text()
           digest = hashlib.sha256(previous.encode()).hexdigest()
-          def exempt(repaired, candidate, markers):
-              # Exempt verdict markers this tree registers and the base registry predates.
-              table = 'VERDICT_MARKER_EXEMPTIONS = {\n'
-              if repaired.count(table) != 1:
-                  raise SystemExit('verdict exemptions: the bridge requires one exemption table.')
-              for marker in markers:
-                  if f'"{marker}"' in repaired or f'"{marker}"' not in candidate:
-                      raise SystemExit(f'{marker}: the bridge exempts only markers this tree registers and the base does not.')
-              entries = ''.join(
-                  f'    "{marker}": (\n        "registered by the head registry, which the base predates"\n    ),\n'
-                  for marker in markers
-              )
-              return repaired.replace(table, table + entries)
           def reaim_entry(repaired, candidate, name):
               # Replace one entry of the base registry with this tree's entry of the same name, for a
               # mutation whose target line this tree rewrote. Its name must stand, and so must
               # whatever comment the entry opens with, so only the file, the find, the replacement and
               # the description move. The file moves when the text a mutant rewrites moved to another
-              # file, as a store's line does when core takes it over. An entry stands at the top of
+              # file, as a consumer's line does when core takes it over. An entry stands at the top of
               # the list or inside an extension of it, and its name may also stand in the verdict
               # group that lists it, so the entry is the one whose next line is its file.
               def span(text):
@@ -388,6 +375,19 @@ jobs:
               if repaired[start:named] != candidate[new_start:new_named]:
                   raise SystemExit(f'{name}: the bridge may change only file, find, replacement, and description.')
               return repaired[:start] + candidate[new_start:new_end] + repaired[end:]
+          def exempt(repaired, candidate, markers):
+              # Exempt verdict markers this tree registers and the base registry predates.
+              table = 'VERDICT_MARKER_EXEMPTIONS = {\n'
+              if repaired.count(table) != 1:
+                  raise SystemExit('verdict exemptions: the bridge requires one exemption table.')
+              for marker in markers:
+                  if f'"{marker}"' in repaired or f'"{marker}"' not in candidate:
+                      raise SystemExit(f'{marker}: the bridge exempts only markers this tree registers and the base does not.')
+              entries = ''.join(
+                  f'    "{marker}": (\n        "registered by the head registry, which the base predates"\n    ),\n'
+                  for marker in markers
+              )
+              return repaired.replace(table, table + entries)
           def retitle(repaired, candidate, name):
               # Move the title of one base verdict to this tree's title for the same mutation, for a
               # case this tree renamed or split. The verdict's kind, file and marker must stand, so
@@ -408,7 +408,7 @@ jobs:
               if old.group('title') == new.group('title'):
                   raise SystemExit(f'{name}: the bridge retitles only a verdict whose title this tree changed.')
               return repaired[:old.start('title')] + new.group('title') + repaired[old.end('title'):]
-          if digest == '3b33b17acde617303a2e5bdd881fcb821243d9ad3cbad8411f252fb8dbdc2c3f':
+          if digest == '43a9f93bdefc067cbca64b623f7964cc1ae4626efbaeae7cf389f0251d9cf7dc':
               # Seventy-four mutations are registered: of what one purge walk says when it ends,
               # of the builder of a purge, of what the purge command leaves beside its units, of
               # what the fault matrix requires of a cell's purge walks, of what selftest and the

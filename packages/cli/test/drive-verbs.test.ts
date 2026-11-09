@@ -7,6 +7,7 @@ import {
   RETRY_GUARD,
   type RetryGuardConjunct,
   SchemaMismatchError,
+  StoreAccessRefusedError,
   StoreUnavailableError,
 } from '@durablerun/core'
 import { testIdSource } from '@durablerun/core/testing'
@@ -750,10 +751,16 @@ describe('enqueue on libSQL', () => {
             'an-outage',
             readingFactsAs(() => Promise.reject(new StoreUnavailableError(`lost ${SENTINEL}`))),
           ),
-          // The store answers a permanent error at that read.
+          // The store refuses the credential at that read, or answers it with a permanent error.
+          refusedCredential: await repeated(
+            'a-refused-credential',
+            readingFactsAs(() =>
+              Promise.reject(new StoreAccessRefusedError(`refused ${SENTINEL}`)),
+            ),
+          ),
           permanent: await repeated(
-            'a-permanent-error',
-            readingFactsAs(() => Promise.reject(new PermanentStoreError(`refused ${SENTINEL}`))),
+            'a-permanent-answer',
+            readingFactsAs(() => Promise.reject(new PermanentStoreError(`for good ${SENTINEL}`))),
           ),
           // A stored row the store's decoders refuse.
           refusedRow: await repeated(
@@ -778,6 +785,10 @@ describe('enqueue on libSQL', () => {
         // `taskNameMatches` is null: the stored name was not read, so it says neither a
         // match nor a mismatch, and it is not a truthy value a caller could take for a match.
         outage: { sameTask: true, said: [0, false, null, null, 'store-unavailable', false] },
+        refusedCredential: {
+          sameTask: true,
+          said: [0, false, null, null, 'store-access-refused', false],
+        },
         permanent: { sameTask: true, said: [0, false, null, null, 'permanent-store-error', false] },
         refusedRow: { sameTask: true, said: [0, false, null, null, 'unreadable', false] },
         gone: { sameTask: true, said: [0, false, null, null, 'not-found', false] },
@@ -1195,8 +1206,13 @@ describe('cancel on libSQL', () => {
         {
           // The store is unavailable at the read that follows the cancellation it answered.
           outage: await cancelling(null, outage),
+          // The store refuses the credential at that read, or answers it with a permanent
+          // error.
+          refusedCredential: await cancelling(null, () =>
+            Promise.reject(new StoreAccessRefusedError(`refused ${SENTINEL}`)),
+          ),
           permanent: await cancelling(null, () =>
-            Promise.reject(new PermanentStoreError(`refused ${SENTINEL}`)),
+            Promise.reject(new PermanentStoreError(`for good ${SENTINEL}`)),
           ),
           // A stored row the store's decoders refuse.
           refusedRow: await cancelling(null, () =>
@@ -1208,6 +1224,16 @@ describe('cancel on libSQL', () => {
         'mutation-verdict:behavior:cli-cancel-answers-a-task-it-cannot-read-back',
       ).toEqual({
         outage: [0, 'cancelled', 'pending', null, 'store-unavailable', null, 'cancelled', false],
+        refusedCredential: [
+          0,
+          'cancelled',
+          'pending',
+          null,
+          'store-access-refused',
+          null,
+          'cancelled',
+          false,
+        ],
         permanent: [
           0,
           'cancelled',
