@@ -485,6 +485,17 @@ One invocation executes one claimed run to its next suspension point:
   rule of two suspensions started together (below), where the first ends the
   pass and the other counts from the pass that reaches it.
 
+  A first pass whose own await parked the run answers `lease-lost` today. The
+  store refuses the sleep's suspension as it refuses a lost lease, and the
+  worker answers by the refusal. The run and the task are right after it: the
+  run sleeps on the await with its wait registered, no attempt and no
+  infrastructure retry is counted, and nothing is swept or launched again. Two
+  things read the answer. The inline launcher reports that the pass ended
+  `crashed`, and the dogfood runtime counts it as a failure of the
+  infrastructure. So the answer is a wrong label on a pass, with no durable
+  state wrong. `wake-answer.test.ts` pins it as a known boundary, and BUILD.md
+  names the change after which such a pass answers `suspended` (PR5.9b).
+
   The rule: the answer a wake carries is durable before the pass that was
   handed it can suspend, complete, fail or park. The worker meets it in one
   place and not beside each ending. It loads a pass's checkpoints through
@@ -493,9 +504,11 @@ One invocation executes one claimed run to its next suspension point:
   under the wake's step, each a lease-fenced checkpoint write. The task
   function runs after both, so no way a pass ends comes first, and a way added
   later is covered without being named. The context reads no wake. The await
-  finds its memo, as a replay does, and is handed it in its turn: after every
-  result recorded before it and ahead of everything the pass produces, on this
-  pass and on every later one. Every pass owes one turn of the event loop
+  finds its memo, as a replay does, and is handed it in its turn, on this pass
+  and on every later one: after every result recorded before it, and ahead of
+  what the pass produces once the task function has made the await. What the
+  pass produces before the task function reaches the await is taken further
+  down. Every pass owes one turn of the event loop
   before the first numbered result it hands over, whether or not it was handed
   a wake, for two reasons. The first is the pass of the wake. The await that
   owns the answer used to store it first, so the flows beside it had a store
@@ -527,7 +540,10 @@ One invocation executes one claimed run to its next suspension point:
   pass as any store call of the pass does, before the task function runs, and
   the run still carries the wake for the pass after it. The cost is one more
   checkpoint for each wake, the marker, also in a task that makes one call at
-  a time: whether the await will be beside another call is not known before
+  a time. It is a second call of the store before the task function runs,
+  because the port stores one checkpoint a call, and one more row that every
+  later pass of the task reads. Every wake pays it, because
+  whether the await will be beside another call is not known before
   the task function runs, and a memo with no marker would be handed over as
   soon as its call is made, ahead of results that a pass which ended early had
   already handed to other flows. A task function may make another call before
@@ -1115,7 +1131,9 @@ One invocation executes one claimed run to its next suspension point:
     - **A wait that cannot end.** A result waits only for calls that the first
       pass made and answered earlier, and a task function that is a function of
       its parameters, its attempt and its results makes them again in that
-      order, so the wait ends. A task function that is not, such as one that
+      order, so the wait ends. One number is recorded with no call answered
+      under it, the answer of a wake (above), and the end of this point takes
+      it. A task function that is not, such as one that
       names a step after `ctx.attempt` or after the clock beside another call, or
       one that runs fewer flows on a later attempt, can be recorded waiting for a
       call that it never makes. Whether a call will be made is not something the
@@ -1145,6 +1163,12 @@ One invocation executes one claimed run to its next suspension point:
       answer, so a pass that handed it over first would have one order where
       the pass after it has the other. No other number of an earlier pass is
       given up this way, and a pass that was handed no wake gives up none.
+      So two programs that are functions of their parameters, their attempt
+      and their results still wait one beat: one that makes two or more new
+      calls beside each other ahead of the await, and one that makes a new call
+      ahead of the await on a pass that was handed no wake. The rule of the
+      wake's answer (above) names both, and `wake-answer.test.ts` pins them as
+      known gaps.
       Giving up hands nothing over, so it is no sign of life, and the bound
       is one beat whatever the number of calls skipped: at most 30 seconds at a
       lease of 60. That pass goes on in the order its calls arrive, which is the

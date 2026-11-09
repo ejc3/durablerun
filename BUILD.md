@@ -96,21 +96,28 @@ and on PR5.6.
     permanent answer and exit 7.
 46. PR5.9: a timeout handed to a pass is not lost. PR5.7's read of the code
     against the model found the defect on 2026-11-08. A pass that is handed a
-    timeout wake can end by another flow's sleep before the await's answer is
-    saved, and the suspension clears the wake. On main, a task that joins
-    `ctx.sleepFor(100)` and `ctx.awaitEvent('go', { timeoutSeconds: 30 })` under
-    one `Promise.all`, the sleep first, and whose first pass registers the
-    await, has the await answered by an event emitted 110 seconds after it
-    timed out, and with no such event it times out at 160 seconds. With the
-    await first it times out at 30. Which suspension the first pass takes is a
-    race between two calls of the store, so the case fixes it, and a pass
-    whose first suspension is the sleep registers the await only at the next
-    pass and loses nothing. After PR5.9 the answer a wake carries is durable
-    before the pass that was handed it suspends, completes, fails or
-    reschedules, and an await that was registered answers its timeout at its
-    deadline whatever another flow of its pass does. The SDK's generated
-    surface makes this shape of task, and holds every pass it runs to the rule:
-    a pass that is handed a wake and ends without its answer saved fails it.
+    timeout wake can end before the await's answer is saved in two ways: by
+    another flow's sleep, whose suspension clears the wake, or by another
+    flow's await that parks the run on another event, which puts its own wake
+    in the place of the timeout. On main, a task that joins `ctx.sleepFor(100)`
+    and `ctx.awaitEvent('go', { timeoutSeconds: 30 })` under one `Promise.all`,
+    the sleep first, and whose first pass registers the await, has the await
+    answered by an event emitted 110 seconds after it timed out, and with no
+    such event it times out at 160 seconds. The same two calls with the sleep
+    started first and awaited first lose the timeout too. With the await first
+    it times out at 30. Which suspension the first pass takes is a race between
+    two calls of the store, so the case fixes it, and a pass whose first
+    suspension is the sleep registers the await only at the next pass and loses
+    nothing. After PR5.9 the answer a wake carries is durable before the pass
+    that was handed it suspends, completes, fails or parks, and an await that
+    was registered answers its timeout at its deadline whatever another flow of
+    its pass does. One pass stores nothing for its wake: a pass of a task that
+    is rolling back, because the store refuses its steps, and its runs carry
+    the wake on. The rule is checked in two places: a watch on every store a
+    test of the SDK builds, which fails a pass that is handed a wake at the
+    first other call it makes under its claim before the answer is stored, and
+    the loader's list, the one thing a context is made of. The SDK's generated
+    surface makes this shape of task under that watch.
     Red: the case of the two orders with the first pass fixed, seen failing on
     main. This is met. `packages/sdk/test/wake-answer.test.ts` holds it, and
     runs on each selected dialect. The case `an await that times out at 30
@@ -139,12 +146,11 @@ and on PR5.6.
     answer`), and one case reads the test files to see that each store is
     watched. Its false negative is written and run: `passes a pass that stores
     the answer when the pass after it waits again under another step, which
-    loses the timeout all the same`. Three things are narrower or wider than
-    the sentences above. A task that is rolling back stores nothing for its
-    wake, because the store refuses its steps. An await that parks the run on
-    another event ends a pass as a sleep does, and it has its own case. The
-    loss on main also shows where the sleep is started first and awaited
-    first.
+    loses the timeout all the same`. The park on another event has its own
+    case, `an await that times out beside a flow that parks the run on another
+    event: the await answers its timeout, decided when it came due`, and the
+    case `stores nothing for the wake of a task that is rolling back` holds the
+    one pass that stores nothing.
 47. The week. Receipt M1 of the milestone below holds every step, and these
     things are settled for it. The daily purge runs under `--completed-after 1d
     --cancelled-after 1d` with no failed window, so the week keeps every failed
@@ -253,6 +259,11 @@ since the model's note says what the fix makes true, and PR5.5b merges when
 its reads are answered. One pull request is in flight at a time. The week
 starts when PR5.6 has merged and the maintainer has given the credential and
 the word, and PR5.8 adds its receipt at least 168 hours later.
+
+**Deferred, after the week:** A pass whose own await parked the run answers
+`lease-lost` when a later suspension of the same pass is refused, and a driver
+reads that as an infrastructure failure. The run and the task are right. Named
+change: PR5.9b, after the week: such a pass answers `suspended`.
 
 **Non-goals:** the next alpha release, which follows this milestone; a week on
 PostgreSQL or MySQL, since the deployed alpha is on libSQL; a second queue
@@ -7891,24 +7902,41 @@ these three things; nothing else in the system does I/O, time, or randomness.
   milestone. `specs/Scheduler.tla` says a suspension, a chain and a completion leave a
   run's wake fields as they were, and the code clears them. The model is brought to the
   code under TLC, with its comments and its ledger.
-- **PR5.9 a timeout handed to a pass is not lost**: DONE. Exit test line 46 of the live
-  week milestone, which names the cases. The SDK loads a pass's checkpoints in one place,
-  `replayCheckpoints`, and that place stores the answer of the wake the claim carried,
-  under the next order number, before the task function runs. `ReplayContext` takes only
-  a list that place returned for its run. A sleep that starts while a recorded result is
-  still unhanded takes an order number, and a pass that was handed a wake hands nothing
-  over before one turn of the event loop. No batch's SQL and no model changed. DESIGN.md
-  section 3.2 says the rule.
-  - What a first pass answers was measured and is not changed here. A pass whose await
-    parked the run and whose sleep's suspension is then refused answers `lease-lost`,
-    and the inline driver reports it `crashed`. The run's durable state is right:
-    nothing is swept, relaunched or billed. Two awaits joined the same way answer
-    `suspended`.
-  - The watch is on every store a test of the SDK builds. A direct call of the worker
-    in a test is held by it, because the watch reads the port and not the worker.
-  - The registry holds 1539 mutations where main held 1528: ten caught by cases of
-    `wake-answer.test.ts` and one by the generated surface. Three mutations are aimed
-    again at lines this pull request changed.
+- **PR5.9 a timeout handed to a pass is not lost**: DONE. Exit test line 46 of the live week
+  milestone, which names the cases. The SDK loads a pass's checkpoints in one place,
+  `replayCheckpoints`, and that place stores the answer of the wake the claim carried, under the
+  next order number, before the task function runs. `ReplayContext` takes only a list that place
+  returned for its run, and takes it once. A sleep that starts while a recorded result is still
+  unhanded takes an order number. Every pass owes one turn of the event loop before the first
+  numbered result it hands over, so two flows that share a step name are handed the same rows by
+  the pass of a wake and by the pass after it. A result made beside no other call before the
+  await gives the answer's number up, so a task that makes one call at a time does not wait on
+  the pass of the wake. No batch's SQL and no model changed. DESIGN.md section 3.2 says the
+  rule.
+  - What a first pass answers was measured and is not changed here. A pass whose await parked
+    the run and whose sleep's suspension is then refused answers `lease-lost`. The inline driver
+    reports it `crashed`, and the dogfood runtime counts a failure of the infrastructure. The
+    run's durable state is right: nothing is swept, relaunched or billed. The case `known
+    boundary: the first pass of an await beside a sleep, where the await registers first,
+    answers lease-lost for the sleep's refused suspension, and the run and the task are as the
+    await parked them` pins it, and the live week's deferred paragraph names PR5.9b. Two awaits
+    joined the same way answer `suspended`.
+  - Three shapes are pinned as known gaps in `wake-answer.test.ts` and are not closed here. Two
+    or more new calls made beside each other ahead of the await hold the claim for one beat of
+    the heartbeat, half of the lease, on the pass of the wake and on each later pass that makes
+    them. A new call ahead of the await on a pass that was handed no wake, such as a later
+    attempt, holds the claim for one beat. Neither waits on main. A sleep made alone while
+    another flow is between calls can hand two flows that share a step name each other's rows,
+    as it does on main.
+  - A permanent answer of the store to the loader's two writes ends the pass `aborted` before
+    the task function runs. On main the await made that write, and a task that caught the
+    await's error went on. One case pins the new answer.
+  - The watch is on every store a test of the SDK builds. A direct call of the worker in a test
+    is held by it, because the watch reads the port and not the worker. It requires the order
+    marker, under the next number, before the answer.
+  - The registry holds 1547 mutations where main held 1528: seventeen caught by cases of
+    `wake-answer.test.ts`, one by the generated surface and one by a case of
+    `delivery-order.test.ts`. Six mutations are aimed again at lines this pull request changed.
 - **PR5.8 the week's receipt**: TODO. Exit test line 47 of the live week milestone. It adds
   the receipt of the maintainer's week under `receipts/`, with a case that runs the checker
   on it and reads the windows of its daily purges, and records receipt M1 met.

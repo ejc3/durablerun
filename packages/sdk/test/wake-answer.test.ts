@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import {
   EventTimeoutError,
   type EventWake,
+  type OperatorReads,
   PermanentStoreError,
   SAGA_PHASE_CHECKPOINT,
   type SchedulerStore,
@@ -40,10 +41,15 @@ interface Fixture {
   close(): Promise<void>
 }
 
-async function open(makeFixture: StoreFixtureFactory, seed: string): Promise<Fixture> {
+/** A dialect's fixture, with the operator's reads of the same database: what a task and its runs are. */
+async function open(
+  makeFixture: StoreFixtureFactory,
+  seed: string,
+): Promise<Fixture & { readonly reads: OperatorReads }> {
   const fixture = await makeFixture(seed)
   return {
     store: watchedStore(fixture.store),
+    reads: fixture.operatorReadsOver(fixture.raw),
     ...(await fakeClockOver(fixture.admin)),
     close: () => fixture.close(),
   }
@@ -519,6 +525,78 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
         expect
           .soft(run.result, 'what the task completed with')
           .toEqual([['"other"', 'timeout'], 'timeout'])
+      } finally {
+        await f.close()
+      }
+    })
+
+    it("known boundary: the first pass of an await beside a sleep, where the await registers first, answers lease-lost for the sleep's refused suspension, and the run and the task are as the await parked them", async () => {
+      const f = await open(makeFixture, 'wake-answer first pass')
+      try {
+        const spawned = await f.store.spawn(Q, 'main', '{}')
+        const [run] = await f.store.claim(Q, 'w0', { leaseSeconds: 60, limit: 1 })
+        if (run === undefined) throw new Error('nothing was claimed')
+        const { store, idle } = storeOfAPass(
+          f,
+          { firstSuspension: 'the await registers first' },
+          true,
+          async () => {},
+        )
+        const outcome = await runClaimedRun(
+          { store, clock: f.clock, registry: registry({ main: SLEEP_FIRST_UNDER_PROMISE_ALL }) },
+          invocationOf(run),
+        )
+        await idle()
+        // The pass's own await parked the run, so the store refuses the sleep's suspension as
+        // it refuses a lost lease, and the pass answers by that refusal. A driver reads the
+        // answer as a failure of the infrastructure. Nothing durable is wrong.
+        expect.soft(outcome.kind, 'what the first pass answers').toBe('lease-lost')
+        const facts = await f.reads.taskFacts(Q, spawned.taskId)
+        expect
+          .soft(
+            {
+              state: facts?.task.state,
+              attempts: facts?.task.attempts,
+              infraRetries: facts?.task.infraRetries,
+            },
+            'the task after the first pass',
+          )
+          .toEqual({ state: 'sleeping', attempts: 0, infraRetries: 0 })
+        expect
+          .soft(
+            facts?.runs.map((row) => ({
+              attempt: row.attempt,
+              state: row.state,
+              leaseEndsAtMs: row.claimExpiresAtMs,
+              claimGen: row.claimGen,
+              activatedGen: row.activatedGen,
+              relaunchCount: row.relaunchCount,
+              dueInSeconds: ((row.availableAtMs ?? 0) - (facts.nowMs ?? 0)) / 1000,
+              wakeEvent: row.wakeEvent,
+              wakeStep: row.wakeStep,
+            })),
+            'the runs of the task after the first pass',
+          )
+          .toEqual([
+            {
+              attempt: 1,
+              state: 'sleeping',
+              leaseEndsAtMs: null,
+              claimGen: 1,
+              activatedGen: 1,
+              relaunchCount: 0,
+              dueInSeconds: 30,
+              wakeEvent: 'go',
+              wakeStep: '$await:go',
+            },
+          ])
+        expect
+          .soft(
+            facts?.waits.map((wait) => [wait.stepName, wait.eventName, wait.status]),
+            'the waits of the task after the first pass',
+          )
+          .toEqual([['$await:go', 'go', 'waiting']])
+        expect.soft(await f.store.sweep(Q, 10), 'what a sweep takes').toEqual([])
       } finally {
         await f.close()
       }
