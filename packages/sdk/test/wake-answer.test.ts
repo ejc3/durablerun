@@ -952,15 +952,14 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
             ],
           },
         )
-        expect
-          .soft(
-            held(run),
-            'mutation-verdict:behavior:a-result-made-alone-does-not-wait-for-the-answer-of-the-wake',
-          )
-          .toEqual([
-            { atSeconds: 0, wake: undefined, outcome: 'suspended', heldSeconds: 0 },
-            { atSeconds: 20, wake: '$await:go', outcome: 'completed', heldSeconds: 0 },
-          ])
+        // The marked assertion ends the case, so that a failure under the mutation carries one message.
+        expect(
+          held(run),
+          'mutation-verdict:behavior:a-result-made-alone-does-not-wait-for-the-answer-of-the-wake',
+        ).toEqual([
+          { atSeconds: 0, wake: undefined, outcome: 'suspended', heldSeconds: 0 },
+          { atSeconds: 20, wake: '$await:go', outcome: 'completed', heldSeconds: 0 },
+        ])
         expect.soft(run.result, 'what the task completed with').toEqual(['sent', '{"sent":1}'])
         expect.soft(run.endedAtSeconds, 'when the task ended').toBe(20)
       } finally {
@@ -1538,12 +1537,11 @@ describe('a context is made only of the checkpoints that were loaded with the an
           (list) => list.map((checkpoint) => checkpoint.checkpointName),
           (error: unknown) => String(error),
         )
-        expect
-          .soft(
-            [frozen, loaded, answers],
-            'mutation-verdict:behavior:the-loader-adds-the-answer-of-a-wake-to-its-own-copy-of-the-list',
-          )
-          .toEqual([frozen, ['$order:1', '$await:go'], [[]]])
+        // The marked assertion ends the case, so that a failure under the mutation carries one message.
+        expect(
+          [frozen, loaded, answers],
+          'mutation-verdict:behavior:the-loader-adds-the-answer-of-a-wake-to-its-own-copy-of-the-list',
+        ).toEqual([frozen, ['$order:1', '$await:go'], [[]]])
         const stored = await f.store.getCheckpoints(Q, run.taskId, run.attempt)
         expect
           .soft(stored.map((checkpoint) => checkpoint.checkpointName).sort())
