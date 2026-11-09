@@ -2003,7 +2003,7 @@ describe('replay equivalence (generated programs x fault points x adversarial va
           program.ops,
           program.answers,
           network ? overANetwork : undefined,
-          'mutation-verdict:behavior:a-pass-that-is-handed-a-wake-hands-nothing-over-before-a-turn',
+          'mutation-verdict:behavior:a-pass-hands-no-numbered-result-over-before-a-turn',
         )
       }, 300_000)
     }

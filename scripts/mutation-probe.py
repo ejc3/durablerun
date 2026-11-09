@@ -15086,9 +15086,9 @@ MUTATION_SPECS.extend(
         (
             "a-wait-is-judged-by-the-results-handed-over-since-it-began",
             "packages/sdk/src/delivery-order.ts",
-            "    if (this.#waitingCount === 0) this.#beatProgress = this.#progress\n",
-            "    // MUTATION: a wait is judged by the results handed over since the last beat\n",
-            "a wait that begins after results were handed over is not stuck at the next beat, so a replay that skips a call is held for a second beat",
+            "    this.#beatProgress = this.#progress\n    this.wake()\n    this.notifyIdle()\n",
+            "    // MUTATION: a wait is judged by the results handed over since the last beat\n    this.wake()\n    this.notifyIdle()\n",
+            "a call that still waits after the turn that followed a recorded result is not stuck at the next beat, so a replay that skips a call is held for a second beat",
         ),
         (
             "a-held-rollback-replay-waits-for-the-release",
@@ -23145,19 +23145,36 @@ VERDICTS["a-sleep-takes-a-number-while-a-recorded-result-is-unhanded"] = Expecte
 MUTATION_SPECS.extend(
     (
         (
-            "a-pass-that-is-handed-a-wake-hands-nothing-over-before-a-turn",
-            "packages/sdk/src/run-worker.ts",
-            "    if (run.wake !== undefined) turnFirst(ctx)\n",
-            "    // MUTATION: the stored answer is handed over with no turn first\n",
-            "a pass that is handed a wake hands its stored answer over before the flows that started ahead of its await have made their calls, so after an outage the flows make their calls in another order than the one on record and the task fails",
+            "a-pass-hands-no-numbered-result-over-before-a-turn",
+            "packages/sdk/src/delivery-order.ts",
+            "    this.#turn = turn\n    this.oweTurn()\n",
+            "    this.#turn = turn // MUTATION: the first number of a pass is handed over with no turn first\n",
+            "a pass hands its first numbered result over in the turn of the event loop it started in, so the flow that is handed it races the flows that were handed a result with no number by the promise turns each takes, and two flows that share a step name are handed each other's step on a replay",
         ),
     )
 )
-VERDICTS["a-pass-that-is-handed-a-wake-hands-nothing-over-before-a-turn"] = ExpectedVerdict(
+VERDICTS["a-pass-hands-no-numbered-result-over-before-a-turn"] = ExpectedVerdict(
     "behavior",
     "packages/sdk/test/replay-equivalence.test.ts",
     "replay equivalence (generated programs x fault points x adversarial values) a flow that sleeps and a flow that awaits an event that times out, each then recording in a step under one name: an outage at every store call ends with each flow's own result",
-    "mutation-verdict:behavior:a-pass-that-is-handed-a-wake-hands-nothing-over-before-a-turn",
+    "mutation-verdict:behavior:a-pass-hands-no-numbered-result-over-before-a-turn",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "a-pass-that-is-handed-no-wake-owes-its-first-turn-too",
+            "packages/sdk/src/run-worker.ts",
+            "    bindTurn(ctx, () => clock.yieldTurn())\n",
+            "    let unturned = run.wake === undefined // MUTATION: only a pass that is handed a wake waits a turn first\n    bindTurn(ctx, () => {\n      if (!unturned) return clock.yieldTurn()\n      unturned = false\n      return Promise.resolve()\n    })\n",
+            "a pass that is handed no wake hands its first numbered result over in the turn of the event loop it started in, where the pass that stored what followed that result waited a turn first, so two flows that share a step name are handed each other's step by the pass after",
+        ),
+    )
+)
+VERDICTS["a-pass-that-is-handed-no-wake-owes-its-first-turn-too"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "flows that share a step name, one behind a sleep and one behind an await that times out [libsql] the sleep suspends first, the sleeping flow started first, on a store that answers at once, the awaiting flow 0 turns and the sleeping flow 6 turns before its step, and then a sleep: the pass after the sleep hands each flow the step it ran",
+    "mutation-verdict:behavior:a-pass-that-is-handed-no-wake-owes-its-first-turn-too",
 )
 
 MUTATIONS = [
@@ -24499,8 +24516,11 @@ DYNAMIC_BEHAVIOR_VERDICT_TITLE_REASONS = {
     "a-sleep-takes-a-number-while-a-recorded-result-is-unhanded": (
         "the suite runs once for each selected dialect, and its describe title carries the dialect; the case runs once for each order and store, and its title carries both"
     ),
-    "a-pass-that-is-handed-a-wake-hands-nothing-over-before-a-turn": (
+    "a-pass-hands-no-numbered-result-over-before-a-turn": (
         "the case runs once for each program of ordered flows, and its title carries the program"
+    ),
+    "a-pass-that-is-handed-no-wake-owes-its-first-turn-too": (
+        "the suite runs once for each selected dialect, and its describe title carries the dialect; the case runs once for each first suspension, order, store and pair of turn counts, and its title carries them"
     ),
     "cli-purge-keeps-no-unit-its-run-freed": (
         "the case runs once for each selected dialect, and its title carries the dialect"
@@ -27113,7 +27133,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
                     TREE_CONDITIONS_WITHOUT_A_MUTATION.get(tree_rule_file, {}),
                 )
             )
-        if len(MUTATIONS) != 1539:
+        if len(MUTATIONS) != 1540:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18

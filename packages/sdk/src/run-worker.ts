@@ -16,14 +16,7 @@ import {
   type TaskContext,
   replayCheckpoints,
 } from './context.js'
-import {
-  beatOrder,
-  bindTurn,
-  endedBy,
-  openOrder,
-  replaySettled,
-  turnFirst,
-} from './delivery-order.js'
+import { beatOrder, bindTurn, endedBy, openOrder, replaySettled } from './delivery-order.js'
 import {
   TaskAbortController,
   abortControllerAbort,
@@ -272,9 +265,9 @@ export async function runClaimedRun(
     }
 
     passContext = ctx
+    // Every pass owes one turn of the event loop before it hands a numbered result over,
+    // from here: nothing is awaited between this line and the start of the task function.
     bindTurn(ctx, () => clock.yieldTurn())
-    // The answer of a wake is a recorded result from the start of its pass (`turnFirst`).
-    if (run.wake !== undefined) turnFirst(ctx)
 
     /**
      * A rollback pass (DESIGN.md §3.10, specs/Sagas.tla). The task function runs again so

@@ -732,10 +732,15 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
                     ...options,
                     firstSuspension: first,
                   })
-                  expect.soft(run.result, 'what each flow was handed').toEqual([
-                    ['timeout', 'the awaiting flow'],
-                    ['slept', 'the sleeping flow'],
-                  ])
+                  expect
+                    .soft(
+                      run.result,
+                      'mutation-verdict:behavior:a-pass-that-is-handed-no-wake-owes-its-first-turn-too',
+                    )
+                    .toEqual([
+                      ['timeout', 'the awaiting flow'],
+                      ['slept', 'the sleeping flow'],
+                    ])
                   expect.soft(run.endedAtSeconds, 'when the task ended').toBe(140)
                 } finally {
                   await f.close()
@@ -746,6 +751,42 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
         }
       }
     }
+
+    /**
+     * What the turn does not order, pinned as the engine has it today (DESIGN.md §3.2, what
+     * the order does not close). No wake is part of this program. The second sleep is made
+     * alone, while the other flow is three promise turns from its step, so it parks the run
+     * with no number, and that flow's step lands before the park. The pass after the sleep
+     * hands the sleeping flow its sleep as soon as the call is made: it reaches the shared
+     * name first, and it is handed the row the other flow stored.
+     */
+    it("known gap: a sleep made alone while another flow is three promise turns from a step under the same name is handed that flow's row by the pass after it", async () => {
+      const f = await open(
+        makeFixture,
+        'wake-answer a sleep made alone beside a flow between calls',
+      )
+      try {
+        const run = await drive(f, async (ctx) => {
+          await ctx.sleepFor(100)
+          const stepping = (async () => {
+            await turns(3)
+            return ctx.step('rec', () => 'the stepping flow')
+          })()
+          const sleeping = (async () => {
+            await ctx.sleepFor(50)
+            return ctx.step('rec', () => 'the sleeping flow')
+          })()
+          return Promise.all([stepping, sleeping])
+        })
+        expect.soft(run.state).toBe('completed')
+        expect
+          .soft(run.result, 'what each flow was handed: right is its own, in both places')
+          .toEqual(['the stepping flow', 'the stepping flow'])
+        expect.soft(run.endedAtSeconds, 'when the task ended').toBe(150)
+      } finally {
+        await f.close()
+      }
+    })
   })
 }
 

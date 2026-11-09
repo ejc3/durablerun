@@ -495,14 +495,26 @@ One invocation executes one claimed run to its next suspension point:
   later is covered without being named. The context reads no wake. The await
   finds its memo, as a replay does, and is handed it in its turn: after every
   result recorded before it and ahead of everything the pass produces, on this
-  pass and on every later one. A pass that is handed a wake hands nothing over
-  before one turn of the event loop. The await that owns the answer used to
-  store it first, so the flows beside it had a store call's time before its
-  flow went on, and a step one of them was running had ended. Without the
-  turn, after an outage, the awaiting flow's next call can land while that
-  step's body still runs, and the task fails on the refusal of a call made
-  inside a step (the known gap below). The replay-equivalence harness holds
-  the turn with an outage at every store call of two such flows. The memo
+  pass and on every later one. Every pass owes one turn of the event loop
+  before the first numbered result it hands over, whether or not it was handed
+  a wake, for two reasons. The first is the pass of the wake. The await that
+  owns the answer used to store it first, so the flows beside it had a store
+  call's time before its flow went on, and a step one of them was running had
+  ended. Without the turn, after an outage, the awaiting flow's next call can
+  land while that step's body still runs, and the task fails on the refusal of
+  a call made inside a step (the known gap below). The second is the pass
+  after it. The pass of the wake stores what follows the answer in the order
+  the flows reach their next calls behind that turn. A later pass that handed
+  the same number over with no turn first let the awaiting flow reach its next
+  call two promise turns after its await, ahead of a flow that needed more, and
+  two flows that share a step name were each handed the other's row. So a
+  number is handed over under one rule on every pass: behind a turn of the
+  event loop, by which every call that follows a result with no number by
+  promise turns alone has been made. The replay-equivalence harness holds the
+  turn with an outage at every store call of two such flows, and
+  `wake-answer.test.ts` holds it with one more pass after the wake's, over
+  either first suspension, either start order, and each flow 0 to 6 promise
+  turns from its step. The memo
   sits under the step of the await that registered the wait, which no other
   await has, so one await never answers
   with another's wake. Two passes store nothing. One is a pass whose
@@ -1006,7 +1018,9 @@ One invocation executes one claimed run to its next suspension point:
     never refused this way.
   - Every other group is admitted, and replays the same on every schedule: two
     awaits of one event, two spawns, two awaits of children, two sleeps, and a
-    sleep or an await with a step started AFTER it.
+    sleep or an await with a step started AFTER it. What follows a group is
+    ordered as the next point says, with one exception that it names: a sleep
+    made while another flow is between calls.
   - **The order results reach the task in.** Two calls that are pending together
     can be answered in either order, and the order decides which call the task
     makes next. A step name is numbered in the order its calls arrive (`record`,
@@ -1043,7 +1057,16 @@ One invocation executes one claimed run to its next suspension point:
       waits for a turn of the event loop (the clock's `yieldTurn`), so that what
       the task does with a result, up to its next durable call, finishes before
       the next result arrives, as it did in a first pass when a store call
-      separated them. A sleep made beside another call has its number stored
+      separated them. The first number of a pass waits for a turn too, on every
+      pass. A memo with no number is handed over as soon as its call is made, so
+      the first turn of a pass holds those memos and the chains behind them,
+      whatever their length, and each later turn holds one numbered result. A
+      pass that handed its first number over in its first turn ordered the chain
+      behind it against the others by their length, where the pass that stored
+      what came next had a store call or the answer of a wake before that
+      number: a sleep beside an await that timed out, then a step under one
+      name in each flow, was replayed with the two rows swapped by the pass
+      after the wake's. A sleep made beside another call has its number stored
       ahead of the park. So has a sleep made while a result that an earlier
       pass recorded has yet to reach the task, whether or not that result's
       call has been made: the flow that is handed it goes on while the pass
@@ -1062,9 +1085,16 @@ One invocation executes one claimed run to its next suspension point:
       no pending call and may still make it. So the release is a fact of the
       heartbeat and not of the event loop. The pass's heartbeat beats at half the
       lease, and a beat that finds a call waiting, and no result handed over
-      since that wait began, gives up on every number of an earlier pass that
-      nobody has asked for, the first at once and each next as it comes to the
-      head. Giving up hands nothing over, so it is no sign of life, and the bound
+      since the turn that followed the last recorded result ended, gives up on
+      every number of an earlier pass that nobody has asked for, the first at
+      once and each next as it comes to the head. By the end of that turn every
+      call the result led to has been made, so a call that still waits is behind
+      a number nobody has asked for. The beat used to judge from where the wait
+      began, and a replay that skipped a flow between two waited a second beat
+      when the later of the two was started first, because a result handed over
+      after that wait began read as a sign of life. A beat that itself saw a
+      result handed over since the beat before is not stuck either.
+      Giving up hands nothing over, so it is no sign of life, and the bound
       is one beat whatever the number of calls skipped: at most 30 seconds at a
       lease of 60. That pass goes on in the order its calls arrive, which is the
       order it had before markers. A wait that a beat cuts while a flow is still
@@ -1112,8 +1142,17 @@ One invocation executes one claimed run to its next suspension point:
       the task's own decides: two flows that each wait on a timer before calling
       under one name are numbered by the timers, in a replay as in a first pass,
       and a step body that takes time in a first pass and none in a replay can
-      make the two orders differ. The refusal of a call made while a step's body
-      runs is a separate gap, below.
+      make the two orders differ. Nor does it order a sleep that is made alone
+      against a flow that has yet to make its next call. A sleep takes a number
+      when another call is pending or a recorded result has yet to reach the
+      task. A flow that is a few promise turns from its next step is neither, so
+      the sleep parks the run with no number, and the flow's step can land
+      before the park does. The pass after the sleep hands the sleeping flow its
+      sleep as soon as the call is made, that flow reaches a step name the two
+      share first, and it is handed the row the other flow stored. No wake is
+      part of this, and `wake-answer.test.ts` pins what the engine does today.
+      The refusal of a call made while a step's body runs is a separate gap,
+      below.
   - Two sleeps started together run one after the other. `sleepFor(5)` beside
     `sleepFor(7)` sleeps 5 seconds and then 7, not 7. A sleep suspends the whole
     run, the first suspension ends the pass, and the second sleep's seconds

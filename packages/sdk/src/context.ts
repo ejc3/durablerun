@@ -312,8 +312,9 @@ const loadedFor = new WeakMap<object, WorkerClaimedRun>()
  * answer is stored here, before the task function runs, and no way a pass ends comes first.
  *
  * It is stored as a result an earlier pass recorded: under the next number of the order, with
- * its marker first, so this pass and every later one hand it to the task at the same place,
- * after every result recorded before it and ahead of everything this pass produces. The
+ * its marker first, so this pass and every later one hand it to the task at the same place:
+ * after every result recorded before it, ahead of everything the pass produces, and behind the
+ * turn of the event loop that every pass owes before its first number (`DeliveryOrder`). The
  * context then has no wake to read. An await finds its memo, as a replay does.
  *
  * A wake whose answer is stored already is left alone: the run that follows a failed one is
