@@ -510,6 +510,16 @@ describe('redaction', () => {
     }
   })
 
+  it('refuses a database name that does not percent-decode with exit 2, on PostgreSQL as on MySQL', async () => {
+    for (const scheme of ['postgres', 'postgresql', 'mysql']) {
+      const url = `${scheme}://u:p@127.0.0.1:1/app%ff`
+      const run = await runCli(['doctor', '--queue', QUEUE, '--json'], {
+        DURABLERUN_STORE_URL: url,
+      })
+      expect({ scheme, exit: run.exit }).toEqual({ scheme, exit: 2 })
+    }
+  })
+
   it("the bin's last catch prints an unexpected error's name and nothing of its message or fields", async () => {
     let printed = ''
     const io: Io = {
