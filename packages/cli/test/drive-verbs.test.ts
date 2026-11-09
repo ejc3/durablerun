@@ -1296,6 +1296,44 @@ describe('retry on libSQL', () => {
       expect([absent.exit, absent.answer.error?.kind]).toEqual([exitCode('not-found'), 'not-found'])
     }))
 
+  it('says of a task that completed only that it is not failed, asked and confirmed, and gives no cause that speaks of a failed task', () =>
+    onDb('drive-retry-completed', async (db) => {
+      const tasks = await seedTasks(db)
+      // A completed task holds a payload and no failure reason, as it should. Two conjuncts
+      // of the guard are false of it for that, and each speaks of a failed task.
+      const said = async (...confirmed: string[]) => {
+        const { exit, answer } = await drive(db, [
+          'retry',
+          tasks.completed,
+          ...confirmed,
+          ...writeFlags(db),
+        ])
+        return {
+          exit,
+          cause: answer.cause ?? answer.error?.cause,
+          causes: answer.causes,
+          conjunctsNotHeld: answer.conjunctsNotHeld,
+          sentences: answer.error?.message
+            ?.split('As of this read: ')[1]
+            ?.split('. Nothing was changed')[0]
+            ?.split('; '),
+        }
+      }
+      const expected = {
+        cause: 'not-failed',
+        causes: ['not-failed'],
+        conjunctsNotHeld: ['failed', 'hasAFailureReason', 'hasNoCompletedPayload'],
+        sentences: ['the task is not failed, and only a failed task is revived'],
+      }
+      expect(
+        { asked: await said(), confirmed: await said('--yes') },
+        'mutation-verdict:behavior:cli-retry-gives-a-cause-of-a-failed-task-to-a-failed-task',
+      ).toEqual({
+        asked: { exit: 2, ...expected },
+        confirmed: { exit: exitCode('refused'), ...expected },
+      })
+    }))
+
   describe('a revival the guard refuses is named by the conjunct that is false, from a read after the refusal', () => {
     it('plants a state for every conjunct of the retry guard, and between them every cause the CLI names', () => {
       // The states are the conformance package's own, planted in the queue these tests use.
