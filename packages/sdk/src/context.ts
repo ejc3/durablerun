@@ -320,13 +320,17 @@ const loadedFor = new WeakMap<object, WorkerClaimedRun>()
  * A wake whose answer is stored already is left alone: the run that follows a failed one is
  * handed the wake again. A task that is rolling back stores nothing, because its forward
  * phase is frozen (DESIGN.md §3.10).
+ *
+ * The list returned is the loader's own copy of what the store answered, with the marker and
+ * the answer added, each after its write returned. It is returned after both writes returned.
  */
 export async function replayCheckpoints(
   store: SchedulerStore,
   queue: string,
   run: WorkerClaimedRun,
 ): Promise<ReplayCheckpoints> {
-  const checkpoints = await store.getCheckpoints(queue, run.taskId, run.attempt)
+  // A copy. The list a store answers with is the store's own, and it may keep it or freeze it.
+  const checkpoints = [...(await store.getCheckpoints(queue, run.taskId, run.attempt))]
   await storeWakeAnswer(store, queue, run, checkpoints)
   loadedFor.set(checkpoints, run)
   // The one place the type is made: the list is in `loadedFor`, which is what the type says.

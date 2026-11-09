@@ -385,8 +385,8 @@ jobs:
                   raise SystemExit(f'{name}: the bridge may change only file, find, replacement, and description.')
               return repaired[:start] + candidate[new_start:new_end] + repaired[end:]
           if digest == '3b33b17acde617303a2e5bdd881fcb821243d9ad3cbad8411f252fb8dbdc2c3f':
-              # The answer of a wake, stored before the task function runs, registers fifteen
-              # mutations: four of the loader that stores it, two of the context that takes only
+              # The answer of a wake, stored before the task function runs, registers sixteen
+              # mutations: five of the loader that stores it, two of the context that takes only
               # what the loader loaded, one of the number a sleep takes while a recorded result is
               # unhanded, two of the turn every pass waits before its first numbered result, three
               # of the number of the answer given up for a result made beside no other call, and
@@ -410,6 +410,7 @@ jobs:
                   "mutation-verdict:behavior:only-the-number-of-the-answer-of-the-wake-is-given-up-without-a-beat",
                   "mutation-verdict:behavior:the-answer-of-a-wake-is-stored-as-a-recorded-result",
                   "mutation-verdict:behavior:the-answer-of-a-wake-is-stored-before-the-task-function-runs",
+                  "mutation-verdict:behavior:the-loader-adds-the-answer-of-a-wake-to-its-own-copy-of-the-list",
                   "mutation-verdict:behavior:the-watch-fails-a-pass-that-ends-before-its-wake-is-answered",
                   "mutation-verdict:behavior:the-watch-fails-a-pass-that-stores-another-answer-than-its-wake",
                   "mutation-verdict:behavior:the-watch-fails-a-wait-registered-again-for-a-stored-answer",

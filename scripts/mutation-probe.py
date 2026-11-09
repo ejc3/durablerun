@@ -23009,6 +23009,23 @@ VERDICTS["the-answer-of-a-wake-is-stored-as-a-recorded-result"] = ExpectedVerdic
 MUTATION_SPECS.extend(
     (
         (
+            "the-loader-adds-the-answer-of-a-wake-to-its-own-copy-of-the-list",
+            "packages/sdk/src/context.ts",
+            "  const checkpoints = [...(await store.getCheckpoints(queue, run.taskId, run.attempt))]\n",
+            "  const checkpoints = await store.getCheckpoints(queue, run.taskId, run.attempt) // MUTATION: the list of the store\n",
+            "the loader adds the marker and the answer of a wake to the list the store answered with, so a store that keeps that list holds rows it did not read, and a store that freezes it is left with the marker stored and no answer",
+        ),
+    )
+)
+VERDICTS["the-loader-adds-the-answer-of-a-wake-to-its-own-copy-of-the-list"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "a context is made only of the checkpoints that were loaded with the answer of its wake loads from a store that keeps the list it answers with, and from one that freezes it: the answer is stored and the list of the store is left as it was",
+    "mutation-verdict:behavior:the-loader-adds-the-answer-of-a-wake-to-its-own-copy-of-the-list",
+)
+MUTATION_SPECS.extend(
+    (
+        (
             "a-wake-whose-answer-is-stored-is-left-alone",
             "packages/sdk/src/context.ts",
             "    if (name === wake.step || name === SAGA_PHASE_CHECKPOINT) return\n",
@@ -27182,7 +27199,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
                     TREE_CONDITIONS_WITHOUT_A_MUTATION.get(tree_rule_file, {}),
                 )
             )
-        if len(MUTATIONS) != 1543:
+        if len(MUTATIONS) != 1544:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18

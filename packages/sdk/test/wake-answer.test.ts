@@ -1390,9 +1390,11 @@ describe('a context is made only of the checkpoints that were loaded with the an
           (error: unknown) => String(error),
         )
         expect
-          .soft(loaded, `the list a pass replays from, frozen: ${frozen}`)
-          .toEqual(['$order:1', '$await:go'])
-        expect.soft(answers, `the list the store answered with, frozen: ${frozen}`).toEqual([[]])
+          .soft(
+            [frozen, loaded, answers],
+            'mutation-verdict:behavior:the-loader-adds-the-answer-of-a-wake-to-its-own-copy-of-the-list',
+          )
+          .toEqual([frozen, ['$order:1', '$await:go'], [[]]])
         const stored = await f.store.getCheckpoints(Q, run.taskId, run.attempt)
         expect
           .soft(stored.map((checkpoint) => checkpoint.checkpointName).sort())
