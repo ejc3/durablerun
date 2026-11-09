@@ -218,6 +218,26 @@ describe('the one reader of a server URL', () => {
         'mutation-verdict:behavior:store-url-refuses-a-space-or-a-control-character',
       ).toEqual({ url, says: true })
     }
+    // Every character the rule names, U+0000 to U+0020 and U+007F, in every part of a URL.
+    const named = [...Array.from({ length: 0x21 }, (_, code) => code), 0x7f]
+    for (const code of named) {
+      const c = String.fromCharCode(code)
+      for (const url of [
+        `${c}db://db.example.io/app`,
+        `db://m${c}e:pw@db.example.io/app`,
+        `db://me:p${c}w@db.example.io/app`,
+        `db://db.exa${c}mple.io/app`,
+        `db://db.example.io:54${c}32/app`,
+        `db://db.example.io/a${c}pp`,
+        `db://db.example.io/app?mode=x${c}y`,
+        `db://db.example.io/app${c}`,
+      ]) {
+        expect(
+          { code, url, says: refusal(url).includes(SPACE) },
+          'mutation-verdict:behavior:store-url-refuses-a-space-or-a-control-character',
+        ).toEqual({ code, url, says: true })
+      }
+    }
     // A space that is percent-encoded, or a + in the query, is a space of the value it is in.
     expect(read('db://me:p%20w@db.example.io/a%20b?mode=x+y&options=-c%20k')).toMatchObject({
       password: 'p w',
