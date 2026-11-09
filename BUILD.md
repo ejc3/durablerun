@@ -8044,7 +8044,7 @@ these three things; nothing else in the system does I/O, time, or randomness.
   - The watch is on every store a test of the SDK builds. A direct call of the worker in a test
     is held by it, because the watch reads the port and not the worker. It requires the order
     marker, under the next number, before the answer.
-  - The registry holds 1547 mutations where main held 1528: seventeen caught by cases of
+  - The registry holds 1603 mutations where main held 1584: seventeen caught by cases of
     `wake-answer.test.ts`, one by the generated surface and one by a case of
     `delivery-order.test.ts`. Six mutations are aimed again at lines this pull request changed.
 - **PR5.8 the week's receipt**: TODO. Exit test line 47 of the live week milestone. It adds
