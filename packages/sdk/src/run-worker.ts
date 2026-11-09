@@ -273,9 +273,7 @@ export async function runClaimedRun(
 
     passContext = ctx
     bindTurn(ctx, () => clock.yieldTurn())
-    // The answer of a wake is a recorded result from the start of its pass. The await that
-    // owns it used to store it first, so the flows beside it had a store call's time before
-    // its flow went on, and a step one of them was running had ended. One turn stands for it.
+    // The answer of a wake is a recorded result from the start of its pass (`turnFirst`).
     if (run.wake !== undefined) turnFirst(ctx)
 
     /**

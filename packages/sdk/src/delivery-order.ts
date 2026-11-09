@@ -143,13 +143,17 @@ export class DeliveryOrder {
   release(seq: number, settle: boolean): void {
     taskMapSet(this.#done, seq, true)
     this.#progress++
-    const turn = this.#turn
-    if (settle && turn !== undefined) {
-      this.#settling = true
-      void this.settleAfter(turn)
-      return
-    }
+    if (settle && this.oweTurn()) return
     this.wake()
+  }
+
+  /** Hand nothing over until the event loop has turned once. False when this order takes no turn. */
+  private oweTurn(): boolean {
+    const turn = this.#turn
+    if (turn === undefined) return false
+    this.#settling = true
+    void this.settleAfter(turn)
+    return true
   }
 
   private async settleAfter(turn: () => Promise<void>): Promise<void> {
@@ -165,15 +169,13 @@ export class DeliveryOrder {
   }
 
   /**
-   * Hand nothing over before the event loop has turned once. The pass that is handed a wake
-   * holds its answer from the start, where the await used to store it first, and the flows
-   * beside that await had the time of a store call before its flow went on.
+   * Hand nothing over before the event loop has turned once. A pass that is handed a wake
+   * holds the answer as a recorded result from its start, and a recorded result is followed
+   * by a turn (`release`). Without this one, after an outage, the awaiting flow's next call
+   * can land while a flow beside it still runs a step body.
    */
   turnFirst(): void {
-    const turn = this.#turn
-    if (turn === undefined) return
-    this.#settling = true
-    void this.settleAfter(turn)
+    this.oweTurn()
   }
 
   /** The turn the order takes between two results, when it takes one. */

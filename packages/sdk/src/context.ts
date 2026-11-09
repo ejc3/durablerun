@@ -1014,7 +1014,7 @@ export class ReplayContext implements TaskContext {
           timeoutSeconds ?? null,
         ),
       )
-      return await this.registeredAwait(span, timedOut, key, outcome)
+      return await this.registeredAwait(span, key, outcome)
     } finally {
       this.#endCall()
     }
@@ -1106,10 +1106,7 @@ export class ReplayContext implements TaskContext {
           timeout === undefined ? null : timeout,
         ),
       )
-      return decodeTaskOutcome(
-        taskId.value,
-        await this.registeredAwait(span, timedOut, key, outcome),
-      )
+      return decodeTaskOutcome(taskId.value, await this.registeredAwait(span, key, outcome))
     } catch (error) {
       // Neither changes on a retry: the child's queue, so the refusal, and a recorded
       // outcome that cannot be read, which the store and the decoder refuse with
@@ -1141,20 +1138,18 @@ export class ReplayContext implements TaskContext {
   /** What the store's await answered: the event's payload, or a run the batch already parked. */
   private async registeredAwait(
     span: CallSpan,
-    timedOut: TimedOut,
     key: string,
     outcome: { emitted: true; payloadJson: string } | { emitted: false },
   ): Promise<string> {
-    if (outcome.emitted) {
-      return this.commitEventMemo(span, timedOut, key, { payloadJson: outcome.payloadJson })
-    }
+    if (outcome.emitted) return this.commitPayloadMemo(span, key, outcome.payloadJson)
     // The store batch ALREADY parked the run: signal without a wake so the
     // runtime performs no second suspension.
     this.#controls.awaitEvent()
   }
 
   /**
-   * The one lease-fenced checkpoint commit, shared by steps and await markers.
+   * The lease-fenced checkpoint commit of a pass that is running, shared by steps and await
+   * markers. The answer of a wake is stored before there is a context (`storeWakeAnswer`).
    * ONE representation: the memo, and a step's return value on the executing
    * pass, are the serialize-then-parse CANONICAL value, so NaN, Dates, dropped
    * undefined fields, and -0 read identically on every pass of every schedule.
@@ -1178,15 +1173,14 @@ export class ReplayContext implements TaskContext {
     return value
   }
 
-  /** Commit an await's memo, then resolve it exactly as a replay of that memo would. */
-  private async commitEventMemo(
-    span: CallSpan,
-    timedOut: TimedOut,
-    key: string,
-    memo: EventMemo,
-  ): Promise<string> {
+  /**
+   * Commit the memo of a payload an await was answered with, then hand the payload on as a
+   * replay of that memo would. A timeout is never stored here: it comes as a wake.
+   */
+  private async commitPayloadMemo(span: CallSpan, key: string, payloadJson: string) {
+    const memo: EventMemo = { payloadJson }
     await this.#commitOrdered(span, key, EVENT_MEMO_LABEL, memo)
-    return eventMemoPayload(timedOut, memo)
+    return payloadJson
   }
 
   /**
