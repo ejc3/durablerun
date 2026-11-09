@@ -174,4 +174,43 @@ describe('the PostgreSQL reading of a store URL', () => {
       database: 'my app',
     })
   })
+
+  // A field stated as undefined states nothing. A caller that builds its configuration from
+  // values it may not hold writes one, and it must not erase what the URL says.
+  const WRITTEN = 'postgres://me:secret@db.example.io:5433/app?sslmode=require'
+
+  it('keeps the TLS setting the URL writes when the configuration states ssl as undefined', () => {
+    expect(postgresPoolConfig({ connectionString: WRITTEN, ssl: undefined })).toEqual({
+      host: 'db.example.io',
+      port: 5433,
+      user: 'me',
+      password: 'secret',
+      database: 'app',
+      ssl: true,
+    })
+  })
+
+  it('keeps the host the URL names when the configuration states host as undefined', () => {
+    const config = postgresPoolConfig({
+      connectionString: WRITTEN,
+      host: undefined,
+      password: undefined,
+    })
+    expect({ host: config.host, password: config.password }).toEqual({
+      host: 'db.example.io',
+      password: 'secret',
+    })
+  })
+
+  it('takes a field stated with a value over what the URL says, and refuses an empty connectionString beside fields', () => {
+    expect(
+      postgresPoolConfig({ connectionString: WRITTEN, host: 'other.example.io', ssl: false }),
+    ).toMatchObject({ host: 'other.example.io', port: 5433, ssl: false })
+    // An empty URL is a URL that names no server: the fields beside it do not stand in for it.
+    expect(() => postgresPoolConfig({ connectionString: '', host: 'db.example.io' })).toThrow(
+      new TypeError(
+        'the store URL must start with postgres:// or postgresql:// and then name a host',
+      ),
+    )
+  })
 })

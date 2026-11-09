@@ -151,4 +151,30 @@ describe('the MySQL reading of a store URL', () => {
       database: 'my app',
     })
   })
+
+  it('keeps the host and the password the URL writes when the options state them as undefined', () => {
+    // A field stated as undefined states nothing, so it does not erase what the URL says.
+    const uri = 'mysql://root:secret@db.example.io:3307/app?ssl-mode=VERIFY_CA'
+    const stated = { uri, host: undefined, password: undefined, ssl: undefined }
+    expect(mysqlPoolOptions(stated as unknown as PoolOptions)).toEqual({
+      host: 'db.example.io',
+      port: 3307,
+      user: 'root',
+      password: 'secret',
+      database: 'app',
+      ssl: { rejectUnauthorized: true },
+    })
+  })
+
+  it('takes a field stated with a value over what the URL says, and refuses an empty uri beside fields', () => {
+    const uri = 'mysql://root:secret@db.example.io:3307/app'
+    expect(mysqlPoolOptions({ uri, host: 'other.example.io' })).toMatchObject({
+      host: 'other.example.io',
+      port: 3307,
+    })
+    // An empty URL is a URL that names no server: the fields beside it do not stand in for it.
+    expect(() => mysqlPoolOptions({ uri: '', host: 'db.example.io' })).toThrow(
+      new TypeError('the store URL must start with mysql:// and then name a host'),
+    )
+  })
 })
