@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readServerUrl } from '../src/store-url.js'
+import { readServerUrl, statedOverUrl } from '../src/store-url.js'
 
 const read = (url: string) => readServerUrl(url, ['db:', 'dbs:'], ['mode', 'options'])
 
@@ -222,6 +222,39 @@ describe('the one reader of a server URL', () => {
         ['mode', 'x y'],
         ['options', '-c k'],
       ]),
+    })
+  })
+})
+
+describe('the fields a configuration states beside a URL', () => {
+  const read = { host: 'db.example.io', port: 5433, tls: true as boolean, user: 'me' }
+
+  it('lays a field stated with a value over what the URL says, and adds one the URL does not write', () => {
+    expect(
+      statedOverUrl<Record<string, unknown>>(read, { host: 'other.example.io', max: 2 }),
+    ).toEqual({
+      host: 'other.example.io',
+      port: 5433,
+      tls: true,
+      user: 'me',
+      max: 2,
+    })
+    // A value that is false, zero or empty is a value.
+    expect(statedOverUrl(read, { tls: false, port: 0, user: '' })).toEqual({
+      host: 'db.example.io',
+      port: 0,
+      tls: false,
+      user: '',
+    })
+    expect(statedOverUrl(read, {})).toEqual(read)
+  })
+
+  it('takes a field stated as undefined as not stated, so it erases nothing the URL says', () => {
+    expect(statedOverUrl(read, { host: undefined, tls: undefined, port: 5999 })).toEqual({
+      host: 'db.example.io',
+      port: 5999,
+      tls: true,
+      user: 'me',
     })
   })
 })

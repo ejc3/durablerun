@@ -1,4 +1,4 @@
-import { type StoreUrlRefusal, readServerUrl } from '@durablerun/core'
+import { type StoreUrlRefusal, readServerUrl, statedOverUrl } from '@durablerun/core'
 import type { PoolConfig } from 'pg'
 
 /**
@@ -65,8 +65,9 @@ export function readPostgresUrl(url: string): PostgresUrl | StoreUrlRefusal {
 /**
  * The configuration a pool is made with, holding no URL. A URL, given alone or as the
  * configuration's `connectionString`, is read here, and what the configuration states beside
- * it stands over what the URL says. A URL this package refuses throws a TypeError that quotes
- * nothing of the URL.
+ * it stands over what the URL says, except that a field stated as `undefined` states nothing.
+ * A URL this package refuses, an empty one included, throws a TypeError that quotes nothing of
+ * the URL.
  */
 export function postgresPoolConfig(config: string | PoolConfig): PoolConfig {
   const { connectionString, ...stated } =
@@ -74,5 +75,5 @@ export function postgresPoolConfig(config: string | PoolConfig): PoolConfig {
   if (connectionString === undefined) return stated
   const read = readPostgresUrl(connectionString)
   if ('refused' in read) throw new TypeError(`the store URL ${read.refused}`)
-  return { ...read.config, ...stated }
+  return statedOverUrl(read.config, stated)
 }

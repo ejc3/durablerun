@@ -179,3 +179,18 @@ export function readServerUrl(
     members: taken,
   }
 }
+
+/**
+ * What a driver is handed when a configuration states fields beside a URL: what was read from
+ * the URL, with each field the configuration states laid over it. A field stated as
+ * `undefined` states nothing. Laid over the reading it would erase what the URL says, and the
+ * driver would then take its own default or its environment's for a host or a TLS setting
+ * the URL wrote.
+ */
+export function statedOverUrl<Config extends object>(
+  read: Config,
+  stated: { readonly [Field in keyof Config]?: Config[Field] | undefined },
+): Config {
+  const states = Object.entries(stated).filter(([, value]) => value !== undefined)
+  return { ...read, ...Object.fromEntries(states) }
+}

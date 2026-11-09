@@ -5694,7 +5694,12 @@ against is the host the driver dials. The CLI holds no model of any URL parser: 
 the letters before the first colon, picks the store package by them, and has that
 package read the URL. An executor's own `open` reads a URL the same way, given alone or
 as a configuration's `connectionString` (PostgreSQL) or `uri` (MySQL), and what the
-configuration states beside the URL stands over what the URL says.
+configuration states beside the URL stands over what the URL says. A field the
+configuration states as `undefined` states nothing: it does not erase what the URL says,
+so the driver is not left to take a host or a TLS setting from its own defaults. One
+helper in core, `statedOverUrl`, lays the stated fields over the reading for both stores.
+An empty `connectionString` or `uri` is a URL that names no server and is refused,
+whatever fields stand beside it.
 
 A server's URL is `scheme://[user[:password]@]host[:port][/path][?member=value&...]`,
 and core's `readServerUrl` reads it for every dialect. The part between the `//` and the

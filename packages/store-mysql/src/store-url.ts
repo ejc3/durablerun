@@ -1,4 +1,4 @@
-import { type StoreUrlRefusal, readServerUrl } from '@durablerun/core'
+import { type StoreUrlRefusal, readServerUrl, statedOverUrl } from '@durablerun/core'
 import type { PoolOptions } from 'mysql2/promise'
 
 /**
@@ -59,13 +59,14 @@ export function readMysqlUrl(url: string): MysqlUrl | StoreUrlRefusal {
 
 /**
  * The options a pool is made with, holding no URL. A URL, given alone or as the options'
- * `uri`, is read here, and what the options state beside it stands over what the URL says. A
- * URL this package refuses throws a TypeError that quotes nothing of the URL.
+ * `uri`, is read here, and what the options state beside it stands over what the URL says,
+ * except that a field stated as `undefined` states nothing. A URL this package refuses, an
+ * empty one included, throws a TypeError that quotes nothing of the URL.
  */
 export function mysqlPoolOptions(config: string | PoolOptions): PoolOptions {
   const { uri, ...stated } = typeof config === 'string' ? { uri: config } : config
   if (uri === undefined) return stated
   const read = readMysqlUrl(uri)
   if ('refused' in read) throw new TypeError(`the store URL ${read.refused}`)
-  return { ...read.options, ...stated }
+  return statedOverUrl(read.options, stated)
 }
