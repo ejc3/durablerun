@@ -550,7 +550,10 @@ line 44's checker accepts it.
     `DRIVEN_BY_A_DUE_RANGE`, and its four windows, the four legs of `queue-status` that read runs and
     deadlines, its three legs of live tasks and the three of `aged-tasks` in
     `A_DUE_RANGE_ALONE`, each
-    bounded by its LIMIT, and it excuses the five walks of `table-rows` by name.
+    with the LIMIT its text holds, and it excuses the five walks of `table-rows` by name.
+    That LIMIT bounds what a window reads. It bounds what an engine's leg reads only
+    beside rows the engine takes: the leg reads every row the engine refuses until it has
+    the limit and one row to answer.
     `packages/store-postgres/test/query-plans.test.ts` pins the index each
     statement reaches its rows through, and
     `packages/store-mysql/test/query-plans.test.ts` holds the rows each batch
@@ -6965,9 +6968,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
     sentence for that. The windows replaced it and the sentence is taken back. A window
     is bounded by its LIMIT: on libSQL the window of pending runs took 0.2 ms beside
     2,000 due runs and beside 20,000, where the negated read had taken 13 ms and 114 ms.
-    An engine's leg is bounded by its LIMIT beside rows the engine takes, and reads past
-    each row the engine refuses that stands ahead of what it answers, as the claim's own
-    candidate read does. Beside 20,000 due runs that a claim refuses and one it admits,
+    An engine's leg is bounded by its LIMIT beside rows the engine takes, and reads every
+    row the engine refuses until it has the limit and one row to answer, behind what it
+    answers as well as ahead of it, as the claim's own candidate read does. Beside 20,000 due runs that a claim refuses and one it admits,
     the engine's leg of pending runs took 49 ms where the window took 0.2 ms. DESIGN.md
     section 3.11 gives the four measurements.
   - What a window does not see. A window is the limit and two rows deep. A row the
@@ -6990,8 +6993,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
     when a window of deadlines is left out (R8), and corrects the doc of `UnadmittedRun`
     (R9). It wires each leg through one descriptor that holds the id column, the id and
     the decoder together (R5), and the option for the three store files names the
-    `overdue` wiring and `DEADLINES_PASSED` (R4). No review follows the last fold: each
-    change was checked by running it.
+    `overdue` wiring and `DEADLINES_PASSED` (R4). No review read the last fold before it
+    merged: each change was checked by running it. One read followed on 2026-11-08 and
+    found 15 things, three of them already corrected on main, and PR5.5b answers them.
   - Option for the legs of what the engine does not take, not built, with its trigger
     (R3): one statement to a leg, a derived table of the oldest rows by the instant alone
     under a LIMIT, with the engine's predicate selected beside each row as a value. Every

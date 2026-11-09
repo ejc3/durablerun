@@ -640,11 +640,12 @@ describe("how an operator's read of what a move is owed to decodes its legs", ()
       stuck({ pending: three, sleeping: three.slice(0, 2), cancels: [overdueTask('t', 1_000)] }),
     )
     const answer = await reads.stuckRuns('q', { graceSeconds: 0, limit: 2 })
-    // The limit is each leg's last bind, and it is one more than was asked for.
+    // The limit is each statement's last bind. A window is the limit and two rows and is
+    // read one row past that, and an engine's leg is read one row past the limit.
     expect(
       (args['stuck-runs'] ?? []).map((bound) => bound.at(-1)),
       'mutation-verdict:behavior:operator-reads-read-a-leg-one-row-past-its-limit',
-    ).toEqual([4, 4, 4, 4, 4, 3, 3, 3, 3, undefined])
+    ).toEqual([5, 5, 5, 5, 5, 3, 3, 3, 3, undefined])
     expect(
       {
         dueUnclaimed: [listed(answer.dueUnclaimed), answer.dueUnclaimed.atLeast],
@@ -761,7 +762,7 @@ describe("how an operator's read of what a move is owed to decodes its legs", ()
   })
 
   it("settles a row of a window only ahead of the last row the engine's leg answered, and says when the window left rows unsettled", async () => {
-    // The limit is two, so a window is three rows deep and is read one row past that, and
+    // The limit is two, so a window is four rows deep and is read one row past that, and
     // the engine's leg is full at three.
     const taken = [dueRun('a', 1_000), dueRun('b', 2_000), dueRun('c', 3_000)]
     const leg = async (windowPending: SqlRow[], pending: SqlRow[]) => {
@@ -776,7 +777,7 @@ describe("how an operator's read of what a move is owed to decodes its legs", ()
     expect(
       [
         // Ahead of the last row the full leg answered, and not in it: the claim refuses it.
-        // The fourth row read is past the window.
+        // The fourth row is in the window, behind that last row, and is not settled.
         await leg(
           [
             windowRun('old', 500),
@@ -803,7 +804,8 @@ describe("how an operator's read of what a move is owed to decodes its legs", ()
   })
 
   it('says with atLeast what a window showed, and with unexamined only what the grace could list', async () => {
-    // The limit is two, so a window is read four rows deep. Database time is 10,000.
+    // The limit is two, so a window is four rows deep and is read one row past that.
+    // Database time is 10,000.
     const leg = async (windowPending: SqlRow[], pending: SqlRow[], graceSeconds: number) => {
       const { reads } = readsAnswering(stuck({ windowPending, pending }))
       const answer = await reads.stuckRuns('q', { graceSeconds, limit: 2 })
@@ -819,26 +821,27 @@ describe("how an operator's read of what a move is owed to decodes its legs", ()
     const fourYoung = spread(['a', 'b', 'c', 'd'], 9_000, 100)
     const taken = (window: SqlRow[]) =>
       window.slice(0, 3).map((row) => dueRun(String(row.run_id), row.available_at_ms as number))
+    const refused = ['r1', 'r2', 'r3', 'r4']
     expect(
       [
-        // One run a claim takes ahead of three it refuses. The claim's leg is not full, so
-        // it holds every run a claim takes and the three are refused: one more than the
-        // limit, which the window showed. The read came back full, so more may lie past it.
+        // One run a claim takes ahead of four it refuses. The claim's leg is not full, so
+        // it holds every run a claim takes. Three of the refused are in the window, one
+        // more than the limit, which the window showed. The fourth was read past the
+        // window and is old enough, so more may lie there.
         await leg(
-          [windowRun('taken', 1_000), ...spread(['r1', 'r2', 'r3'], 2_000, 1_000)],
+          [windowRun('taken', 1_000), ...spread(refused, 2_000, 1_000)],
           [dueRun('taken', 1_000)],
           0,
         ),
         // Four runs due for less than a second, under a grace of five. The fourth stands
-        // behind a full leg and the read came back full, and no row there could be listed
-        // under that grace.
+        // behind a full leg, and no row there could be listed under that grace.
         await leg(fourYoung, taken(fourYoung), 5),
         // The same four, old enough for the grace: the fourth is not settled.
         await leg(fourOld, taken(fourOld), 5),
-        // One old run a claim refuses ahead of three young ones it takes. The read came
-        // back full and ends at a run the claim takes, which is too young for the grace,
-        // so no row past it could be listed.
-        await leg([windowRun('refused', 1_000), ...fourYoung.slice(0, 3)], taken(fourYoung), 5),
+        // One old run a claim refuses ahead of three young ones it takes and one more, read
+        // past the window, that is too young for the grace. Every row past the window
+        // sorts after that one, so none of them could be listed.
+        await leg([windowRun('refused', 1_000), ...fourYoung], taken(fourYoung), 5),
       ],
       'mutation-verdict:behavior:operator-reads-say-what-a-window-showed',
     ).toEqual([
@@ -855,6 +858,86 @@ describe("how an operator's read of what a move is owed to decodes its legs", ()
       asleep.dueNotAdmitted.unexamined,
       'a leg says unexamined when any of its windows left a row unsettled',
     ).toBe(true)
+  })
+
+  it('says nothing is unexamined for a window that holds every row there is, however many, and says it for one row more', async () => {
+    // The limit is two, so a window is four rows deep. Database time is 10,000, and every
+    // row is old enough for the grace.
+    const leg = async (windowPending: SqlRow[], pending: SqlRow[]) => {
+      const { reads } = readsAnswering(stuck({ windowPending, pending }))
+      const { dueNotAdmitted } = await reads.stuckRuns('q', { graceSeconds: 0, limit: 2 })
+      return {
+        rows: dueNotAdmitted.rows.length,
+        atLeast: dueNotAdmitted.atLeast,
+        unexamined: dueNotAdmitted.unexamined,
+      }
+    }
+    const refused = (count: number) =>
+      Array.from({ length: count }, (_, row) => windowRun(`r${row}`, 1_000 + row))
+    expect(
+      [
+        // Four runs a claim refuses fill the window, and nothing was read past it: each is
+        // settled, and no row is left that could be listed.
+        await leg(refused(4), []),
+        // One run a claim takes beside three it refuses: the same.
+        await leg([windowRun('taken', 500), ...refused(3)], [dueRun('taken', 500)]),
+        // A fifth refused run is read past the window, and is not settled.
+        await leg(refused(5), []),
+      ],
+      'mutation-verdict:behavior:operator-reads-leave-nothing-unexamined-in-a-whole-window',
+    ).toEqual([
+      { rows: 2, atLeast: true, unexamined: false },
+      { rows: 2, atLeast: true, unexamined: false },
+      { rows: 2, atLeast: true, unexamined: true },
+    ])
+  })
+
+  it('holds the row read past a window to the grace by its own instant, for a backlog of runs a claim refuses', async () => {
+    // The limit is two, and database time is 10,000. Five runs a claim refuses came due a
+    // second ago, under a grace of five seconds: none is listed, and the one read past the
+    // window is too young, so no row past it could be listed either.
+    const young = Array.from({ length: 5 }, (_, row) => windowRun(`r${row}`, 9_000 + row))
+    const { reads } = readsAnswering(stuck({ windowPending: young }))
+    const { dueNotAdmitted } = await reads.stuckRuns('q', { graceSeconds: 5, limit: 2 })
+    expect(
+      dueNotAdmitted,
+      'mutation-verdict:behavior:operator-reads-hold-the-row-past-a-window-to-the-grace',
+    ).toEqual({ rows: [], atLeast: false, unexamined: false })
+  })
+
+  it('lists an unreadable integer of a window row the engine refuses, and of no row the window did not settle', async () => {
+    // The limit is two, so the claim's leg is full at three and a window is four rows deep.
+    // Each of three runs holds an ordinal of 0, which no run has. The first stands ahead
+    // of the last run the claim's leg answered, so the claim refuses it and the leg lists
+    // it. The second stands behind that run and the third was read past the window:
+    // neither is settled, the leg lists neither, and the report names no field of theirs.
+    const bad = (id: string, at: number) => ({ ...windowRun(id, at), attempt: 0 })
+    const taken = [dueRun('a', 1_000), dueRun('b', 2_000), dueRun('c', 3_000)]
+    const { reads } = readsAnswering(
+      stuck({
+        windowPending: [
+          bad('refused', 500),
+          windowRun('a', 1_000),
+          windowRun('b', 2_000),
+          bad('behind-the-leg', 3_500),
+          bad('past-the-window', 4_000),
+        ],
+        pending: taken,
+      }),
+    )
+    const answer = await reads.stuckRuns('q', { graceSeconds: 0, limit: 2 })
+    expect(
+      {
+        rows: answer.dueNotAdmitted.rows.map((row) => [row.runId, row.attempt]),
+        unexamined: answer.dueNotAdmitted.unexamined,
+        corrupt: answer.corrupt.map((entry) => `${entry.field} of ${entry.runId}`),
+      },
+      'mutation-verdict:behavior:operator-reads-list-the-corrupt-integers-of-a-settled-window-row',
+    ).toEqual({
+      rows: [['refused', null]],
+      unexamined: true,
+      corrupt: ['runs.attempt of refused'],
+    })
   })
 
   it('lists the tasks no sweep cancels from every window of deadlines, oldest first', async () => {

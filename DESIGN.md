@@ -6158,8 +6158,9 @@ what the engine does not take holds no predicate of refusal. It is found by read
 rows twice. Each store hands core the rows a move is owed to by their instant alone: the
 due runs of a state, the running runs whose lease has expired, and the live tasks past
 their cancellation deadline, with nothing of what a claim or the sweep requires. The batch
-reads a window of the oldest of each, the limit and two rows more, from the row's own table
-with nothing joined, and after it the engine's own leg, the limit and one row more. Core
+reads a window of the oldest of each, the limit and two rows more, and one row past the
+window, from the row's own table with nothing joined, and after it the engine's own leg,
+the limit and one row more. Core
 lists a row of the window that the engine's leg does not hold, in two cases: the leg is not
 full, so it holds every row the engine takes, or the row sorts before the leg's last row,
 so the engine's statement would have answered it ahead of that one had it admitted it. So a
@@ -6182,8 +6183,10 @@ leg of the engine's. So a row the engine refuses is not settled while as many ro
 limit and two stand ahead of it in its order, or as many rows the engine takes as the limit
 and one. The leg's `unexamined` is true when such a row could be one the leg lists under
 the grace it was asked with: a row of the window that was not settled and is old enough for
-the grace, or a window that came back full whose last row is old enough, since no row past
-it is older. A backlog too young for the grace leaves nothing unexamined. Twenty-two
+the grace, or the one row read past the window, when it is old enough, since no row past
+it is older. A window that holds every row there is has no row past it: exactly as many
+rows as the limit and two, every one settled, leave nothing unexamined, and a core case
+and a CLI case hold that. A backlog too young for the grace leaves nothing unexamined. Twenty-two
 healthy runs due for one second print `unexamined` false under the default grace, and a CLI
 case holds that. A row the engine refuses is never taken, so it moves to the front of its
 order as the rows ahead of it are taken, and the window reaches it then. A conformance case
@@ -6212,9 +6215,10 @@ for `taskFacts`.
 
 A window is bounded by its LIMIT. It reads the oldest rows of one range of an index and
 stops, whatever the engine would make of them. An engine's leg is bounded by its LIMIT
-beside rows the engine takes. It reads past each row the engine refuses that stands ahead
-of what it answers, as the claim's own candidate read does, so beside such rows it costs
-what a claim costs there. Measured on libSQL: beside 2,001 due pending runs that a claim
+beside rows the engine takes. Beside rows the engine refuses it is not: it reads every
+refused row until it has the limit and one row to answer, those behind what it answers as
+well as those ahead of it, as the claim's own candidate read does, so beside such rows it
+costs what a claim costs there. Measured on libSQL: beside 2,001 due pending runs that a claim
 admits and beside 20,001, the window of pending runs took 0.29 ms and 0.23 ms and the
 engine's leg of pending runs 0.89 ms and 0.92 ms. Beside 2,000 due pending runs that a
 claim refuses and one it admits, the window took 0.21 ms and the engine's leg 4.83 ms, and
