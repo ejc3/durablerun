@@ -7848,6 +7848,53 @@ these three things; nothing else in the system does I/O, time, or randomness.
   that no review followed. One review reads each of those folds but PR5.0's, the last
   three on 2026-11-08. This pull request fixes what the reads find, adds the postmortem
   that records them, and corrects the sentences that say nobody read those folds.
+- **PR5.5c one reading of a store URL**: Outside the exit test of the live week
+  milestone. A review read the last fold of the read-only CLI's pull request after that
+  pull request had merged, and reported thirteen findings on main. This pull request
+  answers them by one rule: a store URL is read once, in its store package, and the driver
+  is handed that reading and never the URL's text a second time.
+  - Core gains `readServerUrl`, the one reader of a server URL. It reads the scheme, the
+    user name, the password, the host, the port, the path and the query members once. It
+    takes only the schemes and the query members its caller lists, and it refuses any
+    other URL by a sentence that holds nothing of the URL. The target it names is the
+    host as the URL writes it and the port as the number read.
+  - Each store package gains `readStoreUrl` over a reader of its own. PostgreSQL takes
+    the members `sslmode` and `options`, MySQL takes `ssl-mode`, and a libSQL server takes
+    `tls` and `authToken` and no user name or password. A libSQL file URL names no host
+    and holds no query, but for `cache` on a database in memory. The PostgreSQL and MySQL
+    drivers are handed an object of the parts read. The libSQL client takes only a URL,
+    so it is handed one rebuilt from the reading, and it reads that one itself.
+  - The CLI holds no model of a URL parser. Its own reading of a store URL's scheme and
+    target, its table of the schemes a parser treats specially and its authority refusal
+    are deleted. `--target` is checked against the target of the reading the store
+    connects with, and a URL its store refuses exits 2 with the store's sentence.
+  - `migrate` takes `--reveal`, and a case walks the command table so that every command
+    that opens a store takes it. MySQL's note on version 10 says that its statement
+    waits, with no bound, behind every open transaction on `events`.
+  - A generated sweep writes a marked secret into every position of a store URL, on every
+    scheme the CLI opens, and runs a read and two writes against a port where nothing
+    listens. It requires that the URL is taken or refused as the rule says, that no run
+    of the secret's characters prints in any stream, and that every connection goes to
+    the host `--target` names.
+  - The registry holds 1572 mutations where main held 1528: fifty registered on the
+    readers and the sweep, and six of the CLI's own reading retired with the code they
+    mutated.
+  - Option for the libSQL client's second reading, not built, with its trigger: a
+    committed case that draws URLs and compares what the client dials with the reading.
+    A run of 300,000 drawn URLs outside the repository found none that differ. Trigger: a
+    release of the libSQL client that this repository takes, or a libSQL URL found read
+    two ways.
+  - Option for the sweep's member names, not built, with its trigger: read the names
+    from each driver's own list of options. The sweep writes the names this repository
+    lists, so a name a driver gains is not swept. Trigger: a driver release that this
+    repository takes, or a member a store reads and the sweep does not write.
+  - Option for the refusals' advice, not built, with its trigger: a case that follows
+    what each refusal says to do and requires that the result is taken. Trigger: a
+    refusal found whose advice is itself refused.
+  - Option for the catches that read `--reveal`, not built, with its trigger: one case
+    for each catch, the first for the catch around a step of `selftest`. That catch can
+    drop `--reveal` with every test of the CLI passing. Trigger: a change to that catch,
+    or a command that gains a catch of its own.
 - **PR5.6 a store's refusal of a credential, typed**: TODO. Exit test line 45 of the live
   week milestone. Core gains one error type for a store that refuses the credential it was
   given or what that credential may do, and one definition of the kinds of failure an
