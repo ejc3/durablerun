@@ -18023,9 +18023,37 @@ MUTATION_SPECS.extend(
         (
             "store-url-stated-fields-stand-over-the-reading",
             "packages/core/src/store-url.ts",
-            "  return { ...read, ...Object.fromEntries(states) }\n",
-            "  return { ...Object.fromEntries(states), ...read } // MUTATION: the reading stands over the stated fields\n",
+            "  return { ...read, ...(Object.fromEntries(states) as Partial<Config>) }\n",
+            "  return { ...(Object.fromEntries(states) as Partial<Config>), ...read } // MUTATION: the reading stands over the stated fields\n",
             "a field a configuration states beside a URL is dropped where the URL writes the same field, so the store's own search path or a caller's TLS setting does not apply",
+        ),
+        (
+            "store-url-a-falsy-stated-field-keeps-what-the-url-says",
+            "packages/core/src/store-url.ts",
+            "    ([field, value]) => value !== undefined && (Boolean(value) || !Object.hasOwn(read, field)),\n",
+            "    ([, value]) => value !== undefined, // MUTATION: a field stated with a falsy value is laid over the reading\n",
+            "a field stated as an empty string, null, zero or false beside a URL erases what the URL says, so the driver takes its own default or its environment's for the host, and a connection the URL says is encrypted is not",
+        ),
+        (
+            "store-url-a-falsy-stated-field-the-url-lacks-is-handed-on",
+            "packages/core/src/store-url.ts",
+            "    ([field, value]) => value !== undefined && (Boolean(value) || !Object.hasOwn(read, field)),\n",
+            "    ([, value]) => value !== undefined && Boolean(value), // MUTATION: a falsy value of a field the reading lacks is dropped\n",
+            "a falsy value stated for a field the URL does not write is dropped, so a keep-alive stated as false is on, and TLS stated as false beside a URL with no TLS mode does not reach the driver",
+        ),
+        (
+            "store-url-refuses-the-space-with-the-control-characters",
+            "packages/core/src/store-url.ts",
+            "    if (code <= 0x20 || code === 0x7f) return true\n",
+            "    if (code < 0x20 || code === 0x7f) return true // MUTATION: a space is not one of the characters refused\n",
+            "a URL that holds a space is read, and the driver is handed a host, a password or a database with the space in it",
+        ),
+        (
+            "store-url-refuses-u007f",
+            "packages/core/src/store-url.ts",
+            "    if (code <= 0x20 || code === 0x7f) return true\n",
+            "    if (code <= 0x20) return true // MUTATION: U+007F is not one of the characters refused\n",
+            "a URL that holds the control character U+007F is read, and the driver is handed a database whose name holds it",
         ),
         (
             "postgres-url-defaults-its-port-whatever-the-environment",
@@ -18375,6 +18403,30 @@ VERDICTS.update(
             "packages/core/test/store-url.test.ts",
             "the fields a configuration states beside a URL lays a field stated with a value over what the URL says, and adds one the URL does not write",
             "mutation-verdict:behavior:store-url-stated-fields-stand-over-the-reading",
+        ),
+        "store-url-a-falsy-stated-field-keeps-what-the-url-says": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the fields a configuration states beside a URL keeps what the URL says when a field it holds is stated with a falsy value",
+            "mutation-verdict:behavior:store-url-a-falsy-stated-field-keeps-what-the-url-says",
+        ),
+        "store-url-a-falsy-stated-field-the-url-lacks-is-handed-on": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the fields a configuration states beside a URL hands on a falsy value of a field the URL does not write, and a truthy value over the URL",
+            "mutation-verdict:behavior:store-url-a-falsy-stated-field-the-url-lacks-is-handed-on",
+        ),
+        "store-url-refuses-the-space-with-the-control-characters": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses each character from U+0000 to U+0020, and U+007F, in every part of a URL, and no other space or line end",
+            "mutation-verdict:behavior:store-url-refuses-the-space-with-the-control-characters",
+        ),
+        "store-url-refuses-u007f": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses each character from U+0000 to U+0020, and U+007F, in every part of a URL, and no other space or line end",
+            "mutation-verdict:behavior:store-url-refuses-u007f",
         ),
         "postgres-url-defaults-its-port-whatever-the-environment": ExpectedVerdict(
             "behavior",
@@ -27685,7 +27737,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
                     TREE_CONDITIONS_WITHOUT_A_MUTATION.get(tree_rule_file, {}),
                 )
             )
-        if len(MUTATIONS) != 1584:
+        if len(MUTATIONS) != 1588:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18

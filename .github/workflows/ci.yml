@@ -430,10 +430,10 @@ jobs:
               # password in a libSQL URL, and the two of how a file: URL is read. Three base
               # entries are re-aimed, because their lines are written another way now: the read
               # that creates no file, the refusal that prints no credential, and the client that
-              # throws as it is made. Sixty-two mutations of the readers are registered, twenty-two
+              # throws as it is made. Sixty-six mutations of the readers are registered, twenty-six
               # in core, ten in the PostgreSQL store, ten in the MySQL store, fifteen in the libSQL
               # store, and five caught by the sweep of a secret through every position of a URL.
-              # Their cases carry fifty-six verdict markers, because six of the mutations are
+              # Their cases carry sixty verdict markers, because six of the mutations are
               # caught under the marker of another. Each marker is newer than the base registry,
               # so each is exempted there.
               repaired = retire(previous, candidate, (
@@ -490,6 +490,8 @@ jobs:
                   "mutation-verdict:behavior:postgres-url-refuses-an-sslmode-not-listed",
                   "mutation-verdict:behavior:postgres-url-require-verifies-the-server",
                   "mutation-verdict:behavior:postgres-url-takes-two-query-members",
+                  "mutation-verdict:behavior:store-url-a-falsy-stated-field-keeps-what-the-url-says",
+                  "mutation-verdict:behavior:store-url-a-falsy-stated-field-the-url-lacks-is-handed-on",
                   "mutation-verdict:behavior:store-url-a-field-stated-as-undefined-states-nothing",
                   "mutation-verdict:behavior:store-url-last-at-ends-the-credentials",
                   "mutation-verdict:behavior:store-url-names-the-port-read",
@@ -506,6 +508,8 @@ jobs:
                   "mutation-verdict:behavior:store-url-refuses-a-space-or-a-control-character",
                   "mutation-verdict:behavior:store-url-refuses-a-user-name-that-does-not-decode",
                   "mutation-verdict:behavior:store-url-refuses-an-at-after-the-host",
+                  "mutation-verdict:behavior:store-url-refuses-the-space-with-the-control-characters",
+                  "mutation-verdict:behavior:store-url-refuses-u007f",
                   "mutation-verdict:behavior:store-url-stated-fields-stand-over-the-reading",
               ))
           else:

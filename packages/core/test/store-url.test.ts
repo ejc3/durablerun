@@ -218,7 +218,20 @@ describe('the one reader of a server URL', () => {
         'mutation-verdict:behavior:store-url-refuses-a-space-or-a-control-character',
       ).toEqual({ url, says: true })
     }
-    // Every character the rule names, U+0000 to U+0020 and U+007F, in every part of a URL.
+    // A space that is percent-encoded, or a + in the query, is a space of the value it is in.
+    expect(read('db://me:p%20w@db.example.io/a%20b?mode=x+y&options=-c%20k')).toMatchObject({
+      password: 'p w',
+      path: '/a b',
+      members: new Map([
+        ['mode', 'x y'],
+        ['options', '-c k'],
+      ]),
+    })
+  })
+
+  it('refuses each character from U+0000 to U+0020, and U+007F, in every part of a URL, and no other space or line end', () => {
+    const SPACE = 'holds a space, a line end or another control character, and nothing is trimmed'
+    // The space is the last character of the range, and U+007F stands apart from it.
     const named = [...Array.from({ length: 0x21 }, (_, code) => code), 0x7f]
     for (const code of named) {
       const c = String.fromCharCode(code)
@@ -234,19 +247,12 @@ describe('the one reader of a server URL', () => {
       ]) {
         expect(
           { code, url, says: refusal(url).includes(SPACE) },
-          'mutation-verdict:behavior:store-url-refuses-a-space-or-a-control-character',
+          code === 0x7f
+            ? 'mutation-verdict:behavior:store-url-refuses-u007f'
+            : 'mutation-verdict:behavior:store-url-refuses-the-space-with-the-control-characters',
         ).toEqual({ code, url, says: true })
       }
     }
-    // A space that is percent-encoded, or a + in the query, is a space of the value it is in.
-    expect(read('db://me:p%20w@db.example.io/a%20b?mode=x+y&options=-c%20k')).toMatchObject({
-      password: 'p w',
-      path: '/a b',
-      members: new Map([
-        ['mode', 'x y'],
-        ['options', '-c k'],
-      ]),
-    })
     // No other character is refused by the rule: another Unicode space or line end, written
     // as it is or percent-encoded, is a character of the value it is in.
     expect(
@@ -333,6 +339,7 @@ describe('the fields a configuration states beside a URL', () => {
         fields,
         handed: statedOverUrl<Record<string, unknown>>(read, fields),
       })),
+      'mutation-verdict:behavior:store-url-a-falsy-stated-field-keeps-what-the-url-says',
     ).toEqual(stated.map((fields) => ({ fields, handed: read })))
   })
 
@@ -345,6 +352,7 @@ describe('the fields a configuration states beside a URL', () => {
         label: '',
         schema: null,
       }),
+      'mutation-verdict:behavior:store-url-a-falsy-stated-field-the-url-lacks-is-handed-on',
     ).toEqual({ ...read, max: 0, keepAlive: false, label: '', schema: null })
     // A URL that writes no TLS mode: tls stated as false reaches the driver.
     const bare = { host: 'db.example.io', port: 5433 }

@@ -217,5 +217,5 @@ export function statedOverUrl<Config extends object>(
   const states = Object.entries(stated).filter(
     ([field, value]) => value !== undefined && (Boolean(value) || !Object.hasOwn(read, field)),
   )
-  return { ...read, ...Object.fromEntries(states) }
+  return { ...read, ...(Object.fromEntries(states) as Partial<Config>) }
 }
