@@ -32,10 +32,12 @@ const SSL_MODES: ReadonlyMap<string, NonNullable<PoolConfig['ssl']>> = new Map<
 /**
  * Reads `postgres://[user[:password]@]host[:port][/database][?sslmode=...&options=...]`.
  * The host is required and is always handed to the driver with a port, 5432 when the URL
- * writes none, so no environment variable and no query member can name another server. A
- * user name, a password or a database the URL leaves out or leaves empty is not handed, and
- * the driver then takes its default. So is `sslmode`: left out, the driver decides as it does
- * for a configuration with no TLS setting.
+ * writes none, so no environment variable and no query member can name another server:
+ * the driver's `PGHOST` and `PGPORT` do not apply. A user name, a password or a database
+ * the URL leaves out or leaves empty is not handed, and the driver then takes its default,
+ * which its `PGUSER`, `PGPASSWORD` and `PGDATABASE` variables set. So are `sslmode` and
+ * `options`: left out, the driver decides as it does for a configuration that states
+ * neither, and its `PGSSLMODE` and `PGOPTIONS` variables apply.
  */
 export function readPostgresUrl(url: string): PostgresUrl | StoreUrlRefusal {
   const read = readServerUrl(url, ['postgres:', 'postgresql:'], ['sslmode', 'options'])

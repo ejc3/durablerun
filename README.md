@@ -149,7 +149,11 @@ and `authToken` for a libSQL server (`libsql://<host>`). A libSQL file is
 `file:` and a path, with no query. Percent-encode every `#`, `/`, `?`, `@`, `%`
 and space in a user name or a password. A server's URL that holds a space, a
 tab or a line end anywhere is refused, a line end after its last character
-included, and nothing is trimmed. A URL with anything else in it is
+included, and nothing is trimmed. PostgreSQL's `PGHOST` and `PGPORT` variables
+do not apply to a store opened by URL: the host the URL names is dialed, at the
+port the URL writes or at 5432, so a server reached on another port has that
+port written in the URL. `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE` and
+`PGOPTIONS` still apply to what the URL leaves out. A URL with anything else in it is
 refused with exit 2, by a message that prints nothing of the URL. DESIGN.md
 section 3.11 lists what each member means.
 

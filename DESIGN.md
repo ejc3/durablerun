@@ -5722,14 +5722,20 @@ members a URL's query may carry are a closed set per dialect, and each may appea
   leaves the choice to the driver, which uses no TLS unless its own `PGSSLMODE` variable
   says otherwise. `options` holds the server options the driver sends as the connection
   starts, such as a search path. The driver is always handed the host and a port, 5432
-  when the URL writes none. It is handed a user name, a password and a database name
-  only when the URL writes one, and for one the URL leaves out the driver uses its own
-  default (its `PGUSER`, `PGPASSWORD` and `PGDATABASE` variables).
+  when the URL writes none. So the driver's `PGHOST` and `PGPORT` variables do not apply
+  to a store opened by URL: the host that is dialed is the URL's, at the port the URL
+  writes or at 5432, and a deployment that reaches its server on another port, as through
+  a pooler, writes that port in the URL. The driver is handed a user name, a password, a
+  database name, a TLS setting and server options only when the URL writes one, and for
+  one the URL leaves out the driver's own variable still applies: `PGUSER`, `PGPASSWORD`,
+  `PGDATABASE`, `PGSSLMODE` and `PGOPTIONS`. With no user name from either, the driver
+  takes the operating system's user, and with no database name it takes the user name.
 - MySQL, under `mysql:`, takes `ssl-mode`, one of `DISABLED`, `REQUIRED`, `VERIFY_CA`
   and `VERIFY_IDENTITY`, MySQL's own names in upper case. `DISABLED`, and a URL with no
   `ssl-mode`, connect without TLS. `REQUIRED` connects with TLS and verifies nothing.
   `VERIFY_CA` verifies the certificate's chain, and `VERIFY_IDENTITY` its name as well.
-  The driver is always handed the host and a port, 3306 when the URL writes none. No
+  The driver is always handed the host and a port, 3306 when the URL writes none, and it
+  reads no setting of a connection from the environment. No
   member of the query sets an option of the pool, so none turns on what the store sets
   off, such as more than one statement in a query.
 - A libSQL server, under `libsql:`, `https:`, `http:`, `wss:` and `ws:`, takes `tls` and

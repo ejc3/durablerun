@@ -17,7 +17,8 @@ import { BIN, QUEUE, ROOT, capturingConsole, runCli } from './support.js'
  * learns what `--target` names from what a command prints, and what the driver was handed
  * from the connections the driver asks for. It holds that a URL is taken or refused as the
  * rule says, that no run of the secret's characters prints in any stream, and that every
- * connection goes to the host `--target` names.
+ * connection goes to the host and the port `--target` names: the port the URL writes, and
+ * the store's own when it writes none, whatever the environment of the command names.
  */
 
 /** The secret, in letters no command prints four in a row, and in digits a port could hold. */
@@ -62,9 +63,26 @@ function withoutTarget(printed: string, target: string | undefined): string {
   const lower = printed.toLowerCase()
   if (target === undefined || target === '') return lower
   const named = target.toLowerCase()
-  const host = named.slice(0, named.lastIndexOf(':'))
+  // The host is the target without the port it ends in. A target that writes no port is all host.
+  const host = named.replace(PORT_AT_THE_END, '')
   const without = lower.replaceAll(named, '')
   return host === '' ? without : without.replaceAll(host, '')
+}
+
+/** The port a target ends in, when the URL wrote one. */
+const PORT_AT_THE_END = /:\d+$/
+
+/**
+ * A dial written the way a target is written: the host, in brackets when it is an IPv6
+ * address, then the port. Every comparison of a dial with a target goes through here.
+ */
+function dialAsTarget(dial: Dial): string {
+  return `${dial.host.includes(':') ? `[${dial.host}]` : dial.host}:${dial.port}`
+}
+
+/** A target with its port written: the store's own port when the URL wrote none. */
+function withItsPort(target: string, defaultPort: number | undefined): string {
+  return PORT_AT_THE_END.test(target) ? target : `${target}:${defaultPort}`
 }
 
 type Answer = 'taken' | 'refused'
@@ -77,6 +95,10 @@ interface SweepCase {
   readonly token?: string
   /** What the rule says of the URL. */
   readonly expect: Answer
+  /** The port the store is dialed at when the URL writes none. */
+  readonly defaultPort?: number
+  /** Variables the command's environment holds beside the store's. Only a child process takes them. */
+  readonly env?: Readonly<Record<string, string>>
 }
 
 /** What one command line did. */
@@ -133,7 +155,7 @@ const GUARD = pathToFileURL(join(ROOT, 'packages', 'cli', 'test', 'dial-guard.ts
  * The bin as a child process, with the dial guard loaded before it. The child is waited for
  * and never blocked on, so this file's worker answers its runner while a child runs.
  */
-const asChild: Runner = ({ url, token }, argv) =>
+const asChild: Runner = ({ url, token, env }, argv) =>
   new Promise((ran) => {
     execFile(
       process.execPath,
@@ -141,6 +163,7 @@ const asChild: Runner = ({ url, token }, argv) =>
       {
         cwd: ROOT,
         env: {
+          ...env,
           PATH: process.env.PATH ?? '',
           DURABLERUN_STORE_URL: url,
           ...(token === undefined ? {} : { DURABLERUN_STORE_TOKEN: token }),
@@ -219,8 +242,7 @@ function printedProblems(
   return problems
 }
 
-const named = (dials: readonly Dial[]): string =>
-  dials.map((dial) => `${dial.host}:${dial.port}`).join(', ')
+const named = (dials: readonly Dial[]): string => dials.map(dialAsTarget).join(', ')
 
 /** The probe's answer for one case on a server's URL, and the case's problems: none when the rule holds. */
 async function serverProblems(
@@ -243,11 +265,10 @@ async function serverProblems(
       }
       continue
     }
-    const strays = seen.dials.filter(
-      (dial) => `${dial.host}:${dial.port}`.toLowerCase() !== target.toLowerCase(),
-    )
+    const dialed = withItsPort(target, testCase.defaultPort).toLowerCase()
+    const strays = seen.dials.filter((dial) => dialAsTarget(dial).toLowerCase() !== dialed)
     if (strays.length > 0) {
-      problems.push(`${line} dialed ${named(strays)} where --target names ${target}`)
+      problems.push(`${line} dialed ${named(strays)} where --target names ${dialed}`)
     }
     if (argv === PROBE) {
       if (seen.dials.length > 0) problems.push(`${line} dialed before --target was checked`)
@@ -266,32 +287,63 @@ interface ServerDialect {
   readonly credentials: boolean
   /** The query members whose value the store takes whatever it is. */
   readonly free: readonly string[]
-  /** The query members whose value is one of a list, each with a value of its list. */
-  readonly listed: readonly (readonly [name: string, value: string])[]
+  /** The query members whose value is one of a list. */
+  readonly listed: readonly Listed[]
   /** Whether the store takes DURABLERUN_STORE_TOKEN. */
   readonly token: boolean
+  /** The port the store is dialed at when the URL writes none. */
+  readonly defaultPort: number
+}
+
+/**
+ * A query member whose value is one of a list. The values are written here by hand and are
+ * not read from the store, so a value a store stops taking, or starts taking, breaks a case.
+ */
+interface Listed {
+  readonly name: string
+  /** Every value of the list. */
+  readonly values: readonly string[]
+  /** A value outside the list that some driver takes. */
+  readonly outside: string
+  /** The schemes the member is taken on, when it is not taken on every scheme of the store. */
+  readonly on?: readonly string[]
 }
 
 const POSTGRESQL: ServerDialect = {
   schemes: ['postgres:', 'postgresql:'],
   credentials: true,
   free: ['options'],
-  listed: [['sslmode', 'disable']],
+  listed: [
+    {
+      name: 'sslmode',
+      values: ['disable', 'require', 'verify-ca', 'verify-full', 'no-verify'],
+      outside: 'prefer',
+    },
+  ],
   token: false,
+  defaultPort: 5432,
 }
 const MYSQL: ServerDialect = {
   schemes: ['mysql:'],
   credentials: true,
   free: [],
-  listed: [['ssl-mode', 'DISABLED']],
+  listed: [
+    {
+      name: 'ssl-mode',
+      values: ['DISABLED', 'REQUIRED', 'VERIFY_CA', 'VERIFY_IDENTITY'],
+      outside: 'required',
+    },
+  ],
   token: false,
+  defaultPort: 3306,
 }
 const LIBSQL: ServerDialect = {
   schemes: ['libsql:', 'https:', 'wss:'],
   credentials: false,
   free: ['authToken'],
-  listed: [['tls', '1']],
+  listed: [{ name: 'tls', values: ['0', '1'], outside: '2', on: ['libsql:'] }],
   token: true,
+  defaultPort: 443,
 }
 const SERVERS: readonly ServerDialect[] = [POSTGRESQL, MYSQL, LIBSQL]
 
@@ -338,6 +390,8 @@ const CUTS = [
 ]
 /** The cuts that end the host before the @, or that do not percent-decode: a refused password. */
 const REFUSED_CUTS: ReadonlySet<string> = new Set(['#', '/', '?', '%', '%zz', ' ', '\n', '\t'])
+/** What a URL copied from a file or a terminal may end in. Nothing is trimmed, so each is refused. */
+const SPACES = [' ', '\t', '\n', '\r\n']
 
 /** Every case of one scheme of a server's store: the secret once in each position. */
 function serverCases(dialect: ServerDialect, scheme: string, port: number): SweepCase[] {
@@ -347,7 +401,13 @@ function serverCases(dialect: ServerDialect, scheme: string, port: number): Swee
   const base = `${scheme}//${credentials}${nowhere}`
   const cases: SweepCase[] = []
   const add = (position: string, url: string, expect: Answer, token?: string): void => {
-    cases.push({ position, url, expect, ...(token === undefined ? {} : { token }) })
+    cases.push({
+      position,
+      url,
+      expect,
+      defaultPort: dialect.defaultPort,
+      ...(token === undefined ? {} : { token }),
+    })
   }
   add('the whole URL', SECRET, 'refused')
   add('the scheme', `${SECRET}://${credentials}${nowhere}/app`, 'refused')
@@ -376,6 +436,19 @@ function serverCases(dialect: ServerDialect, scheme: string, port: number): Swee
   add('the host', `${scheme}//${credentials}${SECRET}:${port}/app`, 'taken')
   if (dialect.credentials) add('the host', `${scheme}//${SECRET}:${port}/app`, 'taken')
   add('the host', `${scheme}//${credentials}127.0.0.1\\${SECRET}:${port}/app`, 'refused')
+  // With no port written the store is dialed at its own port. The host is made up, and the
+  // dial guard refuses a host that is not this machine before its name is looked up, so
+  // these cases dial nothing real and send a credential nowhere.
+  add('the host, with no port written', `${scheme}//${credentials}${SECRET}/app`, 'taken')
+  add('the host, with no port and no path written', `${scheme}//${credentials}${SECRET}`, 'taken')
+  // An IPv6 address is written in brackets in a URL and in a target, and dialed without them.
+  // This one is the machine's own, where nothing listens on the port.
+  add('the path, on an IPv6 host', `${scheme}//${credentials}[::1]:${port}/${SECRET}`, 'taken')
+  add(
+    'the path, on an IPv6 host with no brackets',
+    `${scheme}//${credentials}::1:${port}/${SECRET}`,
+    'refused',
+  )
   add('the password before a host that is none', `${scheme}//u:${SECRET}@[bad/app`, 'refused')
   // A port with a zero before it is the same port, and --target names it as the driver dials it.
   add(
@@ -388,9 +461,37 @@ function serverCases(dialect: ServerDialect, scheme: string, port: number): Swee
   add('the port', `${scheme}//${credentials}127.0.0.1:${DIGITS}${SECRET}/app`, 'refused')
   add('the path', `${base}/${SECRET}`, 'taken')
   add('the path', `${base}/app%zz${SECRET}`, 'refused')
+  for (const space of SPACES) {
+    const after = `followed by ${JSON.stringify(space)}`
+    add(`the path, ${after}`, `${base}/${SECRET}${space}`, 'refused')
+    add(
+      `the host, with a port ${after}`,
+      `${scheme}//${credentials}${SECRET}:${port}${space}`,
+      'refused',
+    )
+    add(
+      `the host, with a port ${after} and a path`,
+      `${scheme}//${credentials}${SECRET}:${port}${space}/app`,
+      'refused',
+    )
+  }
   add('a query name', `${base}/app?${SECRET}=1`, 'refused')
   add('a query name', `${base}/app?${SECRET}`, 'refused')
-  for (const [name, value] of dialect.listed) {
+  for (const { name, values, outside, on } of dialect.listed) {
+    const [value = ''] = values
+    const listedHere: Answer = on === undefined || on.includes(scheme) ? 'taken' : 'refused'
+    for (const each of values) {
+      add(
+        `the path, with ${name} written as ${each}`,
+        `${base}/${SECRET}?${name}=${each}`,
+        listedHere,
+      )
+    }
+    add(
+      `the path, with ${name} written as ${outside}, which is outside its list`,
+      `${base}/${SECRET}?${name}=${outside}`,
+      'refused',
+    )
     add('a query name', `${base}/app?${name}=${value}&${SECRET}=1`, 'refused')
     add(`the value of ${name}`, `${base}/app?${name}=${SECRET}`, 'refused')
     add(`${name} written twice`, `${base}/app?${name}=${value}&${name}=${SECRET}`, 'refused')
@@ -400,7 +501,7 @@ function serverCases(dialect: ServerDialect, scheme: string, port: number): Swee
     add(`the value of ${name}`, `${base}/app?${name}=${SECRET}`, 'taken')
     add(`${name} written twice`, `${base}/app?${name}=a&${name}=${SECRET}`, 'refused')
   }
-  const taken = new Set([...dialect.free, ...dialect.listed.map(([name]) => name)])
+  const taken = new Set([...dialect.free, ...dialect.listed.map(({ name }) => name)])
   for (const name of DRIVER_MEMBERS.filter((member) => !taken.has(member))) {
     add(
       `the value of ${name}, which this store does not take`,
@@ -447,8 +548,8 @@ async function sweepsClean(dialect: ServerDialect, marker: string): Promise<void
   const swept = await sweep(cases, inProcess)
   expect(swept.broken, marker).toEqual([])
   // The sweep did something: on each scheme a command took some URLs and refused others.
-  expect(swept.taken).toBeGreaterThanOrEqual(4 * dialect.schemes.length)
-  expect(swept.refused).toBeGreaterThanOrEqual(40 * dialect.schemes.length)
+  expect(swept.taken).toBeGreaterThanOrEqual(8 * dialect.schemes.length)
+  expect(swept.refused).toBeGreaterThanOrEqual(50 * dialect.schemes.length)
 }
 
 describe('the sweep of a secret through every position of a store URL', () => {
@@ -555,4 +656,21 @@ describe('the sweep of a secret through every position of a store URL', () => {
     expect(swept.taken).toBeGreaterThanOrEqual(4)
     expect(swept.refused).toBeGreaterThanOrEqual(6)
   }, 300_000)
+
+  it('PostgreSQL: with no port in the URL the bin dials the host the URL names at 5432, whatever host and port its environment names', async () => {
+    // The driver takes a host and a port from PGHOST and PGPORT when its configuration
+    // leaves them out. The reading hands it both always, so neither variable applies to a
+    // store opened by URL. The host is made up, and the dial guard refuses it before its
+    // name is looked up, so the case dials nothing real and sends the password nowhere.
+    const underEnvironment: SweepCase = {
+      position: 'the host, with no port written, where the environment names another host and port',
+      url: `postgres://u:pw@${SECRET}/app`,
+      expect: 'taken',
+      defaultPort: POSTGRESQL.defaultPort,
+      env: { PGHOST: 'sweep-other.example', PGPORT: '6432' },
+    }
+    const swept = await sweep([underEnvironment], asChild)
+    expect(swept.broken).toEqual([])
+    expect(swept.taken).toBe(1)
+  }, 120_000)
 })
