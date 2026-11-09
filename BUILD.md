@@ -7858,10 +7858,61 @@ these three things; nothing else in the system does I/O, time, or randomness.
   week's workflow a repository variable that pins the commit it runs, and puts in the
   README that the workflow is turned off at the end sample. DESIGN.md's exit table, its
   paragraph on exit 6 and its paragraph on the week receipt change with it.
-- **PR5.7 the model's wake fields**: TODO. Outside the exit test of the live week
-  milestone. `specs/Scheduler.tla` says a suspension, a chain and a completion leave a
-  run's wake fields as they were, and the code clears them. The model is brought to the
-  code under TLC, with its comments and its ledger.
+- **PR5.7 the model's wake fields**: DONE. Outside the exit test of the live week
+  milestone. `specs/Scheduler.tla` said a suspension, a chain and a completion leave a
+  run's wake fields as they were, and the stores clear them. The model now says what the
+  stores write at every transition that touches a wake. No store SQL and no engine
+  TypeScript changed.
+  - The model. `SleepSuspend`, `VoluntaryChain` and `CompleteRun` clear the wake through
+    one definition, `ConsumeWake`. `WakeConsumedByItsPass` holds that a run whose worker
+    was handed a wake holds none after the transition that ends that pass without
+    failing it. `PayloadAuthority` gains the clearing as a fourth channel.
+    `WakeEventAuthority` holds that a run's wake event changes in three ways only: a new
+    await, a successor's row coming into use, and the clearing. The header note says
+    which transitions clear a wake, which keep it and which carry it, and what that puts
+    on the SDK.
+  - The scope. A run parks on an event and later sleeps only with two hops, and no
+    configuration had two, which is why TLC passed the old model.
+    `specs/SchedulerWake.cfg` checks safety at two hops, and five vacuity probes witness
+    a woken run that sleeps, chains, completes, has its launch put off, and is reopened
+    after a lost launch. `scripts/tla.sh` lists the small configurations of the
+    scheduler model once, the ci scope and the full scope both run that list, and the
+    structure check refuses a `Scheduler*.cfg` that no scope runs. Three cases of
+    `tla-artifact.test.ts` hold each scope that reaches a wake to the properties it
+    lists, to the constant that reaches it, and to probes that run at the scope's own
+    constants.
+  - The executable twin. Four conformance cases, on every dialect, read what the next
+    claim hands after each transition: the four suspensions, a completion, a launch that
+    is put off, and the reopen of a lost launch. The last two run with a wake a timeout
+    left, which no payload property of the model reaches. The registry gains four
+    mutations, one for each case. Two libSQL-only regression cases that the new cases
+    cover on every dialect are retired.
+  - What the read of the code found outside the model. The SDK could lose a timeout that
+    a wake carried: a pass that was handed the timeout and suspended before saving it
+    left nothing for the next pass to read. No code changed here. PR5.9 fixes it, under
+    exit test line 46.
+  - The fold of the one review (`postmortems/pr5.7-model-wake-fields-review.md`). It
+    found 12 things, none a product defect: three MEDIUM and nine LOW, about what the
+    new scope and its probes held, a transition with no case, and sentences. All 12
+    count.
+  - Option, not built, with its trigger: a mutant list for `Scheduler.tla`, as the side
+    models have. The mutants of this pull request were run by hand, and nothing re-runs
+    them. Trigger: the next property added to the scheduler model.
+  - Option, not built, with its trigger: a small configuration with both an
+    infrastructure retry and a hop. A claim-timeout successor that carries no wake
+    passes the four configurations of the ci scope, and only
+    `specs/SchedulerLiveness2.cfg`, which the full scope runs, refuses it. On the code
+    side the generated successor-carry cases hold that carry on every dialect. Trigger:
+    a change to `SweepClaimTimeout` or to what a successor copies.
+  - Option, not built, with its trigger: a case for the wake a second reopen keeps. A
+    reopen that keeps the wake the first time and clears it from the second on passes
+    all 3979 conformance cases on libSQL, and the one case it fails elsewhere reads the
+    text of a statement. Trigger: a change to the reopen statement.
+  - Option, not built, with its trigger: holding the full scope's launches and its heap
+    shares. A full scope that launches four of the five liveness groups, and a share of
+    the heap that is wrong at every budget but the one the case uses, both pass
+    `tla-artifact.test.ts`. Trigger: the next change to how `scripts/tla.sh` splits its
+    memory or launches its groups.
 - **PR5.9 a timeout handed to a pass is not lost**: TODO. Exit test line 46 of the live
   week milestone. The answer a wake carries is saved before the pass that was handed it
   can end, with a red case of the two statement orders and the rule held over every pass
