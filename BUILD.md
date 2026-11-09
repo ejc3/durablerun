@@ -743,8 +743,10 @@ line 44's checker accepts it.
     ending put it" is generated for each of the 21 write labels and the three
     terminal states, 63 cells a dialect, and the cell of `retry-task` over a
     failed task expects the stamp at the instant of the revival. Each cell holds
-    that the label's batch reached the ended task, and three more cells replay a
-    parent's spawn of a child that has ended.
+    that the label's batch was sent once the task had ended: by the call that
+    names the ended task, and for the three sweep labels, which name no task, by
+    a sweep of its queue, whose batch holds nothing of the ended task. Three
+    more cells replay a parent's spawn of a child that has ended.
     `packages/conformance/src/retention-rows.ts` holds the three conditions as
     `retentionViolations`, the fourth checker `engineHistoryViolations` runs:
     `task-without-a-run`, `spawn-memo-without-its-task` and
@@ -7196,7 +7198,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
     label, are generated from the shapes the corpus declares, with an inventory case and
     four more paths; the `record-task-done` cells record the outcome of a task the engine
     ended; a cell swallows only the two refusals of a claim that is gone and holds that the
-    label reached the ended task; the call shape "of a child" runs over an ended child; the
+    label's batch was sent once the task had ended, which for a sweep is a sweep of its
+    queue and names nothing of the task; the call shape "of a child" runs over an ended
+    child; the
     sentence about the NULL plant says what each case read; and the comments of
     specs/Retention.tla name the twins as built. Built though they count 0: one builder each
     for a hand-written task row and run row, and the label type used where it was spelled
@@ -7227,7 +7231,13 @@ these three things; nothing else in the system does I/O, time, or randomness.
     not only of every shape. It changes core and the corpus's format. PR5.2c2 added a
     batch to core and to the corpus and did not build it: no statement of `purge-unit`
     ends a task, so the surface gained no statement to ask a case of. Trigger: a batch
-    shape that holds two statements that can end a task.
+    shape that holds two statements that can end a task. No check observes that shape
+    arriving, and two rules of core stand in its way today. `run` refuses a statement that
+    ends a task unless a follow-on of its batch records the completion event under that
+    statement's stamp, and `addTaskDone` names that follow-on `event`, so a second one in
+    a batch is refused as a duplicate statement name. A batch with two such statements
+    therefore takes a change of `addTaskDone` first, and that change is where this is
+    built.
   - The option for the cells, built by PR5.2c2, whose barrier grid builds a saga-failed
     task: a fourth pre-state, a task that failed with a saga, which `retry-task` refuses.
     Every write label is held over it, and the cells of `retry-task` hold a completed, a

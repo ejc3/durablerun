@@ -4048,8 +4048,11 @@ not depend on careful reading:
   is asked and the budget refuses it, and each is a shape of its own. For each shape the
   surface lists the ways a task is ended through it. They are written by hand, because
   reaching a batch takes a scenario, and a case fails by name when a shape the corpus
-  declares has none. In each stamp case a task is made ready at one instant and ended at a
-  later one. The batch sent must be of the shape the case is listed under, the ended row
+  declares has none: no entry, or an entry that lists no path, which the type of the list
+  refuses as well. In each stamp case a task is made ready at one instant and ended at a
+  later one. The batch sent must be the shape the case is listed under: its statements are
+  compared, text for text and bind count for bind count, with the variant the dialect's
+  committed corpus holds under that name. The ended row
   must name the statement the case names as the one that wrote it, `tasks.fence_at_ms` must
   read the ending instant, and so must the instant of the completion event, and the rows
   must pass `engineHistoryViolations`. This does not hold everything: core marks each
@@ -4060,9 +4063,13 @@ not depend on careful reading:
   poison matrix's seeded task, and a second task whose completion event is then deleted, as
   a build older than the event leaves one. The clock moves on five seconds, and the label is
   invoked on the seeded task and then on a healthy trigger, whose `record-task-done` call
-  records the second task's outcome. The label's batch must cross the executor on the call
-  that names the ended task, and that call may be refused only with one of the store's two
-  refusals of a claim that is gone. The label's batch must change durable state in one of
+  records the second task's outcome, and the cell reads that the outcome stands recorded
+  after that call and after no other label's. The label's batch must cross the executor on
+  the first call, and that call may be refused only with one of the store's two
+  refusals of a claim that is gone. A label that names a task is called there with the
+  ended task's coordinates. A sweep names no task: its first call sweeps the queue the
+  ended task stands in, and its batch names the cell's trigger and nothing of the ended
+  task. The label's batch must change durable state in one of
   the two calls, the call on the healthy trigger must not throw, and every task that had
   ended must read the state and the stamp it read before. The one exception is a failed task
   that `retry-task` revives, whose stamp must read the instant of the revival. The call

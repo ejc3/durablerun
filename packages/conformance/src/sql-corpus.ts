@@ -142,16 +142,23 @@ export function enrolCorpus(
 }
 
 /**
- * The variant of its label a batch is, named as the corpus names it: from the statements
- * the batch holds. Undefined for a label the descriptor does not enrol.
+ * The variants of its label that a batch is in a dialect's committed corpus: each one whose
+ * statements are the batch's, text for text and bind count for bind count. A batch the
+ * corpus does not hold under its label has none.
  */
-export function corpusVariantOf(
-  descriptor: CorpusDescriptor,
+export function corpusVariantsOf(
+  corpus: Corpus,
   label: string,
   statements: readonly SqlStatement[],
-): string | undefined {
-  const variants = descriptor[label] ?? []
-  return variants.length === 1
-    ? variants[0]
-    : CORPUS_VARIANT_NAMERS[label]?.(signatureOf(statements))
+): string[] {
+  const sent = signatureOf(statements)
+  return Object.entries(corpus[label] ?? {})
+    .filter(
+      ([, held]) =>
+        held.length === sent.length &&
+        held.every(
+          ({ sql, bindArity }, at) => sql === sent[at]?.sql && bindArity === sent[at]?.bindArity,
+        ),
+    )
+    .map(([variant]) => variant)
 }
