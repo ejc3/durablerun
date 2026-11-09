@@ -1167,6 +1167,19 @@ const FLOW_PROGRAMS: Record<string, { ops: ProgramOp[]; gap: KnownGap }> = {
  * The answers of one program are written out and never derived from a run, so a program that
  * ends the same wrong way at every fault point fails too.
  */
+/**
+ * Promise turns that two flows take between a wait and a step, the awaiting flow's and then
+ * the sleeping flow's: none, the same, and more on either side.
+ */
+const TURNS_BEFORE_A_STEP: (readonly [number, number])[] = [
+  [0, 0],
+  [0, 2],
+  [1, 3],
+  [3, 6],
+  [2, 0],
+  [6, 1],
+]
+
 const ORDERED_FLOW_PROGRAMS: Record<string, { ops: ProgramOp[]; answers: string[] }> = {
   'flows that each await a child and then record it in a step under its own name, and then a sleep':
     {
@@ -1435,6 +1448,39 @@ const ORDERED_FLOW_PROGRAMS: Record<string, { ops: ProgramOp[]; answers: string[
       ),
     ],
   },
+  ...Object.fromEntries(
+    TURNS_BEFORE_A_STEP.flatMap(([awaiter, sleeper]) => {
+      const sleeping = [
+        inAFlow({ kind: 'sleep', sleepSeconds: 5 }),
+        inAFlow({ kind: 'wait', hops: sleeper }),
+        inAFlow({ kind: 'step', name: 'record' }),
+      ]
+      const awaiting = [
+        inAFlow({ kind: 'await-timeout', eventName: 'never', timeoutSeconds: 20 }),
+        inAFlow({ kind: 'wait', hops: awaiter }),
+        inAFlow({ kind: 'step', name: 'record' }, 1),
+      ]
+      // The sleep after the flows makes one more pass replay both from what they stored.
+      const andThenASleep = inAFlow({ kind: 'sleep', sleepSeconds: 5 })
+      const turns = `the awaiting flow ${awaiter} turns and the sleeping flow ${sleeper} turns before its step, and then a sleep`
+      return [
+        [
+          `a flow that sleeps and a flow that awaits an event that times out, ${turns}`,
+          {
+            answers: ['number:42', 'timeout:never', 'string:plain'],
+            ops: [flowsOf(sleeping, awaiting), andThenASleep],
+          },
+        ],
+        [
+          `a flow that awaits an event that times out and a flow that sleeps, ${turns}`,
+          {
+            answers: ['timeout:never', 'string:plain', 'number:42'],
+            ops: [flowsOf(awaiting, sleeping), andThenASleep],
+          },
+        ],
+      ]
+    }),
+  ),
 }
 
 /**
@@ -1775,6 +1821,18 @@ describe('context-method enrollment (the inventory gate)', () => {
         'flows whose work between a result and the next call takes a different number of promise turns',
         'a flow that sleeps and a flow that awaits an event that times out, each then recording in a step under one name',
         'the same two flows, the awaiting one written first',
+        'a flow that sleeps and a flow that awaits an event that times out, the awaiting flow 0 turns and the sleeping flow 0 turns before its step, and then a sleep',
+        'a flow that awaits an event that times out and a flow that sleeps, the awaiting flow 0 turns and the sleeping flow 0 turns before its step, and then a sleep',
+        'a flow that sleeps and a flow that awaits an event that times out, the awaiting flow 0 turns and the sleeping flow 2 turns before its step, and then a sleep',
+        'a flow that awaits an event that times out and a flow that sleeps, the awaiting flow 0 turns and the sleeping flow 2 turns before its step, and then a sleep',
+        'a flow that sleeps and a flow that awaits an event that times out, the awaiting flow 1 turns and the sleeping flow 3 turns before its step, and then a sleep',
+        'a flow that awaits an event that times out and a flow that sleeps, the awaiting flow 1 turns and the sleeping flow 3 turns before its step, and then a sleep',
+        'a flow that sleeps and a flow that awaits an event that times out, the awaiting flow 3 turns and the sleeping flow 6 turns before its step, and then a sleep',
+        'a flow that awaits an event that times out and a flow that sleeps, the awaiting flow 3 turns and the sleeping flow 6 turns before its step, and then a sleep',
+        'a flow that sleeps and a flow that awaits an event that times out, the awaiting flow 2 turns and the sleeping flow 0 turns before its step, and then a sleep',
+        'a flow that awaits an event that times out and a flow that sleeps, the awaiting flow 2 turns and the sleeping flow 0 turns before its step, and then a sleep',
+        'a flow that sleeps and a flow that awaits an event that times out, the awaiting flow 6 turns and the sleeping flow 1 turns before its step, and then a sleep',
+        'a flow that awaits an event that times out and a flow that sleeps, the awaiting flow 6 turns and the sleeping flow 1 turns before its step, and then a sleep',
       ],
     })
   })

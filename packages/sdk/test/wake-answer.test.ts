@@ -631,12 +631,18 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
    * after it.
    */
   describe(`flows that share a step name, one behind a sleep and one behind an await that times out [${dialect}]`, () => {
-    const awaitingFlow = async (ctx: TaskContext) => [
-      await answered(ctx.awaitEvent('go', { timeoutSeconds: 30 })),
-      await ctx.step('rec', () => 'the awaiting flow'),
-    ]
-    const sleepingFlow = async (ctx: TaskContext) => {
+    /** Promise turns a flow takes between its wait and its step. */
+    const turns = async (count: number) => {
+      for (let turn = 0; turn < count; turn++) await Promise.resolve()
+    }
+    const awaitingFlow = async (ctx: TaskContext, turnsBeforeItsStep = 0) => {
+      const waited = await answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))
+      await turns(turnsBeforeItsStep)
+      return [waited, await ctx.step('rec', () => 'the awaiting flow')]
+    }
+    const sleepingFlow = async (ctx: TaskContext, turnsBeforeItsStep = 0) => {
       await ctx.sleepFor(100)
+      await turns(turnsBeforeItsStep)
       return ['slept', await ctx.step('rec', () => 'the sleeping flow')]
     }
     const ORDERS: Record<string, TaskHandler> = {
@@ -679,6 +685,65 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
             await f.close()
           }
         })
+      }
+    }
+
+    /**
+     * The same two flows, and then a sleep, so one more pass replays both from what they
+     * stored. A step name is numbered in the order the calls arrive, so that pass must bring
+     * each flow to its step in the order of the pass that stored the two results, however
+     * many promise turns a flow takes between its wait and its step, and whichever
+     * suspension the first pass took.
+     */
+    const TURNS = [0, 1, 2, 3, 6]
+    const REPLAYED_ORDERS: Record<string, (awaiter: number, sleeper: number) => TaskHandler> = {
+      'the awaiting flow started first': (awaiter, sleeper) => async (ctx) => {
+        const waited = awaitingFlow(ctx, awaiter)
+        const slept = sleepingFlow(ctx, sleeper)
+        const both = await Promise.all([waited, slept])
+        await ctx.sleepFor(1)
+        return both
+      },
+      'the sleeping flow started first': (awaiter, sleeper) => async (ctx) => {
+        const slept = sleepingFlow(ctx, sleeper)
+        const waited = awaitingFlow(ctx, awaiter)
+        const both = await Promise.all([waited, slept])
+        await ctx.sleepFor(1)
+        return both
+      },
+    }
+    const REPLAYED_STORES: Record<string, DriveOptions> = {
+      'a store that answers at once': {},
+      'a store whose checkpoint writes take a turn': { overANetwork: true },
+    }
+    const FIRSTS: FirstSuspension[] = ['the await registers first', 'the sleep suspends first']
+    for (const first of FIRSTS) {
+      for (const [order, taskOf] of Object.entries(REPLAYED_ORDERS)) {
+        for (const [store, options] of Object.entries(REPLAYED_STORES)) {
+          for (const awaiter of TURNS) {
+            for (const sleeper of TURNS) {
+              it(`${first}, ${order}, on ${store}, the awaiting flow ${awaiter} turns and the sleeping flow ${sleeper} turns before its step, and then a sleep: the pass after the sleep hands each flow the step it ran`, async () => {
+                const f = await open(
+                  makeFixture,
+                  `wake-answer replayed ${first} ${order} ${store} ${awaiter} ${sleeper}`,
+                )
+                try {
+                  const run = await drive(f, taskOf(awaiter, sleeper), {
+                    ...options,
+                    firstSuspension: first,
+                  })
+                  expect.soft(run.result, 'what each flow was handed').toEqual([
+                    ['timeout', 'the awaiting flow'],
+                    ['slept', 'the sleeping flow'],
+                  ])
+                  expect.soft(run.endedAtSeconds, 'when the task ended').toBe(140)
+                } finally {
+                  await f.close()
+                }
+              })
+            }
+          }
+        }
       }
     }
   })
