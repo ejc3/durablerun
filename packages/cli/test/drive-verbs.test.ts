@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  PermanentStoreError,
   PortRefusalError,
   RETRY_GUARD,
   type RetryGuardConjunct,
@@ -942,6 +943,17 @@ function readingFactsAs(read: () => Promise<null>): StoreOpener {
   }
 }
 
+/** A store whose first read of a task's facts is the store's own, and each later one is this. */
+function readingFactsAgainAs(read: () => Promise<null>): StoreOpener {
+  return async (url, token, ids, options) => {
+    const opened = await openStore(url, token, ids, options)
+    let reads = 0
+    const taskFacts: typeof opened.operator.taskFacts = (queue, taskId) =>
+      reads++ === 0 ? opened.operator.taskFacts(queue, taskId) : read()
+    return { ...opened, operator: { ...opened.operator, taskFacts } }
+  }
+}
+
 describe('cancel on libSQL', () => {
   it('cancels a live task, reports a task cancelled already, and names a task that ended another way or is not there', () =>
     onDb('drive-cancel', async (db) => {
@@ -1104,6 +1116,77 @@ describe('cancel on libSQL', () => {
       expect([halted.exit, (JSON.parse(halted.stdout) as JsonAnswer).outcome]).toEqual([
         0,
         'cancelled',
+      ])
+    }))
+
+  it('answers cancelled when the task it cancelled cannot be read back, with why it was not read, and exits as a read does when it cancelled nothing', () =>
+    onDb('drive-cancel-unread', async (db) => {
+      const tasks = await seedTasks(db)
+      let runs = 0
+      const cancelling = async (taskId: string | null, read: () => Promise<null>) => {
+        const id = taskId ?? (await db.store.spawn(QUEUE, 'plain', '{}')).taskId
+        const run = await runCli(
+          ['cancel', id, '--yes', ...writeFlags(db), '--json'],
+          db.env,
+          readingFactsAgainAs(read),
+          testIdSource(`cancel-unread-${runs++}`),
+        )
+        const answer = JSON.parse(run.stdout === '' ? run.stderr : run.stdout) as JsonAnswer
+        const stored = await drive(db, ['result', id, '--queue', QUEUE])
+        return [
+          run.exit,
+          answer.outcome ?? null,
+          answer.stateBefore ?? null,
+          'sagaBegan' in answer ? answer.sagaBegan : 'not printed',
+          answer.taskNotRead ?? null,
+          answer.error?.kind ?? null,
+          stored.answer.state,
+          // Nothing of the error the read met is printed without --reveal.
+          `${run.stdout}${run.stderr}`.includes(SENTINEL),
+        ]
+      }
+      const outage = () => Promise.reject(new StoreUnavailableError(`lost ${SENTINEL}`))
+      expect(
+        {
+          // The store is unavailable at the read that follows the cancellation it answered.
+          outage: await cancelling(null, outage),
+          permanent: await cancelling(null, () =>
+            Promise.reject(new PermanentStoreError(`refused ${SENTINEL}`)),
+          ),
+          // A stored row the store's decoders refuse.
+          refusedRow: await cancelling(null, () =>
+            Promise.reject(new RangeError(`a row that holds ${SENTINEL}`)),
+          ),
+          // The task is gone by the time it is read.
+          gone: await cancelling(null, () => Promise.resolve(null)),
+        },
+        'mutation-verdict:behavior:cli-cancel-answers-a-task-it-cannot-read-back',
+      ).toEqual({
+        outage: [0, 'cancelled', 'pending', null, 'store-unavailable', null, 'cancelled', false],
+        permanent: [
+          0,
+          'cancelled',
+          'pending',
+          null,
+          'permanent-store-error',
+          null,
+          'cancelled',
+          false,
+        ],
+        refusedRow: [0, 'cancelled', 'pending', null, 'unreadable', null, 'cancelled', false],
+        gone: [0, 'cancelled', 'pending', null, 'not-found', null, 'cancelled', false],
+      })
+      // The store cancelled nothing, so no write stands: the read that would say why fails
+      // the command as any read's failure does, and running it again is safe.
+      expect(await cancelling(tasks.completed, outage)).toEqual([
+        6,
+        null,
+        null,
+        'not printed',
+        null,
+        'store-unavailable',
+        'completed',
+        false,
       ])
     }))
 
