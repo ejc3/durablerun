@@ -1533,6 +1533,10 @@ EmitAuthority ==
 \* brought the unused row r into use.  PassEndedWithoutFailing(r): the
 \* acting fenced context's run r ended its pass by a sleep, a chain or a
 \* completion.  A suspension added later joins the second, for both.
+\* AwaitMiss is outside the second on purpose.  An await that parks the run
+\* ends a pass without failing too, but it does not clear the wake: it
+\* replaces the wake with one that names the await's own event and has no
+\* payload, and each property states that as a channel of its own.
 SuccessorCreated(r) ==
   /\ lastAction' \in {"SweepClaimTimeout", "FailRunWithRetry", "RetryTask"}
   /\ runState[r] = "unused"
@@ -1613,8 +1617,8 @@ WakeEventAuthority ==
 \* Executable twin: two of the conformance cases under "a wake is consumed
 \* by the transition that ends the pass it was handed to", in the suite
 \* every dialect runs: one for the suspensions (reschedule to a later
-\* instant and to now, suspend to a later instant and with no wake time),
-\* and one for complete.
+\* instant and to now, suspend to a later instant and to now), and one for
+\* complete.
 WakeConsumedByItsPass ==
   [][ \A r \in RunIds :
         (/\ runState[r] = "running"

@@ -3632,7 +3632,7 @@ worker started).
 The claim after a consuming transition hands its worker no wake. The store
 clears the columns whether or not the worker recorded the wake's answer, so
 the answer must be a checkpoint before the pass that was handed the wake
-suspends or completes. `specs/Scheduler.tla` states the disposition as three
+suspends or completes. `specs/Scheduler.tla` states the disposition as four
 action properties: `WakeConsumedByItsPass` for the consumed arm,
 `SuccessorCarriesWake` for the carried arm, and for the preserved arm
 `PayloadAuthority` (the payload) and `WakeEventAuthority` (the event, which

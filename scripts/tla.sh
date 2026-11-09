@@ -158,8 +158,11 @@ checked_part() { sed -n '/^SPECIFICATION/,$p' "$1"; } # what a cfg checks, less 
 # scopes do not have: a revival needs MaxRetries 1, and a run that was woken suspends
 # again only at MaxHops 2. This is the one list of them. The ci scope and the full scope
 # both run every entry, and the structure check refuses a Scheduler*.cfg that is neither
-# listed here nor a main configuration. The first entry is the one of them that checks
-# liveness, which is bound by heap: the full scope gives it a share of its own.
+# listed here nor a main configuration. In the full scope every entry gets the same
+# share of heap, and position decides only what runs beside what: the first entry runs
+# on one half of the share safety frees for as long as it takes, and the rest run one
+# after another on the other half. The first is the entry that checks liveness, the
+# longest of them.
 small_scopes=(
   "retry|SchedulerRetry.cfg|retryTask revival at its own small constants"
   "retry-infra|SchedulerRetryInfra.cfg|retryTask revival after infrastructure retries, safety only"
