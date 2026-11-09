@@ -43,11 +43,15 @@ describe('the one reader of a server URL', () => {
   })
 
   it('names the port in the target as the number a driver is handed, whatever zeros the URL writes before it', () => {
-    expect(read('db://db.example.io:0443/app')).toMatchObject({
+    const MARK = 'mutation-verdict:behavior:store-url-names-the-port-read'
+    expect(read('db://db.example.io:0443/app'), MARK).toMatchObject({
       port: 443,
       target: 'db.example.io:443',
     })
-    expect(read('db://[::1]:05433/app')).toMatchObject({ port: 5433, target: '[::1]:5433' })
+    expect(read('db://[::1]:05433/app'), MARK).toMatchObject({
+      port: 5433,
+      target: '[::1]:5433',
+    })
   })
 
   it('ends the user name and password at the last @ before the first / ? or #, and divides them at the first colon', () => {

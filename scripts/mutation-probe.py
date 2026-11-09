@@ -17748,6 +17748,13 @@ MUTATION_SPECS.extend(
             "a port above 65535 is read and handed to the driver, which no server listens on",
         ),
         (
+            "store-url-names-the-port-read",
+            "packages/core/src/store-url.ts",
+            "    target: `${named[1] === undefined ? host : `[${host}]`}${port === undefined ? '' : `:${port}`}`,\n",
+            "    target: `${named[1] === undefined ? host : `[${host}]`}${port === undefined ? '' : `:${writtenPort}`}`, // MUTATION: the target names the port as the URL writes it\n",
+            "a port written with a zero before it is named by --target as written and dialed as its number, so a check against the written port passes for a host and port no connection goes to",
+        ),
+        (
             "store-url-refuses-a-member-not-listed",
             "packages/core/src/store-url.ts",
             "    if (!members.includes(name)) {\n",
@@ -18047,6 +18054,12 @@ VERDICTS.update(
             "packages/core/test/store-url.test.ts",
             "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
             "mutation-verdict:behavior:store-url-refuses-a-port-that-is-no-port",
+        ),
+        "store-url-names-the-port-read": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL names the port in the target as the number a driver is handed, whatever zeros the URL writes before it",
+            "mutation-verdict:behavior:store-url-names-the-port-read",
         ),
         "store-url-refuses-a-member-not-listed": ExpectedVerdict(
             "behavior",
@@ -27495,7 +27508,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
                     TREE_CONDITIONS_WITHOUT_A_MUTATION.get(tree_rule_file, {}),
                 )
             )
-        if len(MUTATIONS) != 1571:
+        if len(MUTATIONS) != 1572:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18

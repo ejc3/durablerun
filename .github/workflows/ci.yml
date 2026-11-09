@@ -430,10 +430,10 @@ jobs:
               # password in a libSQL URL, and the two of how a file: URL is read. Three base
               # entries are re-aimed, because their lines are written another way now: the read
               # that creates no file, the refusal that prints no credential, and the client that
-              # throws as it is made. Forty-nine mutations of the readers are registered, eighteen
+              # throws as it is made. Fifty mutations of the readers are registered, nineteen
               # in core, six in the PostgreSQL store, six in the MySQL store, fifteen in the libSQL
               # store, and four caught by the sweep of a secret through every position of a URL.
-              # Their cases carry forty-three verdict markers, because six of the mutations are
+              # Their cases carry forty-four verdict markers, because six of the mutations are
               # caught under the marker of another. Each marker is newer than the base registry,
               # so each is exempted there.
               repaired = retire(previous, candidate, (
@@ -482,6 +482,7 @@ jobs:
                   "mutation-verdict:behavior:postgres-url-refuses-an-sslmode-not-listed",
                   "mutation-verdict:behavior:postgres-url-takes-two-query-members",
                   "mutation-verdict:behavior:store-url-last-at-ends-the-credentials",
+                  "mutation-verdict:behavior:store-url-names-the-port-read",
                   "mutation-verdict:behavior:store-url-needs-its-slashes",
                   "mutation-verdict:behavior:store-url-refuses-a-fragment",
                   "mutation-verdict:behavior:store-url-refuses-a-host-outside-its-letters",
