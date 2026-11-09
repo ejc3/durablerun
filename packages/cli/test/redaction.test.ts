@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { format, inspect } from 'node:util'
+import { inspect } from 'node:util'
 import {
   REASON_CANCELLED,
   REASON_CLAIM_TIMEOUT,
@@ -22,6 +22,7 @@ import {
   ROOT,
   SENTINEL,
   type SeededTasks,
+  capturingConsole,
   openCliDb,
   recordingOpener,
   runCli,
@@ -222,38 +223,6 @@ const CASES: Readonly<Record<Verb, SentinelCase>> = {
     ],
     shows: false,
   },
-}
-
-/**
- * Run `run` with the console and the process's two streams captured, because a store's driver
- * can print straight past the CLI's io, as mysql2 does for a query key it does not know.
- */
-async function capturingConsole<T>(run: () => Promise<T>): Promise<{ value: T; printed: string }> {
-  let printed = ''
-  const methods = ['log', 'info', 'warn', 'error', 'debug', 'trace'] as const
-  const saved = methods.map((method) => console[method])
-  const writes = [process.stdout.write, process.stderr.write] as const
-  for (const method of methods) {
-    console[method] = (...args: unknown[]) => {
-      printed += `${format(...args)}\n`
-    }
-  }
-  const capture = (chunk: unknown): boolean => {
-    printed += String(chunk)
-    return true
-  }
-  process.stdout.write = capture as typeof process.stdout.write
-  process.stderr.write = capture as typeof process.stderr.write
-  try {
-    const value = await run()
-    return { value, printed }
-  } finally {
-    methods.forEach((method, index) => {
-      console[method] = saved[index] as (typeof console)[typeof method]
-    })
-    process.stdout.write = writes[0]
-    process.stderr.write = writes[1]
-  }
 }
 
 /** Run one command's case, and fail with `marker` when the sentinel prints without --reveal. */

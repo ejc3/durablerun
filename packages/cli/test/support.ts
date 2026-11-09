@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { format, inspect } from 'node:util'
 import {
   type Clock,
   type IdSource,
@@ -96,6 +97,46 @@ export async function runCli(
   }
   const exit = await main(argv, env, io, ids, clock, opener)
   return { exit, stdout, stderr }
+}
+
+/**
+ * Run `run` with the console, the process's two streams and its warnings captured, because a
+ * store's driver can print straight past the CLI's io, as mysql2 does for a query key it does
+ * not know.
+ */
+export async function capturingConsole<T>(
+  run: () => Promise<T>,
+): Promise<{ value: T; printed: string }> {
+  let printed = ''
+  const methods = ['log', 'info', 'warn', 'error', 'debug', 'trace'] as const
+  const saved = methods.map((method) => console[method])
+  const writes = [process.stdout.write, process.stderr.write] as const
+  for (const method of methods) {
+    console[method] = (...args: unknown[]) => {
+      printed += `${format(...args)}\n`
+    }
+  }
+  const capture = (chunk: unknown): boolean => {
+    printed += String(chunk)
+    return true
+  }
+  const warned = (warning: Error): void => {
+    printed += `${inspect(warning)}\n`
+  }
+  process.stdout.write = capture as typeof process.stdout.write
+  process.stderr.write = capture as typeof process.stderr.write
+  process.on('warning', warned)
+  try {
+    const value = await run()
+    return { value, printed }
+  } finally {
+    methods.forEach((method, index) => {
+      console[method] = saved[index] as (typeof console)[typeof method]
+    })
+    process.stdout.write = writes[0]
+    process.stderr.write = writes[1]
+    process.off('warning', warned)
+  }
 }
 
 /** A JSON answer with the fields held under `dialect` taken out. */
