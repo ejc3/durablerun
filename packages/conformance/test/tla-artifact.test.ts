@@ -338,6 +338,15 @@ describe('TLA tool artifact', () => {
       expect(output).toContain('AlphaOther.cfg does not check what Alpha.cfg checks')
     })
 
+    it('fails when a configuration of the scheduler model is run by no scope', async () => {
+      const { output, status } = await runFixture({}, (files) => ({
+        ...files,
+        'SchedulerExtra.cfg': 'placeholder',
+      }))
+      expect(status, output).not.toBe(0)
+      expect(output).toContain('SchedulerExtra.cfg is run by no scope')
+    })
+
     it('takes a violated action property as a probe witness', async () => {
       const { output, status } = await runFixture({ STUB_PROBES_WITNESSED: 'action' })
       expect(status, output).toBe(0)
@@ -368,9 +377,21 @@ describe('TLA tool artifact', () => {
   // MaxHops 2. Each has a small configuration of its own, and a scope of the gate that
   // stopped running one would leave what it reaches checked by nothing, with the gate green.
   describe('the scopes of the scheduler model', () => {
-    const SMALL_SCOPES = ['SchedulerRetry.cfg', 'SchedulerRetryInfra.cfg', 'SchedulerWake.cfg']
+    const specs = join(repoRoot, 'specs')
+    // The gate lists the small configurations once. Every Scheduler*.cfg beside the specs
+    // that is not a main configuration is one of them, or the gate refuses to start.
+    const smallScopes = async () =>
+      (await readdir(specs))
+        .filter((file) => /^Scheduler.+\.cfg$/.test(file))
+        .filter((file) => !/^Scheduler(CI|Liveness[1-5])\.cfg$/.test(file))
+        .sort()
+    // Each case below launches the whole gate script several times, against the real specs
+    // with a checker that answers at once. A launch takes about a second alone and about two
+    // on a loaded host, so the cases have a limit of their own.
+    const SCOPE_LIMIT_MS = 120_000
 
     async function runScope(scope: 'ci' | 'full', failing?: string) {
+      const SMALL_SCOPES = await smallScopes()
       const root = await mkdtemp(join(tmpdir(), 'durablerun-tla-scope-'))
       scratch.push(root)
       const commands = await fakeCommands(root)
@@ -390,17 +411,86 @@ describe('TLA tool artifact', () => {
     }
 
     for (const scope of ['ci', 'full'] as const) {
-      it(`the ${scope} scope runs each small configuration, and fails when one of them fails`, async () => {
-        const passing = await runScope(scope)
-        expect(passing.status, passing.output).toBe(0)
-        expect(passing.ran).toEqual(SMALL_SCOPES)
-        for (const cfg of SMALL_SCOPES) {
-          const failing = await runScope(scope, cfg)
-          expect(failing.status, `${cfg}: ${failing.output}`).not.toBe(0)
-          expect(failing.output, cfg).toContain('Invariant Stub is violated')
-        }
-      })
+      it(
+        `the ${scope} scope runs each small configuration, and fails when one of them fails`,
+        async () => {
+          const SMALL_SCOPES = await smallScopes()
+          expect(SMALL_SCOPES).toContain('SchedulerWake.cfg')
+          const passing = await runScope(scope)
+          expect(passing.status, passing.output).toBe(0)
+          expect(passing.ran).toEqual(SMALL_SCOPES)
+          for (const cfg of SMALL_SCOPES) {
+            const failing = await runScope(scope, cfg)
+            expect(failing.status, `${cfg}: ${failing.output}`).not.toBe(0)
+            expect(failing.output, cfg).toContain('Invariant Stub is violated')
+          }
+        },
+        SCOPE_LIMIT_MS,
+      )
     }
+
+    it(
+      'the full scope gives the revival liveness check a share of its own',
+      async () => {
+        const root = await mkdtemp(join(tmpdir(), 'durablerun-tla-share-'))
+        scratch.push(root)
+        const commands = await fakeCommands(root)
+        const result = runTla(repoRoot, commands, {
+          TLA_ONLY: '',
+          TLA_SCOPE: 'full',
+          TLA_HEAP_MB: '8192',
+          STUB_PROBES_WITNESSED: '1',
+          STUB_MUTANTS: 'caught',
+        })
+        expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0)
+        const javaLog = await readIfPresent(commands.javaLog)
+        const heapOf = (cfg: string) =>
+          javaLog
+            .split('\n')
+            .find((entry) => entry.includes(`-config ${cfg} Scheduler.tla`))
+            ?.match(/-Xmx(\d+)m/)?.[1]
+        // Safety has a quarter of the budget, and the revival's liveness check half of that:
+        // an eighth, 1024 MB of 8192, of which the Java heap is half. A third small
+        // configuration takes nothing from it.
+        expect(heapOf('Scheduler.cfg')).toBe('1024')
+        for (const cfg of await smallScopes()) expect(heapOf(cfg), cfg).toBe('512')
+      },
+      SCOPE_LIMIT_MS,
+    )
+
+    // WakeConsumedByItsPass has something to check only where a run that was woken can
+    // suspend again, which takes two hops. A scope that stopped listing the property, or
+    // fell back to one hop, would pass with a model whose suspension keeps the wake, and
+    // a probe run at other constants would go on being witnessed beside it.
+    it('the wake scope checks that a wake is consumed at two hops, and its probes run at its constants', async () => {
+      const section = (text: string, from: RegExp, to: RegExp) => {
+        const lines = text.split('\n')
+        const start = lines.findIndex((line) => from.test(line))
+        expect(start, `${from}`).toBeGreaterThanOrEqual(0)
+        const rest = lines.slice(start + 1)
+        const end = rest.findIndex((line) => to.test(line))
+        return rest
+          .slice(0, end < 0 ? rest.length : end)
+          .map((line) => line.trim())
+          .filter(Boolean)
+      }
+      const KEYWORD = /^[A-Z_]+\b/
+      const scope = await readFile(join(specs, 'SchedulerWake.cfg'), 'utf8')
+      const constants = section(scope, /^CONSTANTS$/, KEYWORD)
+      expect(section(scope, /^PROPERTY$/, /^(\\\*|[A-Z_]+\b)/)).toContain('WakeConsumedByItsPass')
+      const hops = constants.find((line) => line.startsWith('MaxHops = '))
+      expect(Number(hops?.slice('MaxHops = '.length)), hops).toBeGreaterThanOrEqual(2)
+      const probes = (await readdir(specs)).filter((file) => /^ProbeNoWokenRun.+\.cfg$/.test(file))
+      expect(probes.sort()).toEqual([
+        'ProbeNoWokenRunChains.cfg',
+        'ProbeNoWokenRunCompletes.cfg',
+        'ProbeNoWokenRunSleeps.cfg',
+      ])
+      for (const probe of probes) {
+        const text = await readFile(join(specs, probe), 'utf8')
+        expect(section(text, /^CONSTANTS$/, KEYWORD), probe).toEqual(constants)
+      }
+    })
   })
 
   it('rejects a corrupted repository checker before Java starts', async () => {
