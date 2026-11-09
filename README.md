@@ -153,9 +153,15 @@ included, and nothing is trimmed. PostgreSQL's `PGHOST` and `PGPORT` variables
 do not apply to a store opened by URL: the host the URL names is dialed, at the
 port the URL writes or at 5432, so a server reached on another port has that
 port written in the URL. `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE` and
-`PGOPTIONS` still apply to what the URL leaves out. A URL with anything else in it is
-refused with exit 2, by a message that prints nothing of the URL. DESIGN.md
-section 3.11 lists what each member means.
+`PGOPTIONS` still apply to what the URL leaves out. A value of `sslmode` is
+written in lower case and a value of `ssl-mode` in upper case, and neither is
+matched in the other case. No member names a CA file or a TLS profile, and the
+CLI opens a store from its URL alone. So the CLI cannot open, with certificate
+checks on, a server whose certificate is signed by a private CA. A program that
+calls a store package states `ssl`, or any other field of the driver, beside
+the URL in the configuration it hands the executor's `open`. A URL with
+anything else in it is refused with exit 2, by a message that prints nothing of
+the URL. DESIGN.md section 3.11 lists what each member means.
 
 **The schema window.** A build reads the schema versions its store package
 names. On libSQL they run from 5, the release alpha.1, to the build's own. On

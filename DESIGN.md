@@ -5730,6 +5730,10 @@ members a URL's query may carry are a closed set per dialect, and each may appea
   one the URL leaves out the driver's own variable still applies: `PGUSER`, `PGPASSWORD`,
   `PGDATABASE`, `PGSSLMODE` and `PGOPTIONS`. With no user name from either, the driver
   takes the operating system's user, and with no database name it takes the user name.
+  A value of `sslmode` is matched as it is written here, in lower case, and `prefer` is
+  not one of them. No member names a CA file: `sslrootcert` is refused, and so are
+  `channel_binding`, `ssl`, `application_name`, `connect_timeout` and `uselibpqcompat`,
+  and so is a URL whose host is the directory of a socket.
 - MySQL, under `mysql:`, takes `ssl-mode`, one of `DISABLED`, `REQUIRED`, `VERIFY_CA`
   and `VERIFY_IDENTITY`, MySQL's own names in upper case. `DISABLED`, and a URL with no
   `ssl-mode`, connect without TLS. `REQUIRED` connects with TLS and verifies nothing.
@@ -5737,7 +5741,9 @@ members a URL's query may carry are a closed set per dialect, and each may appea
   The driver is always handed the host and a port, 3306 when the URL writes none, and it
   reads no setting of a connection from the environment. No
   member of the query sets an option of the pool, so none turns on what the store sets
-  off, such as more than one statement in a query.
+  off, such as more than one statement in a query. A value of `ssl-mode` is matched in
+  upper case only. No member names a CA file or a TLS profile: `ssl` is refused, as an
+  object and as a profile's name, and so are `charset`, `connectTimeout` and `timezone`.
 - A libSQL server, under `libsql:`, `https:`, `http:`, `wss:` and `ws:`, takes `tls` and
   `authToken`. `tls` is `0` or `1`, on a `libsql:` URL only, and `0` needs a port.
   `authToken` is the server's token: the client is handed it as a value, and the URL the
@@ -5758,6 +5764,13 @@ written twice, and a fragment. An `@` after the part that names the server is re
 too, in a query as well. An unencoded `#`, `/` or `?` in a password ends that part
 early, and then what reads as the host is a piece of the password, which a name lookup
 would send. So an `@` outside the user name and password is written `%40`.
+
+No member of any dialect's set names a CA file, and none hands the driver a field
+outside its set. A program that calls a store package states `ssl`, or any other field
+of the driver, beside the URL in the configuration it hands the executor's `open`, where
+it stands over the reading. The CLI opens a store from its URL alone and has no such
+route. So the CLI cannot open, with certificate checks on, a server whose certificate
+is signed by a private CA.
 
 A server's URL that holds a space, a line end or any other control character (U+0000 to
 U+0020, and U+007F) is refused before anything else is read, wherever the character is,

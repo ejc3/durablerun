@@ -7895,6 +7895,8 @@ these three things; nothing else in the system does I/O, time, or randomness.
     for each catch, the first for the catch around a step of `selftest`. That catch can
     drop `--reveal` with every test of the CLI passing. Trigger: a change to that catch,
     or a command that gains a catch of its own.
+  - Option, not built: a route for a private CA and for the driver members the closed
+    sets refuse (PostgreSQL and MySQL), after the week.
 - **PR5.6 a store's refusal of a credential, typed**: TODO. Exit test line 45 of the live
   week milestone. Core gains one error type for a store that refuses the credential it was
   given or what that credential may do, and one definition of the kinds of failure an
