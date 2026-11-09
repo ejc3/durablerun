@@ -1986,8 +1986,9 @@ Every code path that makes work runnable **commits first, then pings**:
   a task's awaits of the same event), so one await can never consume another's
   wake. `wake_step` travels with the wake through every transition:
   `complete`, `reschedule` and `suspendRun` consume the three columns as a
-  unit, `deferLaunch` preserves them, and a failure, claim-timeout or revival
-  successor carries them forward (the event-wake disposition of §3.4).
+  unit, `deferLaunch` and the sweep's reopen of a lost launch preserve them,
+  and a failure, claim-timeout or revival successor carries them forward (the
+  event-wake disposition of §3.4).
 - Hook/webhook arrivals (HTTP routes) → same.
 - Worker suspending or finishing with any future work created (its own sleep, a
   scheduled retry, remaining backlog) → ping, unconditionally (§3.2).
@@ -3616,20 +3617,28 @@ text are refused there too. The conformance harness reads raw task state as
 its oracle, and the engine invariants report each rule a task row breaks as its
 own condition.
 
-**Event-wake disposition:** a carried wake (`wake_event`/`event_payload`) is
-CONSUMED by the transition that ends the attempt that processed it
-(`complete`, and `reschedule` and `suspendRun`, which share one
-compare-and-set); it is CARRIED to
-failure successors (`fail` retry, sweep claim-timeout — §3.8.2, the attempt
-never processed it); it is PRESERVED by the rolling-deploy deferral (`deferLaunch`, §3.2: a worker
-that cannot dispatch the task consumes nothing).
+**Event-wake disposition:** a wake (`wake_event`, `event_payload` and
+`wake_step`) is CONSUMED by the transition that ends, without failing, the
+pass that was handed it: `complete`, and `reschedule` and `suspendRun`, which
+share one compare-and-set. A suspension ends a pass and keeps the attempt.
+It is CARRIED to a failure successor (`fail` with a retry, the sweep's
+claim-timeout, §3.8.2) and to a revival (`retryTask`), because the pass that
+was handed it failed. That pass may already have written the await's
+checkpoint, and the replayed await then answers from the checkpoint and
+retires the carried wake unread. It is PRESERVED where no pass ended: by the
+rolling-deploy deferral (`deferLaunch`, §3.2: a worker that cannot dispatch
+the task consumes nothing) and by the sweep's reopen of a lost launch (no
+worker started).
 The claim after a consuming transition hands its worker no wake. The store
 clears the columns whether or not the worker recorded the wake's answer, so
 the answer must be a checkpoint before the pass that was handed the wake
-suspends or completes. `specs/Scheduler.tla` states the disposition as the
-action properties `WakeConsumedByItsPass` and `PayloadAuthority`, and the
-conformance cases under "a wake is consumed by the transition that ends the
-pass it was handed to" hold it on every dialect.
+suspends or completes. `specs/Scheduler.tla` states the disposition as three
+action properties: `WakeConsumedByItsPass` for the consumed arm,
+`SuccessorCarriesWake` for the carried arm, and for the preserved arm
+`PayloadAuthority` (the payload) and `WakeEventAuthority` (the event, which
+is all a timeout's wake has). The conformance cases under "a wake is consumed
+by the transition that ends the pass it was handed to" hold the consumed and
+the preserved arms on every dialect.
 
 **Structural enforcement (the mechanisms behind the rules).** The contract
 rules above started as review checklist items; each now has a mechanism

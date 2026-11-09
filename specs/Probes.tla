@@ -50,4 +50,16 @@ WokenRunEndsItsPassBy(action) ==
 ProbeNoWokenRunSleeps == [][~WokenRunEndsItsPassBy("Sleep")]_vars
 ProbeNoWokenRunChains == [][~WokenRunEndsItsPassBy("Chain")]_vars
 ProbeNoWokenRunCompletes == [][~WokenRunEndsItsPassBy("Complete")]_vars
+\* Witnesses, one for each transition that keeps the wake of a live run: a
+\* launch deferral and a lost-launch reopen of a run that holds a wake with
+\* no payload, as a timeout leaves it.  Each is a state invariant, because
+\* the wake is still there after the step.  Without them WakeEventAuthority
+\* could hold with no such wake to keep.
+TimeoutWakeOn(r) == wakeEvent[r] # NoEvent /\ runPayload[r] = NoPayload
+ProbeNoWokenRunIsDeferred ==
+  ~(lastAction = "Defer" /\ TimeoutWakeOn(lastCtx.run))
+ProbeNoWokenRunIsReopened ==
+  ~(lastAction = "SweepLostLaunch"
+    /\ \E r \in RunIds :
+         runState[r] = "pending" /\ relaunchCount[r] > 0 /\ TimeoutWakeOn(r))
 =========================================================================

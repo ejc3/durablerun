@@ -22974,8 +22974,8 @@ VERDICTS["cli-selftest-prints-no-text-a-database-answered"] = ExpectedVerdict(
 )
 
 # What a transition leaves of the wake a run holds (DESIGN.md S3.4, specs/Scheduler.tla's
-# WakeConsumedByItsPass and PayloadAuthority). The pass that was handed a wake consumes it
-# when it ends without failing. A launch deferral and the reopen of a lost launch end no
+# WakeConsumedByItsPass, PayloadAuthority and WakeEventAuthority). The pass that was handed
+# a wake consumes it when it ends without failing. A launch deferral and the reopen of a lost launch end no
 # pass, and keep it. One condition for each statement that decides it, and each is caught
 # by a case every dialect runs.
 MUTATION_SPECS.extend(

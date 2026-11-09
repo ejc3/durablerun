@@ -230,7 +230,8 @@
 \*    failure or a cancellation keep theirs: a revival carries a failed
 \*    run's, and a purge's barrier reads them (Retention.tla).
 \*    WakeConsumedByItsPass states the clearing for every transition of that
-\*    shape, and PayloadAuthority that nothing else changes the payload.
+\*    shape.  PayloadAuthority states that nothing else changes the payload,
+\*    and WakeEventAuthority that nothing else changes the event.
 \*    wake_step, the step of the await a wake answers, is not modeled: the
 \*    implementation writes and clears it with wake_event.
 \*    WHAT THIS PUTS ON THE SDK: the claim after a suspension hands no wake,
@@ -1523,9 +1524,10 @@ EmitAuthority ==
 \* other.  Only (a) writes a payload onto a row that exists, so together
 \* with WaitIntegrity this is the no-resurrection theorem in action form:
 \* after a timeout consumed the wait, no emit can ever set this run's
-\* payload.  It is also what holds the transitions that must KEEP a wake:
-\* a deferral, a lost-launch reopen, a failure or a cancellation that
-\* dropped a payload is none of the four.
+\* payload.  It is also what holds the transitions that must KEEP a
+\* payload: a deferral, a lost-launch reopen, a failure or a cancellation
+\* that dropped one is none of the four.  It says nothing of a wake with
+\* no payload, which is what a timeout leaves: WakeEventAuthority does.
 PayloadAuthority ==
   [][ \A r \in RunIds :
         (runPayload'[r] # runPayload[r]) =>
@@ -1540,6 +1542,45 @@ PayloadAuthority ==
           \/ /\ lastAction' \in {"Sleep", "Chain", "Complete"}
              /\ lastCtx'.run = r
              /\ runPayload'[r] = NoPayload
+    ]_vars
+
+\* PROPERTY (events): the event a run was woken by (runs.wake_event) changes
+\* only through three channels: (a) a new await registration, which parks
+\* the run of the acting fenced context on that await's event; (b)
+\* successor creation copying onto a fresh (pre-state unused) row; (c) the
+\* pass that was handed the wake ending without failing (a sleep, a chain,
+\* or a completion by the acting fenced context), which clears the event of
+\* that context's run and of no other.  An emit is not a channel: it writes
+\* the payload of a wake whose event the registration already named.
+\* This is what holds that a wake with no payload is KEPT by a deferral, a
+\* lost-launch reopen, a failure and a cancellation.  PayloadAuthority
+\* cannot see such a wake, because the slot it watches does not change.  A
+\* deferral or a reopen that dropped it would have the next claim hand its
+\* worker no wake, so a timeout would be forgotten and its await would wait
+\* a whole timeout again.
+\* The vacuity probes ProbeNoWokenRunIsDeferred and ProbeNoWokenRunIsReopened
+\* witness a deferral and a reopen of a run that holds a wake with no
+\* payload.  A deferral finds one only with two hops (SchedulerWake.cfg),
+\* and a reopen only where a launch can be lost (RelaunchCap 1, as in
+\* SchedulerCI.cfg).
+\* Executable twin: the conformance cases "a launch deferral ends no pass:
+\* it keeps the wake, and the next claim hands it again" and "a lost launch
+\* ends no pass: the reopen keeps the wake, and the next claim hands it
+\* again", in the suite every dialect runs.  Each runs with a wake a timeout
+\* left.  A failed or cancelled run is dead and no claim reads its row:
+\* what a failed run keeps is what its successor copies
+\* (SuccessorCarriesWake).
+WakeEventAuthority ==
+  [][ \A r \in RunIds :
+        (wakeEvent'[r] # wakeEvent[r]) =>
+          \/ /\ lastAction' = "AwaitMiss"
+             /\ lastCtx'.run = r
+             /\ wakeEvent'[r] = waitEv'[r]
+          \/ /\ lastAction' \in {"SweepClaimTimeout", "FailRunWithRetry", "RetryTask"}
+             /\ runState[r] = "unused"
+          \/ /\ lastAction' \in {"Sleep", "Chain", "Complete"}
+             /\ lastCtx'.run = r
+             /\ wakeEvent'[r] = NoEvent
     ]_vars
 
 \* PROPERTY (events): A WAKE IS CONSUMED BY THE PASS IT WAS HANDED TO.  A run
@@ -1559,11 +1600,14 @@ PayloadAuthority ==
 \* ProbeNoWokenRunCompletes witness a step of each kind taken by a run that
 \* holds a wake, so a model whose suspension or completion left the wake in
 \* place fails here.  A run parks on an event and later sleeps only with two
-\* hops, which SchedulerWake.cfg allows; the other scopes allow one and see
-\* the completion alone.
-\* Executable twin: the conformance case "a wake is consumed by the
-\* transition that ends the pass it was handed to", one case for each of
-\* reschedule, suspend and complete, in the suite every dialect runs.
+\* hops, which SchedulerWake.cfg allows.  The scopes with one hop see the
+\* completion alone, and SchedulerRetryInfra.cfg, with none, reaches no wake:
+\* the property is listed there and has nothing to check.
+\* Executable twin: two of the conformance cases under "a wake is consumed
+\* by the transition that ends the pass it was handed to", in the suite
+\* every dialect runs: one for the suspensions (reschedule to a later
+\* instant and to now, suspend to a later instant and with no wake time),
+\* and one for complete.
 WakeConsumedByItsPass ==
   [][ \A r \in RunIds :
         (/\ runState[r] = "running"

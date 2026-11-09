@@ -458,38 +458,78 @@ describe('TLA tool artifact', () => {
       SCOPE_LIMIT_MS,
     )
 
-    // WakeConsumedByItsPass has something to check only where a run that was woken can
-    // suspend again, which takes two hops. A scope that stopped listing the property, or
-    // fell back to one hop, would pass with a model whose suspension keeps the wake, and
-    // a probe run at other constants would go on being witnessed beside it.
-    it('the wake scope checks that a wake is consumed at two hops, and its probes run at its constants', async () => {
-      const section = (text: string, from: RegExp, to: RegExp) => {
-        const lines = text.split('\n')
-        const start = lines.findIndex((line) => from.test(line))
-        expect(start, `${from}`).toBeGreaterThanOrEqual(0)
-        const rest = lines.slice(start + 1)
-        const end = rest.findIndex((line) => to.test(line))
-        return rest
-          .slice(0, end < 0 ? rest.length : end)
-          .map((line) => line.trim())
-          .filter(Boolean)
-      }
-      const KEYWORD = /^[A-Z_]+\b/
-      const scope = await readFile(join(specs, 'SchedulerWake.cfg'), 'utf8')
-      const constants = section(scope, /^CONSTANTS$/, KEYWORD)
-      expect(section(scope, /^PROPERTY$/, /^(\\\*|[A-Z_]+\b)/)).toContain('WakeConsumedByItsPass')
-      const hops = constants.find((line) => line.startsWith('MaxHops = '))
-      expect(Number(hops?.slice('MaxHops = '.length)), hops).toBeGreaterThanOrEqual(2)
-      const probes = (await readdir(specs)).filter((file) => /^ProbeNoWokenRun.+\.cfg$/.test(file))
-      expect(probes.sort()).toEqual([
-        'ProbeNoWokenRunChains.cfg',
-        'ProbeNoWokenRunCompletes.cfg',
-        'ProbeNoWokenRunSleeps.cfg',
-      ])
+    // A property about a wake has something to check only at a scope that reaches the
+    // wake, and a probe is its witness only at that scope's constants.
+    // WakeConsumedByItsPass needs a run that was woken to suspend again, and a deferral
+    // needs a woken run to chain on, each of which takes two hops. A lost-launch reopen
+    // of a woken run needs a launch that can be lost. A scope that stopped listing its
+    // property, or fell below the constant, would pass with a model that is wrong there,
+    // and a probe run at other constants would go on being witnessed beside it.
+    const WAKE_SCOPES = [
+      {
+        scope: 'SchedulerWake.cfg',
+        properties: ['WakeConsumedByItsPass', 'WakeEventAuthority'],
+        reaches: { constant: 'MaxHops', atLeast: 2 },
+        probes: [
+          'ProbeNoWokenRunChains.cfg',
+          'ProbeNoWokenRunCompletes.cfg',
+          'ProbeNoWokenRunIsDeferred.cfg',
+          'ProbeNoWokenRunSleeps.cfg',
+        ],
+      },
+      {
+        scope: 'SchedulerCI.cfg',
+        properties: ['WakeEventAuthority'],
+        reaches: { constant: 'RelaunchCap', atLeast: 1 },
+        probes: ['ProbeNoWokenRunIsReopened.cfg'],
+      },
+    ] as const
+    // The trimmed, non-empty lines after the line `from` matches, up to the next comment
+    // or section keyword.
+    const section = (text: string, from: RegExp) => {
+      const lines = text.split('\n')
+      const start = lines.findIndex((line) => from.test(line))
+      expect(start, `${from}`).toBeGreaterThanOrEqual(0)
+      const rest = lines.slice(start + 1)
+      const end = rest.findIndex((line) => /^(\\\*|[A-Z_]+\b)/.test(line))
+      return rest
+        .slice(0, end < 0 ? rest.length : end)
+        .map((line) => line.trim())
+        .filter(Boolean)
+    }
+    const holdsItsWakeChecks = async ({
+      scope,
+      properties,
+      reaches,
+      probes,
+    }: (typeof WAKE_SCOPES)[number]) => {
+      const text = await readFile(join(specs, scope), 'utf8')
+      const constants = section(text, /^CONSTANTS$/)
+      const listed = section(text, /^PROPERTY$/)
+      for (const property of properties) expect(listed, `${scope} ${property}`).toContain(property)
+      const prefix = `${reaches.constant} = `
+      const line = constants.find((entry) => entry.startsWith(prefix))
+      expect(Number(line?.slice(prefix.length)), `${scope} ${line}`).toBeGreaterThanOrEqual(
+        reaches.atLeast,
+      )
       for (const probe of probes) {
-        const text = await readFile(join(specs, probe), 'utf8')
-        expect(section(text, /^CONSTANTS$/, KEYWORD), probe).toEqual(constants)
+        expect(section(await readFile(join(specs, probe), 'utf8'), /^CONSTANTS$/), probe).toEqual(
+          constants,
+        )
       }
+    }
+
+    it('the wake scope checks that a wake is consumed at two hops, and its probes run at its constants', async () => {
+      await holdsItsWakeChecks(WAKE_SCOPES[0])
+    })
+
+    it('a scope that can lose a launch checks that the reopen keeps the wake, and its probe runs at its constants', async () => {
+      await holdsItsWakeChecks(WAKE_SCOPES[1])
+    })
+
+    it('every probe of a woken run belongs to one of the scopes held above', async () => {
+      const probes = (await readdir(specs)).filter((file) => /^ProbeNoWokenRun.+\.cfg$/.test(file))
+      expect(probes.sort()).toEqual(WAKE_SCOPES.flatMap((entry) => [...entry.probes]).sort())
     })
   })
 

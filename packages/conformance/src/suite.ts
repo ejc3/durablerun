@@ -3644,10 +3644,10 @@ export function schedulerConformance(dialect: string, makeFixture: StoreFixtureF
       })
 
       // The twin of specs/Scheduler.tla's WakeConsumedByItsPass and of the channels its
-      // PayloadAuthority names. A claim hands a worker the wake its run holds. The
-      // transition that ends that worker's pass without failing consumes the wake, so no
-      // later claim presents it again. A launch deferral and the reopen of a lost launch end
-      // no pass, and keep it.
+      // PayloadAuthority and WakeEventAuthority name. A claim hands a worker the wake its
+      // run holds. The transition that ends that worker's pass without failing consumes
+      // the wake, so no later claim presents it again. A launch deferral and the reopen of
+      // a lost launch end no pass, and keep it.
       describe('a wake is consumed by the transition that ends the pass it was handed to', () => {
         const PAYLOAD_WAKE = { event: 'go', step: 'step', payloadJson: '{"n":1}' }
         const WAKES = {
