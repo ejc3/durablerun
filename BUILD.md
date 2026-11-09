@@ -263,7 +263,14 @@ the word, and PR5.8 adds its receipt at least 168 hours later.
 **Deferred, after the week:** A pass whose own await parked the run answers
 `lease-lost` when a later suspension of the same pass is refused, and a driver
 reads that as an infrastructure failure. The run and the task are right. Named
-change: PR5.9b, after the week: such a pass answers `suspended`.
+change: PR5.9b, after the week: such a pass answers `suspended`. PR5.9b also
+takes the three shapes that PR5.9 pins as known gaps in `wake-answer.test.ts`,
+and closes each or records why it stays. Two or more new calls made beside
+each other ahead of an await whose answer a pass stored hold the claim for one
+beat of the heartbeat. A new call ahead of that await on a pass that was
+handed no wake holds the claim for one beat. A sleep made alone while another
+flow is between calls can hand two flows that share a step name each other's
+rows.
 
 **Non-goals:** the next alpha release, which follows this milestone; a week on
 PostgreSQL or MySQL, since the deployed alpha is on libSQL; a second queue
@@ -7921,13 +7928,13 @@ these three things; nothing else in the system does I/O, time, or randomness.
     answers lease-lost for the sleep's refused suspension, and the run and the task are as the
     await parked them` pins it, and the live week's deferred paragraph names PR5.9b. Two awaits
     joined the same way answer `suspended`.
-  - Three shapes are pinned as known gaps in `wake-answer.test.ts` and are not closed here. Two
-    or more new calls made beside each other ahead of the await hold the claim for one beat of
-    the heartbeat, half of the lease, on the pass of the wake and on each later pass that makes
-    them. A new call ahead of the await on a pass that was handed no wake, such as a later
-    attempt, holds the claim for one beat. Neither waits on main. A sleep made alone while
-    another flow is between calls can hand two flows that share a step name each other's rows,
-    as it does on main.
+  - Three shapes are pinned as known gaps in `wake-answer.test.ts`. Two or more new calls made
+    beside each other ahead of the await hold the claim for one beat of the heartbeat, half of
+    the lease, on the pass of the wake and on each later pass that makes them. A new call ahead
+    of the await on a pass that was handed no wake, such as a later attempt, holds the claim for
+    one beat. Neither waits on main. A sleep made alone while another flow is between calls can
+    hand two flows that share a step name each other's rows, as it does on main. The live week's
+    deferred paragraph gives the three to PR5.9b.
   - A permanent answer of the store to the loader's two writes ends the pass `aborted` before
     the task function runs. On main the await made that write, and a task that caught the
     await's error went on. One case pins the new answer.

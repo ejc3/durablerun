@@ -72,6 +72,8 @@ Two of the 11 were caused by this branch's own fix for the lost wake, before the
 
 Inside the fold, three more defects came from its fixes and were caught before their commits. The turn owed on every pass made a replay that skips a flow between two take two beats in the start order that took one before; an existing case failed, and the same commit changed what a beat judges by. Two wider rules for finding 2 failed finding 1's new cases and an existing case, and were dropped. The stricter watch of finding 5 broke the grade of one registered mutation, which finding 11's fix repaired.
 
+Two more came from the fold's fixes and were caught after their commits, by the audit of the SDK's 157 mutations on the folded tree. It graded two of the fold's eight new mutations as a wrong path. Each one's registered case failed under the mutation with a second message that did not carry the marker, from a soft assertion after the marked one. Commit `e53d6d3` makes each marked assertion end its case. It is the class of finding 11's row in the audit above, met again inside the same fold. Only the audit grades a case by its messages, and it ran after the commits. BUILD.md's entry for this pull request also held the three known gaps in words that the lint of deferrals refuses under an entry that is done. The checks the fold ran before each commit do not hold that lint, and the whole gate, which does, refused the head. The gaps are now PR5.9b's, as the list below says.
+
 The fix of finding 2 is a rule by shape, and it leaves two shapes of the finding as they were: the two "known gap" cases in the audit above. The fold's fixes of findings 1 and 2 were re-tested, and their author alone had read them when this was written. One narrow review of those two fixes is planned after this fold.
 
 ## Evidence
@@ -111,7 +113,7 @@ Built in this PR:
 Deferred (recorded in BUILD.md):
 
 - PR5.9b: the first pass of an await beside a sleep answers `lease-lost` for the sleep's refused suspension, and a driver reads that as an infrastructure failure. The run and the task are right, and no task of the week's workload joins an await with another suspension. BUILD.md names the change under "Deferred, after the week": such a pass answers `suspended`. A case pins what the engine does today.
-- The three known gaps: a sleep made alone beside a flow between calls, two new calls beside each other ahead of the await, and a new call on an attempt that is handed no wake. BUILD.md's entry for this pull request records each, and a case pins each. No change is named for them yet. The candidates that were run were refused by finding 1's cases or by an existing case, the others change what is stored, and the choice is the maintainer's.
+- PR5.9b also takes the three known gaps: a sleep made alone beside a flow between calls, two new calls beside each other ahead of the await, and a new call on an attempt that is handed no wake. BUILD.md names them in the same paragraph, and a case pins each. The candidates that were run were refused by finding 1's cases or by an existing case, the others change what is stored, and which fix to take is the maintainer's choice.
 
 ## What this round still would not catch
 
