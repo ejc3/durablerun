@@ -847,6 +847,124 @@ describe('explain on libSQL', () => {
     }
   })
 
+  it('a task that waits for a member of a ring no clock ends is waiting until its own timeout or its own deadline, when the engine moves it, and the ring is still named stuck', async () => {
+    type SpawnOptions = Parameters<CliDb['store']['spawn']>[3]
+    /**
+     * A task parked on a second task, under a timeout or with none, where the second is
+     * parked on its own completion with no timeout: a ring of one that no clock ends, and
+     * a task outside it.
+     */
+    const outsideARing = async (
+      db: CliDb,
+      timeoutSeconds: number | null,
+      options: SpawnOptions,
+    ) => {
+      const outer = await db.store.spawn(QUEUE, 'job', '{}', options)
+      const outerRun = await claimActivated(db, 'w-outer', outer.taskId)
+      const member = await db.store.spawn(QUEUE, 'job', '{}')
+      await db.store.awaitTaskDone(
+        QUEUE,
+        outer.taskId,
+        outerRun.runId,
+        outerRun.claimToken,
+        'await-member',
+        member.taskId,
+        timeoutSeconds,
+      )
+      const memberRun = await claimActivated(db, 'w-member', member.taskId)
+      await db.store.awaitTaskDone(
+        QUEUE,
+        member.taskId,
+        memberRun.runId,
+        memberRun.claimToken,
+        'await-self',
+        member.taskId,
+        null,
+      )
+      return { outer: outer.taskId, member: member.taskId }
+    }
+    /** What the engine moves at an instant: what the sweep cancels and what a claim takes. */
+    const movedAt = async (db: CliDb, ms: number) => {
+      await db.admin.setFakeNowEpochMs(ms)
+      const swept = await db.store.sweep(QUEUE, 10)
+      const claimed = await db.store.claim(QUEUE, `w-${ms}`, { leaseSeconds: 60, limit: 10 })
+      return {
+        cancelled: swept.map((one) => [one.kind, one.taskId]),
+        claimed: claimed.map((run) => run.taskId),
+      }
+    }
+    const at = NOW_MS + 60_000
+    const clocks = {
+      'a timeout on its await': {
+        timeoutSeconds: 60,
+        options: {},
+        moves: (outer: string) => ({ cancelled: [], claimed: [outer] }),
+      },
+      'a cancellation deadline': {
+        timeoutSeconds: null,
+        options: { cancellation: { maxDurationSeconds: 60 } },
+        moves: (outer: string) => ({ cancelled: [['cancelled', outer]], claimed: [] }),
+      },
+    }
+    for (const [clock, { timeoutSeconds, options, moves }] of Object.entries(clocks)) {
+      const db = await openCliDb('libsql', 'explain-outside-a-ring')
+      try {
+        const { outer, member } = await outsideARing(db, timeoutSeconds, options)
+        const answer = await explain(db, outer)
+        // The ring is the member alone, and the clock of the task outside it is not the
+        // ring's: nothing ends the ring, and the member is stuck.
+        expect(
+          {
+            clock,
+            awaits: [answer.awaits?.verdict, answer.awaits?.facts.ringEndedBy],
+            deepest: answer.deepest,
+            next: answer.next?.argv.slice(0, 2),
+          },
+          'mutation-verdict:behavior:cli-explain-a-ring-is-the-path-from-its-child-on',
+        ).toEqual({
+          clock,
+          awaits: ['stuck', 'nothing'],
+          deepest: { taskId: member, cause: 'awaiting-a-child', verdict: 'stuck' },
+          next: ['inspect', member],
+        })
+        // The task outside the ring has a clock of its own, so a move comes to it.
+        expect(
+          {
+            clock,
+            cause: answer.cause,
+            verdict: answer.verdict,
+            nextTransitionAtMs: answer.nextTransitionAtMs,
+          },
+          'mutation-verdict:behavior:cli-explain-a-task-with-a-clock-is-not-stuck-by-its-child',
+        ).toEqual({
+          clock,
+          cause: 'awaiting-a-child',
+          verdict: 'waiting',
+          nextTransitionAtMs: at,
+        })
+        // One millisecond before that instant the engine moves nothing, and at it the
+        // engine moves the task outside the ring and never the member.
+        expect({
+          clock,
+          early: await movedAt(db, at - 1),
+          onTime: await movedAt(db, at),
+        }).toEqual({
+          clock,
+          early: { cancelled: [], claimed: [] },
+          onTime: moves(outer),
+        })
+        const left = await explain(db, member)
+        expect({ clock, verdict: left.verdict, ringEndedBy: left.facts.ringEndedBy }).toEqual({
+          clock,
+          verdict: 'stuck',
+          ringEndedBy: 'nothing',
+        })
+      } finally {
+        await db.close()
+      }
+    }
+  }, 60_000)
+
   it('every suggestion emitted parses, holds no --yes and never names emit', async () => {
     const emitted: string[][] = []
     for (const seed of EXPLAIN_SEEDS) {
