@@ -1235,6 +1235,42 @@ describe('the watch on every store a test of the SDK builds', () => {
     ])
   })
 
+  it('fails a pass that stores the answer of its wake with no marker before it, and one that stores the marker under another number than the next', async () => {
+    const stores = async (seed: string, recorded: string[], writes: [string, string][]) => {
+      const f = await watched(seed)
+      try {
+        const run = await f.handedATimeout()
+        for (const name of recorded) await f.holds(run, name)
+        await f.store.getCheckpoints(Q, run.taskId, run.attempt)
+        for (const [name, state] of writes) {
+          await f.store.setCheckpoint(Q, run.taskId, run.runId, run.claimToken, name, state, 60)
+        }
+        await f.store.complete(Q, run.runId, run.claimToken, '"done"')
+        return f.violations
+      } finally {
+        f.raw.close()
+      }
+    }
+    const MARKER = '"$await:go"'
+    const ANSWER: [string, string] = ['$await:go', STORED_TIMEOUT]
+    expect
+      .soft(await stores('watch no marker', [], [ANSWER]), 'no marker')
+      .toEqual([
+        "the pass that was handed a wake for '$await:go' stored its answer with no marker before it",
+      ])
+    expect
+      .soft(
+        await stores('watch marker 1 of 3', ['$order:2'], [['$order:1', MARKER], ANSWER]),
+        'another number',
+      )
+      .toEqual([
+        "the pass that was handed a wake for '$await:go' stored its marker under $order:1, and the next number is 3",
+      ])
+    expect
+      .soft(await stores('watch marker 3 of 3', ['$order:2'], [['$order:3', MARKER], ANSWER]))
+      .toEqual([])
+  })
+
   it('passes a pass of a task that is rolling back, and a pass whose checkpoints hold the answer', async () => {
     for (const held of [SAGA_PHASE_CHECKPOINT, '$await:go']) {
       const f = await watched(`watch excused ${held}`)
