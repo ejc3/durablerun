@@ -6547,11 +6547,13 @@ these three things; nothing else in the system does I/O, time, or randomness.
     database that opens has one in its URL, so a print of the store URL on a path that runs
     only after a store opens passes every case. Trigger: a command that prints anything
     taken from the store URL after the store opens, or a test server that takes a password.
-  - Option for the authority refusal, not built, with its trigger: model each store client's
-    own URL parser. The refusal models the WHATWG parser the three drivers use, and a client
-    that split the user name from the host at the first `@` would read a host the check does
-    not. Trigger: a store whose client parses a URL by another rule, or a driver release
-    that changes its parser.
+  - Option for the authority refusal, with its trigger, taken by PR5.5c: model each store
+    client's own URL parser. The refusal modelled the WHATWG parser, and no driver reads a
+    URL by that parser alone: PostgreSQL's takes a host and a port from the query, MySQL's
+    a socket path, and libSQL's client reads the authority with an expression of its own.
+    Trigger: a store whose client parses a URL by another rule, or a driver release
+    that changes its parser. The first was met when this was written. PR5.5c deleted the
+    refusal: each store package reads its URL once and hands its driver the reading.
   - Option for the import boundary, not built, with its trigger: resolve a computed
     specifier. The resolver reads the specifiers TypeScript's scanner finds, so an
     `import(name)` whose `name` is a variable yields none, and biome's rule does not see it
