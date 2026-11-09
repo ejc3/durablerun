@@ -7896,7 +7896,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
     drop `--reveal` with every test of the CLI passing. Trigger: a change to that catch,
     or a command that gains a catch of its own.
   - Option, not built: a route for a private CA and for the driver members the closed
-    sets refuse (PostgreSQL and MySQL), after the week.
+    sets refuse (PostgreSQL and MySQL), after the week. When it is built it decides
+    whether a TLS setting stated in both places is refused, as a token stated in both
+    places is.
   - Option for the list of what changes for a caller, not built, with its trigger: a run
     of the sweep's URLs at the merge base and at the head that prints every URL one takes
     and the other refuses, and every URL they dial differently. The list in a pull

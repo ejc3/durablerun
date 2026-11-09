@@ -5775,7 +5775,12 @@ would send. So an `@` outside the user name and password is written `%40`.
 No member of any dialect's set names a CA file, and none hands the driver a field
 outside its set. A program that calls a store package states `ssl`, or any other field
 of the driver, beside the URL in the configuration it hands the executor's `open`, where
-it stands over the reading. The CLI opens a store from its URL alone and has no such
+it stands over the reading. A stated `ssl` replaces the URL's TLS setting whole and is
+not merged with it. For MySQL, an `ssl` object checks the certificate's chain unless it
+writes `rejectUnauthorized: false`, and checks the server's name only when the object
+itself writes `verifyIdentity: true`, whatever `ssl-mode` the URL writes. For PostgreSQL,
+an `ssl` object checks the chain and the name unless it writes
+`rejectUnauthorized: false`. The CLI opens a store from its URL alone and has no such
 route. So the CLI cannot open, with certificate checks on, a server whose certificate
 is signed by a private CA.
 

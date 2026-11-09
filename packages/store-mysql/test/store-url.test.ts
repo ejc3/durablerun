@@ -260,4 +260,15 @@ describe('the MySQL reading of a store URL', () => {
       enableKeepAlive: false,
     })
   })
+
+  it('hands the driver a stated ssl object whole, with nothing of the TLS setting the URL writes', () => {
+    const uri = 'mysql://root:secret@db.example.io/app?ssl-mode=VERIFY_IDENTITY'
+    expect(mysqlPoolOptions(uri).ssl).toStrictEqual({
+      rejectUnauthorized: true,
+      verifyIdentity: true,
+    })
+    // A stated ssl replaces the URL's TLS setting and is not merged with it. The driver checks
+    // the chain for the object below and not the server's name, though the URL asks for both.
+    expect(mysqlPoolOptions({ uri, ssl: { ca: 'PEM' } }).ssl).toStrictEqual({ ca: 'PEM' })
+  })
 })

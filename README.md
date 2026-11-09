@@ -159,7 +159,8 @@ matched in the other case. No member names a CA file or a TLS profile, and the
 CLI opens a store from its URL alone. So the CLI cannot open, with certificate
 checks on, a server whose certificate is signed by a private CA. A program that
 calls a store package states `ssl`, or any other field of the driver, beside
-the URL in the configuration it hands the executor's `open`. A URL with
+the URL in the configuration it hands the executor's `open`. A stated `ssl`
+replaces the URL's TLS setting whole and is not merged with it. A URL with
 anything else in it is refused with exit 2, by a message that prints nothing of
 the URL. DESIGN.md section 3.11 lists what each member means.
 

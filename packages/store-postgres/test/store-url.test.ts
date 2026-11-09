@@ -311,4 +311,16 @@ describe('the PostgreSQL reading of a store URL', () => {
       keepAlive: false,
     })
   })
+
+  it('hands the driver a stated ssl object whole, with nothing of the TLS setting the URL writes', () => {
+    // A stated ssl replaces the URL's TLS setting and is not merged with it. The driver checks
+    // the chain and the name for the object below, whichever sslmode the URL writes.
+    for (const mode of ['no-verify', 'verify-full']) {
+      const url = `postgres://me:secret@db.example.io/app?sslmode=${mode}`
+      expect({
+        mode,
+        ssl: postgresPoolConfig({ connectionString: url, ssl: { ca: 'PEM' } }).ssl,
+      }).toStrictEqual({ mode, ssl: { ca: 'PEM' } })
+    }
+  })
 })
