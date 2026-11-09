@@ -293,6 +293,17 @@ function childTaskOf(value: unknown): ChildTask {
   throw new FatalTaskError('a child task is what ctx.spawn returned: { taskId, queue }')
 }
 
+declare const loadedBrand: unique symbol
+
+/**
+ * The checkpoints `replayCheckpoints` loaded for a run. A context is made of these and of
+ * nothing else, so no pass replays from checkpoints that were read without its wake's answer.
+ */
+export type ReplayCheckpoints = readonly Checkpoint[] & { readonly [loadedBrand]: true }
+
+/** The run each loaded list was loaded for. A cast does not put a list here. */
+const loadedFor = new WeakMap<object, WorkerClaimedRun>()
+
 /**
  * The checkpoints a pass replays from, read with the answer of the wake its claim was handed
  * stored among them (DESIGN.md §3.2). A wake is handed to one pass: the store clears it when
@@ -313,15 +324,28 @@ export async function replayCheckpoints(
   store: SchedulerStore,
   queue: string,
   run: WorkerClaimedRun,
-): Promise<Checkpoint[]> {
+): Promise<ReplayCheckpoints> {
   const checkpoints = await store.getCheckpoints(queue, run.taskId, run.attempt)
+  await storeWakeAnswer(store, queue, run, checkpoints)
+  loadedFor.set(checkpoints, run)
+  // The one place the type is made: the list is in `loadedFor`, which is what the type says.
+  return checkpoints as unknown as ReplayCheckpoints
+}
+
+/** Store the answer of the wake `run` was handed, when it has one and owes it, and add it to `checkpoints`. */
+async function storeWakeAnswer(
+  store: SchedulerStore,
+  queue: string,
+  run: WorkerClaimedRun,
+  checkpoints: Checkpoint[],
+): Promise<void> {
   const wake = run.wake
-  if (wake === undefined) return checkpoints
+  if (wake === undefined) return
   // The highest number any name carries, whatever it holds, so the marker replaces no row.
   let highest = 0
   for (let at = 0; at < checkpoints.length; at++) {
     const name = checkpoints[at]?.checkpointName
-    if (name === wake.step || name === SAGA_PHASE_CHECKPOINT) return checkpoints
+    if (name === wake.step || name === SAGA_PHASE_CHECKPOINT) return
     const seq = name === undefined ? undefined : orderNumberOf(name)
     if (seq !== undefined && seq > highest) highest = seq
   }
@@ -345,7 +369,6 @@ export async function replayCheckpoints(
   }
   await put(`${ORDER_PREFIX}${highest + 1}`, ORDER_MARKER_LABEL, wake.step)
   await put(wake.step, EVENT_MEMO_LABEL, memoOfWake(wake))
-  return checkpoints
 }
 
 /** The reason the pass's heartbeat pump saw a refused beat, unset while every beat is held. */
@@ -394,11 +417,16 @@ export class ReplayContext implements TaskContext {
     store: SchedulerStore,
     queue: string,
     run: WorkerClaimedRun,
-    checkpoints: Checkpoint[],
+    checkpoints: ReplayCheckpoints,
     leaseEnd: LeaseEndLatch = { reason: undefined },
     controls: TaskControlIssuer = createTaskControlScope().issuer,
     attempt: number = run.attempt - run.infraRetries,
   ) {
+    if (loadedFor.get(checkpoints) !== run) {
+      throw new TypeError(
+        'a pass replays from the checkpoints replayCheckpoints loaded for its run',
+      )
+    }
     this.#store = store
     this.#queue = queue
     this.#run = run
