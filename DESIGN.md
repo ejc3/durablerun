@@ -717,7 +717,9 @@ One invocation executes one claimed run to its next suspension point:
   a path that named another file in between leaves it no file it can be sure of.
   A client handed to the constructor is fixed the same way, at construction,
   from the URL it was created with, the constructor's optional third argument,
-  and a file-backed executor made without that URL never reconnects. The scheme
+  and a file-backed executor made without that URL never reconnects. A URL the
+  one reading refuses (§3.11) is refused by the constructor too, with the
+  `TypeError` the opener throws, and fixes no file silently. The scheme
   is read case-insensitively, as the client reads it, and an empty path, which
   SQLite makes a private database of its one connection, and a `file::memory:`
   path are treated as `:memory:` is: never reconnected. Before a reconnect the
