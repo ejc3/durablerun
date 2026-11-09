@@ -1,4 +1,9 @@
-import { type EventWake, SAGA_PHASE_CHECKPOINT, type SchedulerStore } from '@durablerun/core'
+import {
+  type EventWake,
+  SAGA_PHASE_CHECKPOINT,
+  type SchedulerStore,
+  type StoreAdmin,
+} from '@durablerun/core'
 import { FakeClock, Rng, seededIdSource, withStoreOverrides } from '@durablerun/harness'
 import { LibsqlSchedulerStore } from '@durablerun/store-libsql'
 import { openTestDb } from '@durablerun/store-libsql/testing'
@@ -24,9 +29,11 @@ interface OwedAnswer {
   readonly memo: unknown
 }
 
-/** What an await memoizes for a wake: the payload, or that it timed out. */
+/** What an await memoizes for a wake: the payload, when the wake has one of its own, or that it timed out. */
 function memoOf(wake: EventWake): unknown {
-  return 'payloadJson' in wake ? { payloadJson: wake.payloadJson } : { timedOut: true }
+  return Object.hasOwn(wake, 'payloadJson')
+    ? { payloadJson: (wake as { payloadJson: unknown }).payloadJson }
+    : { timedOut: true }
 }
 
 /** The claim token a store call was made under, when it is one of `tokens`. */
@@ -87,11 +94,13 @@ export function watchingWakes<S extends SchedulerStore>(
       }),
     getCheckpoints: (args, call) =>
       observed(call() as ReturnType<SchedulerStore['getCheckpoints']>, (checkpoints) => {
+        if (owed.size === 0) return
+        const names = new Set(checkpoints.map((checkpoint) => checkpoint.checkpointName))
         for (const [token, wake] of owed) {
           if (wake.taskId !== args[1]) continue
-          const names = checkpoints.map((checkpoint) => checkpoint.checkpointName)
-          if (names.includes(wake.step)) answered.add(answer(wake.taskId, wake.step))
-          if (names.includes(wake.step) || names.includes(SAGA_PHASE_CHECKPOINT)) owed.delete(token)
+          const stored = names.has(wake.step)
+          if (stored) answered.add(answer(wake.taskId, wake.step))
+          if (stored || names.has(SAGA_PHASE_CHECKPOINT)) owed.delete(token)
         }
       }),
   }
@@ -156,10 +165,8 @@ export function watchedStore<S extends SchedulerStore>(inner: S): S {
   return store
 }
 
-export async function fx(seed: string) {
-  const { raw, admin } = await openTestDb()
-  const ids = seededIdSource(new Rng(seed))
-  const store = watchedStore(new LibsqlSchedulerStore(raw, ids))
+/** A fake clock and the database time of a store, which `advance` moves together. */
+export async function fakeClockOver(admin: Pick<StoreAdmin, 'setFakeNowEpochMs'>) {
   const clock = new FakeClock()
   await admin.setFakeNowEpochMs(clock.now)
   const advance = async (ms: number) => {
@@ -167,6 +174,14 @@ export async function fx(seed: string) {
     await admin.setFakeNowEpochMs(clock.now)
     clock.fire()
   }
+  return { clock, advance }
+}
+
+export async function fx(seed: string) {
+  const { raw, admin } = await openTestDb()
+  const ids = seededIdSource(new Rng(seed))
+  const store = watchedStore(new LibsqlSchedulerStore(raw, ids))
+  const { clock, advance } = await fakeClockOver(admin)
   return { raw, admin, ids, store, clock, advance, close: () => raw.close() }
 }
 

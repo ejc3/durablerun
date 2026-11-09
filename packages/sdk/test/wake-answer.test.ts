@@ -5,8 +5,9 @@ import {
   SAGA_PHASE_CHECKPOINT,
   type SchedulerStore,
   type SpawnOptions,
+  isLiveState,
 } from '@durablerun/core'
-import { FakeClock, Rng, seededIdSource } from '@durablerun/harness'
+import { type FakeClock, Rng, seededIdSource } from '@durablerun/harness'
 import { LibsqlSchedulerStore } from '@durablerun/store-libsql'
 import { openTestDb } from '@durablerun/store-libsql/testing'
 import { describe, expect, it } from 'vitest'
@@ -21,7 +22,14 @@ import {
   replayCheckpoints,
   runClaimedRun,
 } from '../src/index.js'
-import { Q, invocationOf, registry, watchedStore, watchingWakes } from './worker-harness.js'
+import {
+  Q,
+  fakeClockOver,
+  invocationOf,
+  registry,
+  watchedStore,
+  watchingWakes,
+} from './worker-harness.js'
 
 /** One store under the SDK, on any dialect, watched for what a pass owes its wake. */
 interface Fixture {
@@ -33,16 +41,9 @@ interface Fixture {
 
 async function open(makeFixture: StoreFixtureFactory, seed: string): Promise<Fixture> {
   const fixture = await makeFixture(seed)
-  const clock = new FakeClock()
-  await fixture.admin.setFakeNowEpochMs(clock.now)
   return {
     store: watchedStore(fixture.store),
-    clock,
-    advance: async (ms) => {
-      clock.advance(ms)
-      await fixture.admin.setFakeNowEpochMs(clock.now)
-      clock.fire()
-    },
+    ...(await fakeClockOver(fixture.admin)),
     close: () => fixture.close(),
   }
 }
@@ -98,8 +99,6 @@ interface DriveOptions {
   readonly parkTurns?: number
 }
 
-const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
-
 /** A promise and the function that settles it. */
 function gate(): { readonly opened: Promise<void>; open(): void } {
   let open = (): void => {}
@@ -146,12 +145,12 @@ function storeOfAPass(
       return inTurn(call)
     },
     setCheckpoint: async (call) => {
-      if (options.overANetwork) await turn()
+      if (options.overANetwork) await f.clock.yieldTurn()
       return inTurn(call)
     },
     suspendRun: async (call) => {
       if (first === 'the await registers first') await registered.opened
-      for (let turns = options.parkTurns ?? 0; turns > 0; turns--) await turn()
+      for (let turns = options.parkTurns ?? 0; turns > 0; turns--) await f.clock.yieldTurn()
       return inTurn(call).finally(suspended.open)
     },
   }
@@ -199,7 +198,7 @@ async function drive(f: Fixture, main: TaskHandler, options: DriveOptions = {}):
   let atSeconds = 0
   for (;;) {
     const done = await f.store.getTaskResult(Q, spawned.taskId)
-    if (done?.state !== 'pending' && done?.state !== 'running' && done?.state !== 'sleeping') {
+    if (!isLiveState(done?.state)) {
       return {
         passes,
         state: done?.state,

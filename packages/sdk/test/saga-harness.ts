@@ -1,11 +1,11 @@
 import type { SchedulerStore, SqlExecutor, StoreAdmin } from '@durablerun/core'
-import { FakeClock, Rng, seededIdSource } from '@durablerun/harness'
+import { type FakeClock, Rng, seededIdSource } from '@durablerun/harness'
 import { LibsqlSchedulerStore } from '@durablerun/store-libsql'
 import { openTestDb } from '@durablerun/store-libsql/testing'
 import { PostgresSchedulerStore } from '@durablerun/store-postgres'
 import { openPostgresTestDb } from '@durablerun/store-postgres/testing'
 import { type TaskRegistry, type WorkerOutcome, runClaimedRun } from '../src/index.js'
-import { Q, invocationOf, watchedStore } from './worker-harness.js'
+import { Q, fakeClockOver, invocationOf, watchedStore } from './worker-harness.js'
 
 /** One store under the SDK, on any dialect. The SDK's behaviour must not depend on which. */
 export interface SagaFixture {
@@ -23,14 +23,7 @@ async function fixtureOver(
   store: SchedulerStore,
   close: () => Promise<void>,
 ): Promise<SagaFixture> {
-  const clock = new FakeClock()
-  await admin.setFakeNowEpochMs(clock.now)
-  const advance = async (ms: number) => {
-    clock.advance(ms)
-    await admin.setFakeNowEpochMs(clock.now)
-    clock.fire()
-  }
-  return { raw, admin, store, clock, advance, close }
+  return { raw, admin, store, ...(await fakeClockOver(admin)), close }
 }
 
 /** Every dialect the SDK's saga cases run on. A dialect added here runs all of them. */
