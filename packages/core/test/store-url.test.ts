@@ -285,4 +285,48 @@ describe('the fields a configuration states beside a URL', () => {
       user: 'me',
     })
   })
+
+  it('keeps what the URL says when a field it holds is stated with a falsy value', () => {
+    // An empty string, null, zero, false and NaN say nothing of a field the URL wrote. Laid over
+    // the reading, each would send the driver to its own default for that field.
+    const stated: readonly Record<string, unknown>[] = [
+      { host: '' },
+      { host: null },
+      { port: 0 },
+      { port: Number.NaN },
+      { user: '' },
+      { tls: false },
+      { tls: null },
+      { host: '', port: 0, tls: false, user: '' },
+    ]
+    expect(
+      stated.map((fields) => ({
+        fields,
+        handed: statedOverUrl<Record<string, unknown>>(read, fields),
+      })),
+    ).toEqual(stated.map((fields) => ({ fields, handed: read })))
+  })
+
+  it('hands on a falsy value of a field the URL does not write, and a truthy value over the URL', () => {
+    // Where the reading holds nothing for a field, the caller's statement is all there is.
+    expect(
+      statedOverUrl<Record<string, unknown>>(read, {
+        max: 0,
+        keepAlive: false,
+        label: '',
+        schema: null,
+      }),
+    ).toEqual({ ...read, max: 0, keepAlive: false, label: '', schema: null })
+    // A URL that writes no TLS mode: tls stated as false reaches the driver.
+    const bare = { host: 'db.example.io', port: 5433 }
+    expect(statedOverUrl<Record<string, unknown>>(bare, { tls: false })).toEqual({
+      ...bare,
+      tls: false,
+    })
+    expect(statedOverUrl(read, { host: 'other.example.io', port: 6000 })).toEqual({
+      ...read,
+      host: 'other.example.io',
+      port: 6000,
+    })
+  })
 })

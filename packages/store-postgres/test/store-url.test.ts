@@ -259,4 +259,52 @@ describe('the PostgreSQL reading of a store URL', () => {
       ),
     )
   })
+
+  it('keeps the host, the port, the credentials, the TLS setting and the options the URL writes when each is stated with a falsy value', () => {
+    const url =
+      'postgres://me:secret@db.example.io:5433/app?sslmode=verify-full&options=-c%20search_path%3Dapp'
+    const read = {
+      host: 'db.example.io',
+      port: 5433,
+      user: 'me',
+      password: 'secret',
+      database: 'app',
+      ssl: true,
+      options: '-c search_path=app',
+    }
+    expect(postgresPoolConfig(url)).toEqual(read)
+    const stated: readonly Record<string, unknown>[] = [
+      { host: '' },
+      { host: null },
+      { port: 0 },
+      { user: '' },
+      { password: '' },
+      { database: '' },
+      { ssl: false },
+      { ssl: null },
+      { options: '' },
+    ]
+    expect(
+      stated.map((fields) => ({
+        fields,
+        handed: postgresPoolConfig({ connectionString: url, ...fields }),
+      })),
+    ).toEqual(stated.map((fields) => ({ fields, handed: read })))
+  })
+
+  it('hands on ssl stated as false beside a URL that writes no TLS mode, and a falsy value of a field no URL gives', () => {
+    const bare = 'postgres://me:secret@db.example.io:5433/app'
+    expect(
+      postgresPoolConfig({ connectionString: bare, ssl: false, max: 0, keepAlive: false }),
+    ).toEqual({
+      host: 'db.example.io',
+      port: 5433,
+      user: 'me',
+      password: 'secret',
+      database: 'app',
+      ssl: false,
+      max: 0,
+      keepAlive: false,
+    })
+  })
 })

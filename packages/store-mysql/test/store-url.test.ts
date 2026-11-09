@@ -219,4 +219,45 @@ describe('the MySQL reading of a store URL', () => {
       new TypeError('the store URL must start with mysql:// and then name a host'),
     )
   })
+
+  it('keeps the host, the port, the credentials and the TLS setting the URL writes when each is stated with a falsy value', () => {
+    const uri = 'mysql://root:secret@db.example.io:3307/app?ssl-mode=VERIFY_CA'
+    const read = {
+      host: 'db.example.io',
+      port: 3307,
+      user: 'root',
+      password: 'secret',
+      database: 'app',
+      ssl: { rejectUnauthorized: true },
+    }
+    expect(mysqlPoolOptions(uri)).toEqual(read)
+    const stated: readonly Record<string, unknown>[] = [
+      { host: '' },
+      { host: null },
+      { port: 0 },
+      { user: '' },
+      { password: '' },
+      { database: '' },
+      { ssl: false },
+      { ssl: null },
+    ]
+    expect(
+      stated.map((fields) => ({ fields, handed: mysqlPoolOptions({ uri, ...fields }) })),
+    ).toEqual(stated.map((fields) => ({ fields, handed: read })))
+  })
+
+  it('hands on ssl stated as false beside a URL that writes no TLS mode, and a falsy value of a field no URL gives', () => {
+    const bare = 'mysql://root:secret@db.example.io:3307/app'
+    const stated = { uri: bare, ssl: false, connectionLimit: 0, enableKeepAlive: false }
+    expect(mysqlPoolOptions(stated as unknown as PoolOptions)).toEqual({
+      host: 'db.example.io',
+      port: 3307,
+      user: 'root',
+      password: 'secret',
+      database: 'app',
+      ssl: false,
+      connectionLimit: 0,
+      enableKeepAlive: false,
+    })
+  })
 })
