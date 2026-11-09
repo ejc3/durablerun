@@ -1171,8 +1171,16 @@ One invocation executes one claimed run to its next suspension point:
       answer of the store repeats on every retry and an aborted pass spends no
       attempt, so it is not an error of this kind: it reaches the task and is
       handled as it was before markers, and a task that catches it completes with
-      what it made of it. An error raised at the top of a durable operation for a
-      lease that the heartbeat found ended is not a store call's, and that run is
+      what it made of it. The answer of a wake is the exception. The loader
+      stores its marker and then the answer before the task function runs, so a
+      permanent answer of the store to either of those two writes reaches no
+      code of the task. The pass ends `aborted` as it does for an outage, the
+      run keeps its wake, and every later pass meets the same answer, until the
+      infrastructure retries are spent and the task ends
+      `$InfraRetriesExhausted`. Before the loader stored the answer, the await
+      made that write, and a task that caught the error completed with what it
+      made of it. An error raised at the top of a durable operation for a lease
+      that the heartbeat found ended is not a store call's, and that run is
       refused at `complete` by its fences.
     - **Compatibility.** The markers are ordinary checkpoints under names no
       task name can take, and the store, its port and its schema do not change.

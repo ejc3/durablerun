@@ -518,6 +518,10 @@ export class ReplayContext implements TaskContext {
     } catch (error) {
       // Only what a retry can fix ends the pass: an outage, a lost lease, a cancelled run. A
       // permanent answer of the store repeats on every retry, so it reaches the task as it did.
+      // The answer of a wake is the exception, and no call of this context makes it: the
+      // loader stores it before the task function runs, so a permanent answer to either of
+      // its two writes ends the pass as an outage does, and where it repeats the task ends
+      // on its infrastructure retries (DESIGN.md §3.2).
       const control = trustedStoreControl(error)
       if (control !== undefined && control.kind !== 'store-permanent') {
         this.#order.end(error as object)

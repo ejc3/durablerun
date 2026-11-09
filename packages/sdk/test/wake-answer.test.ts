@@ -2,12 +2,13 @@ import { readFileSync, readdirSync } from 'node:fs'
 import {
   EventTimeoutError,
   type EventWake,
+  PermanentStoreError,
   SAGA_PHASE_CHECKPOINT,
   type SchedulerStore,
   type SpawnOptions,
   isLiveState,
 } from '@durablerun/core'
-import { type FakeClock, Rng, seededIdSource } from '@durablerun/harness'
+import { FakeClock, Rng, seededIdSource } from '@durablerun/harness'
 import { LibsqlSchedulerStore } from '@durablerun/store-libsql'
 import { openTestDb } from '@durablerun/store-libsql/testing'
 import { describe, expect, it } from 'vitest'
@@ -1491,6 +1492,89 @@ describe('a context is made only of the checkpoints that were loaded with the an
         [loading, calls],
         'mutation-verdict:behavior:a-rollback-pass-stores-nothing-for-its-wake',
       ).toEqual(['loaded', ['getCheckpoints']])
+    } finally {
+      f.raw.close()
+    }
+  })
+
+  // The answer of a wake is stored before the task function runs, so a permanent error of the
+  // store at either write is not one the task can catch: it ends the pass as an outage does.
+  it('ends the pass aborted where the store answers a permanent error to the marker of the answer or to the answer: the task function does not run, and the next pass is handed the wake again', async () => {
+    for (const refused of ['$order:1', '$await:go']) {
+      const f = await watched(`context permanent answer ${refused}`)
+      try {
+        // The worker activates the claim it is given, so these claims are left as claimed.
+        const due = async (token: string) =>
+          (await f.store.claim(Q, token, { leaseSeconds: 60, limit: 1 }))[0]
+        await f.store.spawn(Q, 'job', '{}')
+        const first = await f.claimed('w1')
+        await f.store.getCheckpoints(Q, first.taskId, first.attempt)
+        const parked = [
+          Q,
+          first.taskId,
+          first.runId,
+          first.claimToken,
+          '$await:go',
+          'go',
+          30,
+        ] as const
+        await f.store.awaitEvent(...parked)
+        await f.admin.setFakeNowEpochMs(1_030_000)
+        const run = await due('w2')
+        if (run === undefined) throw new Error('nothing is due')
+        const store = new Proxy(f.store, {
+          get(target, prop, receiver) {
+            const value = Reflect.get(target, prop, receiver)
+            if (typeof value !== 'function') return value
+            return (...args: unknown[]) =>
+              prop === 'setCheckpoint' && args[4] === refused
+                ? Promise.reject(new PermanentStoreError('injected permanent answer'))
+                : (value as AnyCall).apply(target, args)
+          },
+        })
+        let ran = 0
+        const reg = registry({
+          job: async (ctx) => {
+            ran++
+            // A task that catches every error of its await, as it could before the answer
+            // was stored ahead of it.
+            return await answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))
+          },
+        })
+        const clock = new FakeClock()
+        const outcome = await runClaimedRun({ store, clock, registry: reg }, invocationOf(run))
+        expect.soft([refused, outcome.kind, ran]).toEqual([refused, 'aborted', 0])
+        // The lease recovers the run, and its next claim is handed the same wake.
+        await f.admin.setFakeNowEpochMs(1_091_000)
+        await f.store.sweep(Q, 10)
+        await f.admin.setFakeNowEpochMs(1_101_000)
+        const next = await due('w3')
+        if (next === undefined) throw new Error('nothing is due')
+        expect.soft(next.wake).toEqual(TIMED_OUT)
+        const then = await runClaimedRun(
+          { store: f.store, clock, registry: reg },
+          invocationOf(next),
+        )
+        expect.soft([then.kind, ran]).toEqual(['completed', 1])
+        expect
+          .soft((await f.store.getTaskResult(Q, run.taskId))?.completedPayloadJson)
+          .toBe('"timeout"')
+        expect.soft(f.violations).toEqual([])
+      } finally {
+        f.raw.close()
+      }
+    }
+  })
+
+  // A context made by hand has no turn bound and no beat: only the worker binds them.
+  it('a context made by hand from a loaded list, with no turn bound and no beat, hands over a result made before the await and then the answer of the wake', async () => {
+    const f = await watched('context by hand')
+    try {
+      const run = await f.handedATimeout()
+      const ctx = new ReplayContext(f.store, Q, run, await replayCheckpoints(f.store, Q, run))
+      expect(await ctx.step('before', () => 'made')).toBe('made')
+      expect(await answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))).toBe('timeout')
+      expect(f.violations).toEqual([])
     } finally {
       f.raw.close()
     }
