@@ -9,6 +9,7 @@ import {
 import { describe, expect, it } from 'vitest'
 import { VERBS, type Verb } from '../src/commands.js'
 import { type Io, lastCatch } from '../src/main.js'
+import { readStore } from '../src/open-store.js'
 import { failureReason, resultView } from '../src/render.js'
 import {
   BIN,
@@ -375,15 +376,12 @@ const CREDENTIAL_LINES: Readonly<Record<Verb, (target: string) => string[][]>> =
   tick: () => [['tick', '--url', 'https://deployment.example']],
 }
 
-/** What --target names for a URL, or a stand-in for a URL that names nothing. */
-function targetOf(url: string): string {
-  try {
-    const parsed = new URL(url)
-    return parsed.host
-  } catch {
-    return 'x'
-  }
-}
+/** What --target names for a URL as its store reads it, or a stand-in for a URL that is refused. */
+const targetOf = (url: string): Promise<string> =>
+  readStore(url, undefined).then(
+    (reading) => reading.target,
+    () => 'x',
+  )
 
 /** The bin as a child process, with only PATH and the store URL in its environment. */
 function runBin(url: string, argv: readonly string[]) {
@@ -398,10 +396,11 @@ describe('redaction', () => {
   it('a credential in the store URL or its token prints in no stream of any command, and every command answers with an exit code', async () => {
     expect(Object.keys(CREDENTIAL_LINES).sort()).toEqual([...VERBS].sort())
     for (const url of CREDENTIAL_URLS) {
+      const target = await targetOf(url)
       for (const token of [undefined, `token-${CREDENTIAL}`]) {
         const env = { DURABLERUN_STORE_URL: url, DURABLERUN_STORE_TOKEN: token }
         for (const verb of VERBS) {
-          for (const line of CREDENTIAL_LINES[verb](targetOf(url))) {
+          for (const line of CREDENTIAL_LINES[verb](target)) {
             for (const extra of [[], ['--json'], ['--reveal'], ['--json', '--reveal']]) {
               const argv = [...line, ...extra]
               let printed: string

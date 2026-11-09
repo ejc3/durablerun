@@ -113,8 +113,8 @@ describe('a flag given twice', () => {
       await seedTasks(db)
       await db.admin.setFakeNowEpochMs(null)
       const opened: string[] = []
-      const opener: StoreOpener = async (url) => {
-        opened.push(url)
+      const opener: StoreOpener = async (reading) => {
+        opened.push(reading.target)
         throw new Error('a store was opened')
       }
       // A hundred years, and then an hour: the last value would purge the completed task.

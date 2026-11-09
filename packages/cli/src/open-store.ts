@@ -14,6 +14,8 @@ import type {
   SpawnOptions,
   SqlExecutor,
   StoreAdmin,
+  StoreUrlReading,
+  StoreUrlRefusal,
   StuckRunsOptions,
 } from '@durablerun/core'
 
@@ -145,9 +147,30 @@ export interface OpenOptions {
   readonly wrapExecutor?: (executor: SqlExecutor) => SqlExecutor
 }
 
+/**
+ * A store URL as the store package that takes it read it, once (DESIGN.md §3.11), with what
+ * that store's build reads. Everything a command says of the store, and the store it opens,
+ * comes from this one reading: the URL's text is read by nothing else.
+ */
+export interface StoreReading {
+  /** The scheme the store read the URL under, in lower case with its colon. */
+  readonly scheme: string
+  /**
+   * What a write names with `--target`: the host the driver is handed, with the port when
+   * the URL writes one; or a database file's path as the URL writes it, decoded; or
+   * `:memory:`. It is empty for `file:` with no path, a database no later command can open.
+   */
+  readonly target: string
+  /** The absolute path of the database file that opening creates when none is there. */
+  readonly file?: string
+  readonly window: SchemaWindow
+  readonly notes: SchemaVersionNotes
+  /** Opens the store's client from the reading. */
+  open(): StoreClient
+}
+
 export type StoreOpener = (
-  url: string,
-  token: string | undefined,
+  reading: StoreReading,
   ids: IdSource,
   options?: OpenOptions,
 ) => Promise<OpenedStore>
@@ -171,91 +194,117 @@ export class MissingDatabaseError extends Error {
   }
 }
 
-interface Opened {
-  readonly executor: SqlExecutor
-  readonly window: SchemaWindow
-  readonly notes: SchemaVersionNotes
+/** How a store makes each port over an executor. */
+interface StorePorts {
   admin(db: SqlExecutor): StoreAdmin
   scheduler(db: SqlExecutor, ids: IdSource): SchedulerStore
   operator(db: SqlExecutor): HeldOperatorReads
   retention(db: SqlExecutor, ids: IdSource): HeldRetention
+}
+
+/** A store's opened client, with how that store makes each port over it. */
+export interface StoreClient extends StorePorts {
+  readonly executor: SqlExecutor
   close(): Promise<void>
 }
 
-/** A store's loader, given the URL, the token, whether it may create, and what storeTarget named. */
-type Loader = (
-  url: string,
-  token: string | undefined,
-  mayCreate: boolean,
-  target: string,
-) => Promise<Opened>
-
-const libsql: Loader = async (url, token, mayCreate, target) => {
-  const store = await import('@durablerun/store-libsql')
-  const file = storeScheme(url) === 'file:' ? target : undefined
-  if (!mayCreate && file !== undefined && !existsSync(file)) {
-    throw new MissingDatabaseError(
-      `no database file is at ${file}; migrate --yes creates and initializes one`,
-      store.READABLE_SCHEMA_WINDOW,
+/**
+ * A store package's reading of the URL with that store's window, notes and ports, or the
+ * package's refusal as a command words it.
+ */
+function storeReading<Executor extends SqlExecutor & { close(): void | Promise<void> }>(
+  read: StoreUrlReading<Executor> | StoreUrlRefusal,
+  window: SchemaWindow,
+  notes: SchemaVersionNotes,
+  ports: StorePorts,
+): StoreReading {
+  if ('refused' in read) {
+    throw new StoreUrlError(
+      `DURABLERUN_STORE_URL ${read.refused}. The URL is not printed, because it can hold a password`,
     )
   }
-  const executor = openedBy(() => store.LibsqlExecutor.open(url, token))
   return {
-    executor,
-    window: store.READABLE_SCHEMA_WINDOW,
-    notes: store.SCHEMA_VERSION_NOTES,
-    admin: (db) => new store.LibsqlStoreAdmin(db),
-    scheduler: (db, ids) => new store.LibsqlSchedulerStore(db, ids),
-    operator: store.operatorReads,
-    retention: store.retention,
-    close: async () => executor.close(),
+    scheme: read.scheme,
+    target: read.target,
+    ...(read.file === undefined ? {} : { file: read.file }),
+    window,
+    notes,
+    open: () => {
+      const executor = opened(() => read.open())
+      return {
+        ...ports,
+        executor,
+        close: async () => {
+          await executor.close()
+        },
+      }
+    },
   }
+}
+
+/** A store's loader: it imports the one store package the URL picks and has it read the URL. */
+/**
+ * A store's client, made from a reading. A client that throws as it is made, as libSQL's does
+ * for a file in a directory that is not there, is answered by a sentence of the CLI's own:
+ * a foreign error's message can quote what the client was handed.
+ */
+function opened<Executor>(open: () => Executor): Executor {
+  try {
+    return open()
+  } catch {
+    throw new StoreUrlError(
+      "the store's client could not open the store DURABLERUN_STORE_URL names; for a file: URL, the directory of the file must be there. The client's message is not printed, because it can quote the URL",
+    )
+  }
+}
+
+type Loader = (url: string, token: string | undefined) => Promise<StoreReading>
+
+const libsql: Loader = async (url, token) => {
+  const store = await import('@durablerun/store-libsql')
+  return storeReading(
+    store.readStoreUrl(url, token),
+    store.READABLE_SCHEMA_WINDOW,
+    store.SCHEMA_VERSION_NOTES,
+    {
+      admin: (db) => new store.LibsqlStoreAdmin(db),
+      scheduler: (db, ids) => new store.LibsqlSchedulerStore(db, ids),
+      operator: store.operatorReads,
+      retention: store.retention,
+    },
+  )
 }
 
 const postgres: Loader = async (url, token) => {
   refuseToken('PostgreSQL', token)
   const store = await import('@durablerun/store-postgres')
-  const executor = openedBy(() => store.PgExecutor.open(url))
-  return {
-    executor,
-    window: store.READABLE_SCHEMA_WINDOW,
-    notes: store.SCHEMA_VERSION_NOTES,
-    admin: (db) => new store.PostgresStoreAdmin(db),
-    scheduler: (db, ids) => new store.PostgresSchedulerStore(db, ids),
-    operator: store.operatorReads,
-    retention: store.retention,
-    close: () => executor.close(),
-  }
+  return storeReading(
+    store.readStoreUrl(url),
+    store.READABLE_SCHEMA_WINDOW,
+    store.SCHEMA_VERSION_NOTES,
+    {
+      admin: (db) => new store.PostgresStoreAdmin(db),
+      scheduler: (db, ids) => new store.PostgresSchedulerStore(db, ids),
+      operator: store.operatorReads,
+      retention: store.retention,
+    },
+  )
 }
 
 const mysql: Loader = async (url, token) => {
   refuseToken('MySQL', token)
   const store = await import('@durablerun/store-mysql')
-  const executor = openedBy(() => store.MysqlExecutor.open(url))
-  return {
-    executor,
-    window: store.READABLE_SCHEMA_WINDOW,
-    notes: store.SCHEMA_VERSION_NOTES,
-    admin: (db) => new store.MysqlStoreAdmin(db),
-    scheduler: (db, ids) => new store.MysqlSchedulerStore(db, ids),
-    operator: store.operatorReads,
-    retention: store.retention,
-    close: () => executor.close(),
-  }
-}
-
-/**
- * A store's client, made from the URL. A client that refuses the URL as it is made says so
- * in a message that can quote the URL, so its error is replaced by one that does not.
- */
-function openedBy<T>(open: () => T): T {
-  try {
-    return open()
-  } catch {
-    throw new StoreUrlError(
-      "the store's client refused DURABLERUN_STORE_URL as it opened; the URL is not printed, because it can hold a password",
-    )
-  }
+  return storeReading(
+    store.readStoreUrl(url),
+    store.READABLE_SCHEMA_WINDOW,
+    store.SCHEMA_VERSION_NOTES,
+    {
+      admin: (db) => new store.MysqlStoreAdmin(db),
+      scheduler: (db, ids) => new store.MysqlSchedulerStore(db, ids),
+      operator: store.operatorReads,
+      retention: store.retention,
+    },
+  )
 }
 
 function refuseToken(store: string, token: string | undefined): void {
@@ -266,7 +315,11 @@ function refuseToken(store: string, token: string | undefined): void {
   }
 }
 
-/** The stores by URL scheme. `:memory:` is a whole URL, and the rest are schemes. */
+/**
+ * The store package each URL goes to, by how the URL starts. `:memory:` is a whole URL, and
+ * the rest are schemes. This picks the package to import and nothing more: the package reads
+ * the URL, and may refuse one that starts as its own.
+ */
 const LOADERS: Readonly<Record<string, Loader>> = Object.freeze({
   ':memory:': libsql,
   'file:': libsql,
@@ -280,99 +333,36 @@ const LOADERS: Readonly<Record<string, Loader>> = Object.freeze({
 
 export const STORE_SCHEMES: readonly string[] = Object.freeze(Object.keys(LOADERS))
 
-/** The scheme a URL picks its store by, or undefined when no store takes it. */
-export function storeScheme(url: string): string | undefined {
-  if (url === ':memory:') return url
-  const colon = url.indexOf(':')
-  const scheme = colon < 0 ? undefined : url.slice(0, colon + 1).toLowerCase()
-  return scheme !== undefined && Object.hasOwn(LOADERS, scheme) ? scheme : undefined
-}
-
 /**
- * What a write names with `--target`: the whole of `:memory:`, the path of a `file:` URL as
- * the libSQL client decodes it (store-libsql's own fileUrlPath, so the check that a read
- * creates no file looks at the file the client opens), and the host of every other URL, its
- * port included when it names one. A URL that does not parse is refused, and so is one with
- * an @ outside its user name and password, and a libSQL server's URL that carries a user
- * name or a password, which the client would quote in its errors. No refusal quotes the URL,
- * because a store URL can hold a password, and a database credential is full admin.
+ * Has the store package a URL starts as read it, once. A URL no store takes, or one its
+ * store refuses, throws a StoreUrlError that quotes nothing of the URL: any part of a
+ * mistyped store URL can hold a password, and a database credential is full admin.
  */
-export async function storeTarget(url: string): Promise<string> {
-  const scheme = storeScheme(url)
-  if (scheme === undefined) throw new StoreUrlError(unknownScheme())
-  if (scheme === ':memory:') return url
-  if (scheme === 'file:') {
-    const { fileUrlPath } = await import('@durablerun/store-libsql')
-    const file = fileUrlPath(url)
-    if (file === undefined || file.rest.startsWith('#')) {
-      throw new StoreUrlError(
-        'a file: URL must name a database file by a path that percent-decodes, holds no :memory:, and has no fragment: encode a # in a file name as %23, a ? as %3F and a % as %25. The whole URL :memory: names a database held in memory',
-      )
-    }
-    return file.path
-  }
-  const parsed = serverUrl(url, scheme)
-  if (LOADERS[scheme] === libsql && (parsed.username !== '' || parsed.password !== '')) {
+export async function readStore(url: string, token: string | undefined): Promise<StoreReading> {
+  const colon = url.indexOf(':')
+  const start = url === ':memory:' ? url : url.slice(0, colon + 1).toLowerCase()
+  const loader = Object.hasOwn(LOADERS, start) ? LOADERS[start] : undefined
+  if (loader === undefined) {
     throw new StoreUrlError(
-      'a libSQL URL carries no user name or password, and its client would quote one in its errors; the URL is not printed. Put the token in DURABLERUN_STORE_TOKEN',
+      `DURABLERUN_STORE_URL names no store; it must start with one of ${STORE_SCHEMES.join(', ')}`,
     )
   }
-  return parsed.host
+  return loader(url, token)
 }
-
-const UNPARSED_URL =
-  'DURABLERUN_STORE_URL does not parse as a URL. It is not printed, because it can hold a password; a password must percent-encode every character a URL reserves, such as # / ? @ % and a space'
-
-const AT_OUTSIDE_THE_AUTHORITY =
-  'DURABLERUN_STORE_URL has an @ outside its user name and password, and an @ there must be written %40. The URL is not printed, because an unencoded # / or ? in a password ends the host early, so what parses as the host or the query can hold the rest of the password; percent-encode every # / ? @ % and space in a password'
-
-/** The schemes a store takes that the URL parser treats as special, where a backslash ends a host too. */
-const SPECIAL_SCHEMES: ReadonlySet<string> = new Set(['https:', 'wss:'])
 
 /**
- * Where a URL's authority ends, as the WHATWG parser that every store's client reads it with
- * finds it: after the `//` that starts it, at the first / ? or #, and at a backslash too in a
- * special scheme. A URL with no `//` straight after its scheme is taken to have none, so any
- * @ in it is outside, which refuses more than the parser would and never less.
+ * Opens the store a reading names. A command that may not create a database is refused
+ * before a client opens when the reading names a file that is not there, because a libSQL
+ * client creates the file it is pointed at.
  */
-function authorityEnd(url: string, scheme: string): number {
-  const start = scheme.length
-  if (!url.startsWith('//', start)) return start
-  const end = SPECIAL_SCHEMES.has(scheme) ? /[/?#\\]/g : /[/?#]/g
-  end.lastIndex = start + 2
-  return end.exec(url)?.index ?? url.length
-}
-
-/** A server's URL as it parses, or a refusal that does not quote it. */
-function serverUrl(url: string, scheme: string): URL {
-  // Every @ of a user name and password is inside the authority, whose last @ ends them. An @
-  // after the authority is one that an unencoded # / or ? in a password cut off from it, and
-  // then the host, the port and the query parsed before it hold the rest of the password.
-  if (url.includes('@', authorityEnd(url, scheme))) {
-    throw new StoreUrlError(AT_OUTSIDE_THE_AUTHORITY)
+export const openStore: StoreOpener = async (reading, ids, options = {}) => {
+  if (options.mayCreate !== true && reading.file !== undefined && !existsSync(reading.file)) {
+    throw new MissingDatabaseError(
+      `no database file is at ${reading.file}; migrate --yes creates and initializes one`,
+      reading.window,
+    )
   }
-  try {
-    const parsed = new URL(url)
-    // A driver percent-decodes the user name and the password, so one that does not decode
-    // fails there, with no message this CLI chose.
-    decodeURIComponent(parsed.username)
-    decodeURIComponent(parsed.password)
-    return parsed
-  } catch {
-    throw new StoreUrlError(UNPARSED_URL)
-  }
-}
-
-function unknownScheme(): string {
-  return `DURABLERUN_STORE_URL names no store; it must start with one of ${STORE_SCHEMES.join(', ')}`
-}
-
-export const openStore: StoreOpener = async (url, token, ids, options = {}) => {
-  const target = await storeTarget(url)
-  const scheme = storeScheme(url)
-  const loader = scheme === undefined ? undefined : LOADERS[scheme]
-  if (scheme === undefined || loader === undefined) throw new StoreUrlError(unknownScheme())
-  const opened = await loader(url, token, options.mayCreate === true, target)
+  const opened = reading.open()
   // The record is kept outside a test's wrapper, so it sees the batch as the ports did.
   const wrapped = options.wrapExecutor?.(opened.executor) ?? opened.executor
   const kept =
@@ -385,9 +375,9 @@ export const openStore: StoreOpener = async (url, token, ids, options = {}) => {
   const operator = opened.operator(db)
   const retention = opened.retention(db, ids)
   return {
-    scheme,
-    window: opened.window,
-    notes: opened.notes,
+    scheme: reading.scheme,
+    window: reading.window,
+    notes: reading.notes,
     admin: Object.freeze({
       schemaVersion: () => admin.schemaVersion(),
       nowEpochMs: () => admin.nowEpochMs(),

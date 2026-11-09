@@ -9,7 +9,7 @@ import { testIdSource } from '@durablerun/core/testing'
 import { describe, expect, it } from 'vitest'
 import { COMMANDS, NOT_SENT_BY_SELFTEST } from '../src/commands.js'
 import { exitCode } from '../src/exit.js'
-import { type OpenedStore, type StoreOpener, openStore, storeTarget } from '../src/open-store.js'
+import { type OpenedStore, type StoreOpener, openStore, readStore } from '../src/open-store.js'
 import { userValue } from '../src/render.js'
 import { SELFTEST_TASK } from '../src/selftest.js'
 import {
@@ -77,8 +77,8 @@ const ELSEWHERE = 'a-queue-nobody-wrote-to'
  */
 const answeringOfAnotherQueue =
   (call: string): StoreOpener =>
-  async (url, token, ids, options) => {
-    const store = await openStore(url, token, ids, options)
+  async (reading, ids, options) => {
+    const store = await openStore(reading, ids, options)
     if (call === 'admin.nowEpochMs') {
       return { ...store, admin: { ...store.admin, nowEpochMs: async () => Number.NaN } }
     }
@@ -240,7 +240,7 @@ describe('the record of what a command sent', () => {
     // argument and for each flag it requires. The opener notes what it is asked and opens
     // nothing, so no value of the line is read.
     const url = 'file:/a-directory-that-is-not-there/db.sqlite'
-    const target = await storeTarget(url)
+    const { target } = await readStore(url, undefined)
     const asked: Record<string, boolean> = {}
     for (const spec of STORE_COMMANDS) {
       const flags = Object.entries(spec.flags).flatMap(([name, flag]) =>
@@ -250,7 +250,7 @@ describe('the record of what a command sent', () => {
             ? [`--${name}`]
             : [`--${name}`, name === 'target' ? target : 'a-word'],
       )
-      const opener: StoreOpener = async (_url, _token, _ids, options = {}) => {
+      const opener: StoreOpener = async (_reading, _ids, options = {}) => {
         asked[spec.verb] = options.keepsWhatIsSent === true
         throw new StoreUnavailableError('nothing is opened here')
       }

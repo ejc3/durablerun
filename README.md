@@ -138,6 +138,19 @@ time with `--target`: the host of the URL, or the path of a `file:` URL. A
 `--target` that names another store changes nothing and exits 2. In the lines
 below, `<host>` stands for that host and `example-queue` for the queue.
 
+**The store URL.** The URL is read once, by the store package its scheme names,
+and the database driver is handed what was read, never the URL's text. So the
+host `--target` names is the host the driver dials. A server's URL is
+`scheme://user:password@host:port/database`, and its query may carry only the
+members its store takes: `sslmode` and `options` for PostgreSQL
+(`postgres://user:password@<host>/app?sslmode=verify-full`), `ssl-mode` for
+MySQL (`mysql://user:password@<host>/app?ssl-mode=VERIFY_IDENTITY`), and `tls`
+and `authToken` for a libSQL server (`libsql://<host>`). A libSQL file is
+`file:` and a path, with no query. Percent-encode every `#`, `/`, `?`, `@`, `%`
+and space in a user name or a password. A URL with anything else in it is
+refused with exit 2, by a message that prints nothing of the URL. DESIGN.md
+section 3.11 lists what each member means.
+
 **The schema window.** A build reads the schema versions its store package
 names. On libSQL they run from 5, the release alpha.1, to the build's own. On
 PostgreSQL and MySQL a build reads only its own version. A database outside

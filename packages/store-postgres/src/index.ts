@@ -1,5 +1,5 @@
 export { PostgresStoreAdmin } from './admin.js'
-export { PgExecutor } from './executor.js'
+export { PgExecutor, readStoreUrl } from './executor.js'
 export {
   type CompiledPostgresSql,
   compilePostgresPlaceholders,

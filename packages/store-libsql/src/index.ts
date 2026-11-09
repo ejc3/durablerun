@@ -1,5 +1,5 @@
 export { LibsqlStoreAdmin } from './admin.js'
-export { LibsqlExecutor, fileUrlPath } from './executor.js'
+export { LibsqlExecutor, readStoreUrl } from './executor.js'
 export { LibsqlSchedulerStore } from './store.js'
 export {
   CURRENT_SCHEMA_VERSION,

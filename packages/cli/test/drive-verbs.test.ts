@@ -458,8 +458,8 @@ describe('enqueue on libSQL', () => {
       // A refusal the command cannot name as one of the queue or the task name is hidden,
       // whatever refuses and for whatever reason: here a store that refuses a key core's
       // own checks take, in words that quote it.
-      const refusingStore: StoreOpener = async (url, token, ids, options) => {
-        const opened = await openStore(url, token, ids, options)
+      const refusingStore: StoreOpener = async (reading, ids, options) => {
+        const opened = await openStore(reading, ids, options)
         return {
           ...opened,
           scheduler: {
@@ -839,8 +839,8 @@ describe('emit on libSQL', () => {
  */
 function beginsAfterTheRead(fail: () => Promise<void>) {
   let began = false
-  const opener: StoreOpener = async (url, token, ids, options) => {
-    const opened = await openStore(url, token, ids, options)
+  const opener: StoreOpener = async (reading, ids, options) => {
+    const opened = await openStore(reading, ids, options)
     return {
       ...opened,
       operator: {
@@ -864,8 +864,8 @@ function beginsAfterTheRead(fail: () => Promise<void>) {
  * the test says: a rejection, or no task.
  */
 function readingFactsAs(read: () => Promise<null>): StoreOpener {
-  return async (url, token, ids, options) => {
-    const opened = await openStore(url, token, ids, options)
+  return async (reading, ids, options) => {
+    const opened = await openStore(reading, ids, options)
     return { ...opened, operator: { ...opened.operator, taskFacts: read } }
   }
 }

@@ -74,9 +74,10 @@ import {
   type OpenedStore,
   type SchemaWindow,
   type StoreOpener,
+  type StoreReading,
   StoreUrlError,
   openStore,
-  storeTarget,
+  readStore,
 } from './open-store.js'
 import { keptView, limitOf, policyOf, policyView, unitView } from './purge.js'
 import { agedLiveView, rowsListed, sizesView, statsView, stuckView } from './queue.js'
@@ -189,13 +190,17 @@ export async function main(
   if (url === undefined || url === '') {
     return usageAnswer('usage', 'set DURABLERUN_STORE_URL to the store to open')
   }
-  let target: string
+  const token = env.DURABLERUN_STORE_TOKEN === '' ? undefined : env.DURABLERUN_STORE_TOKEN
+  // The URL is read once, here, by the store package it names. The target a write must name
+  // and the store that is opened both come from this reading.
+  let reading: StoreReading
   try {
-    target = await storeTarget(url)
+    reading = await readStore(url, token)
   } catch (error) {
     if (error instanceof StoreUrlError) return usageAnswer('usage', error.message)
     throw error
   }
+  const { target } = reading
   if (spec.writes && target === '') {
     return usageAnswer(
       'target-mismatch',
@@ -208,13 +213,12 @@ export async function main(
       `--target must name the store DURABLERUN_STORE_URL opens, ${target}; nothing was changed`,
     )
   }
-  const token = env.DURABLERUN_STORE_TOKEN === '' ? undefined : env.DURABLERUN_STORE_TOKEN
   const reveal = invocation.booleans.reveal === true
   let store: OpenedStore
   try {
     // Only `migrate` creates a database. A drive verb that named a file that is not there
     // would otherwise leave an empty database behind its refusal.
-    store = await opener(url, token, ids, {
+    store = await opener(reading, ids, {
       mayCreate: spec.verb === 'migrate' && invocation.booleans.yes === true,
       // `selftest` alone reads the record of what was sent, so it alone has one kept.
       keepsWhatIsSent: spec.verb === 'selftest',

@@ -446,8 +446,7 @@ export function recordingOpener(): { opener: StoreOpener; sent(): RecordedBatch[
 
 /** A store opener over the real one, with every executor it makes wrapped. */
 export function openerWrapping(wrap: (executor: SqlExecutor) => SqlExecutor): StoreOpener {
-  return (url, token, ids, options = {}) =>
-    openStore(url, token, ids, { ...options, wrapExecutor: wrap })
+  return (reading, ids, options = {}) => openStore(reading, ids, { ...options, wrapExecutor: wrap })
 }
 
 /**
@@ -456,7 +455,7 @@ export function openerWrapping(wrap: (executor: SqlExecutor) => SqlExecutor): St
  */
 export const openerOver =
   (db: { readonly raw: SqlExecutor; readonly admin: StoreAdmin }): StoreOpener =>
-  async (_url, _token, ids: IdSource) => {
+  async (_reading, ids: IdSource) => {
     const kept = keepingWhatIsSent(db.raw)
     return {
       scheme: 'file:',

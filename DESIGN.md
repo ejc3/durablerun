@@ -5681,18 +5681,67 @@ it bypasses section 3.5's hosted authorization port, which decides only the host
 routes' four operations, and the rows it reaches hold params, checkpoints and event
 payloads in plaintext (section 3.5, observability). So the CLI's own messages never
 quote the token or a credential of the store URL: of the URL they print only what
-`--target` names. A URL that does not parse, one whose user name or
-password does not percent-decode, one with an @ after the end of its authority, and a
-libSQL server's URL that carries a user name or password, which its client would quote in
-an error, are refused with exit 2 before anything opens. The authority ends at the first
-/ ? or # after the `//` that starts it, or at a backslash in `https:` and `wss:`, and a
-URL with no `//` is taken to have none. An unencoded # / or ? in a password ends it there,
-and then what parses as the host, the port or the query holds the rest of the password,
-which the `--target` message, a driver's error and a driver's console warning would print
-and a name lookup would send, so an @ outside the user name and password must be written
-%40, in a query too. The bin's last catch prints only the name of an error nothing answered,
+`--target` names. The bin's last catch prints only the name of an error nothing answered,
 beside a fixed sentence, and exits 1, because a foreign error's message and fields can
 quote the URL it was given.
+
+**One reading of a store URL.** A store URL is read once. Each store package exports
+`readStoreUrl`, which answers a reading (core's `StoreUrlReading`): the scheme, the
+target that names the store to an operator, the file a `file:` URL names, and an `open`
+that makes the store's executor from the values that were read. No driver is handed the
+URL's text. So nothing reads the URL a second time, and the host `--target` is checked
+against is the host the driver dials. The CLI holds no model of any URL parser: it takes
+the letters before the first colon, picks the store package by them, and has that
+package read the URL. An executor's own `open` reads a URL the same way, given alone or
+as a configuration's `connectionString` (PostgreSQL) or `uri` (MySQL), and what the
+configuration states beside the URL stands over what the URL says.
+
+A server's URL is `scheme://[user[:password]@]host[:port][/path][?member=value&...]`,
+and core's `readServerUrl` reads it for every dialect. The part between the `//` and the
+first `/`, `?` or `#` names the server, and its last `@` ends the user name and the
+password, which the first colon divides. The host is written with letters, digits, dots,
+hyphens and underscores, or as an IPv6 address in brackets, and nothing in it is
+decoded. The user name, the password, the path and the query are percent-decoded. The
+members a URL's query may carry are a closed set per dialect, and each may appear once:
+
+- PostgreSQL, under `postgres:` and `postgresql:`, takes `sslmode` and `options`.
+  `sslmode` is one of `disable`, `require`, `verify-ca`, `verify-full` and `no-verify`.
+  `disable` connects without TLS. `require`, `verify-ca` and `verify-full` connect with
+  TLS and verify the certificate's chain and its name, which is what the driver does for
+  all three. `no-verify` connects with TLS and verifies nothing. A URL with no `sslmode`
+  leaves the choice to the driver, which uses no TLS unless its own `PGSSLMODE` variable
+  says otherwise. `options` holds the server options the driver sends as the connection
+  starts, such as a search path. The driver is always handed the host and a port, 5432
+  when the URL writes none. It is handed a user name, a password and a database name
+  only when the URL writes one, and for one the URL leaves out the driver uses its own
+  default (its `PGUSER`, `PGPASSWORD` and `PGDATABASE` variables).
+- MySQL, under `mysql:`, takes `ssl-mode`, one of `DISABLED`, `REQUIRED`, `VERIFY_CA`
+  and `VERIFY_IDENTITY`, MySQL's own names in upper case. `DISABLED`, and a URL with no
+  `ssl-mode`, connect without TLS. `REQUIRED` connects with TLS and verifies nothing.
+  `VERIFY_CA` verifies the certificate's chain, and `VERIFY_IDENTITY` its name as well.
+  The driver is always handed the host and a port, 3306 when the URL writes none. No
+  member of the query sets an option of the pool, so none turns on what the store sets
+  off, such as more than one statement in a query.
+- A libSQL server, under `libsql:`, `https:`, `http:`, `wss:` and `ws:`, takes `tls` and
+  `authToken`. `tls` is `0` or `1`, on a `libsql:` URL only, and `0` needs a port.
+  `authToken` is the server's token: the client is handed it as a value, and the URL the
+  client is handed holds no token. A token is given in the query or beside the URL, as
+  `DURABLERUN_STORE_TOKEN` is, and not in both. The URL takes no user name and no
+  password. The CLI opens `libsql:`, `https:` and `wss:`.
+- A libSQL file is `file:` and a path, with no host before the path, no query and no
+  fragment. `:memory:`, and `file::memory:` with or without the one member `cache`
+  (`shared` or `private`), name a database held in memory.
+
+A URL that is anything else is refused before anything opens, by a sentence that quotes
+nothing of the URL, no member's name and no value, because any part of a mistyped URL
+can hold a password: the CLI exits 2, and an executor's `open` throws a `TypeError`.
+That covers a scheme no store takes, a server's URL with no `//` after its scheme or no
+host, a host written with other characters, a port that is not a number from 1 to
+65535, a part that does not percent-decode, a member outside the dialect's set or
+written twice, and a fragment. An `@` after the part that names the server is refused
+too, in a query as well. An unencoded `#`, `/` or `?` in a password ends that part
+early, and then what reads as the host is a piece of the password, which a name lookup
+would send. So an `@` outside the user name and password is written `%40`.
 
 **Safety defaults.** Each store package exports `READABLE_SCHEMA_WINDOW`, the schema
 versions its reads accept: 5 to the current version for libSQL, because the release
@@ -5705,16 +5754,18 @@ migrates, sends only read batches, and refuses a `file:` URL that names no file 
 client opens, because a libSQL client creates the file it is pointed at. Opening a
 libSQL file sets it to write-ahead logging, as the store and the release alpha.1 already
 do on every connection, so a read of a file in rollback-journal mode leaves it in WAL
-mode, and no row changes. The CLI reads a `file:` URL's path with store-libsql's own
-`fileUrlPath`, as the client reads it: percent-decoded and cut at the query, so the file
-it checks is the file the client opens; a fragment, which the client refuses, is
-refused, and so is a path that holds `:memory:`, which the store reads as no file (the
-whole URL `:memory:` names a database held in memory). `migrate` is the only command that changes the schema. It must name its store
+mode, and no row changes. The file a `file:` URL names comes from the one reading: the
+path is percent-decoded and made absolute, the CLI checks that path, and the client is
+handed a URL built from that same path, so the file the CLI checks is the file the
+client opens. A path that holds `:memory:` inside a longer one, which the client reads
+as a database in memory, is refused. `migrate` is the only command that changes the schema. It must name its store
 again with `--target`, the URL's host with its port or the decoded path of a `file:`
-URL, and a mismatch exits 2 before anything is opened, as does a write to a URL with no
-host, such as a socket URL, which `--target` cannot name. A store client that refuses
-the URL as it is made is answered with exit 2 too, without the client's message, which
-can quote the URL. Without `--yes`, when a version is left to apply, it prints the
+URL as the URL writes it, and a mismatch exits 2 before anything is opened, as does a
+write to a URL whose reading has no target, which `--target` cannot name: `file:` with
+no path, the database SQLite keeps private to one connection. A store client that
+throws as it is made, as libSQL's does for a file in a directory that is not there, is
+answered with exit 2 too, without the client's message, which can quote what it was
+handed. Without `--yes`, when a version is left to apply, it prints the
 versions it would apply and exits 2 with `confirmation-required`, and for a `file:` URL that names no file yet it plans
 every version and opens nothing. Before each version it would apply, it prints the note
 the store package exports for that version in `SCHEMA_VERSION_NOTES`, so what a version

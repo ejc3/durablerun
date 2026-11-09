@@ -1266,8 +1266,8 @@ describe('explain while the clock moves between its two reads', () => {
       await db.admin.setFakeNowEpochMs(deadline - 1)
       let factsRead = 0
       let passed = false
-      const theDeadlinePassesBetween: StoreOpener = async (url, token, ids, options) => {
-        const opened = await openStore(url, token, ids, options)
+      const theDeadlinePassesBetween: StoreOpener = async (reading, ids, options) => {
+        const opened = await openStore(reading, ids, options)
         return {
           ...opened,
           operator: {

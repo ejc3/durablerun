@@ -1,0 +1,158 @@
+import type { Pool, PoolConfig } from 'pg'
+import { describe, expect, it } from 'vitest'
+import { PgExecutor, readStoreUrl } from '../src/executor.js'
+import { postgresPoolConfig, readPostgresUrl } from '../src/store-url.js'
+
+/** The configuration read from `url`, or its refusal. */
+function configOf(url: string): PoolConfig | string {
+  const read = readPostgresUrl(url)
+  return 'refused' in read ? read.refused : read.config
+}
+
+/** The options the pool of an executor was made with. */
+async function poolOptionsOf(config: string | PoolConfig): Promise<Record<string, unknown>> {
+  const db = PgExecutor.open(config)
+  try {
+    // The driver keeps the password out of the options' listed keys, so it is read by name.
+    const { options } = (db as unknown as { readonly pool: Pool }).pool
+    return { ...options, password: options.password }
+  } finally {
+    await db.close()
+  }
+}
+
+describe('the PostgreSQL reading of a store URL', () => {
+  it('hands the driver the host and a port always, and the rest only when the URL writes it', () => {
+    expect(
+      configOf('postgresql://me:s%40cret@db.example.io:5433/app'),
+      'mutation-verdict:behavior:postgres-url-hands-the-host-it-names',
+    ).toEqual({
+      host: 'db.example.io',
+      port: 5433,
+      user: 'me',
+      password: 's@cret',
+      database: 'app',
+    })
+    // With no port the driver is handed 5432, so no variable of the environment names one.
+    expect(
+      configOf('postgres://db.example.io'),
+      'mutation-verdict:behavior:postgres-url-hands-a-port-always',
+    ).toEqual({ host: 'db.example.io', port: 5432 })
+    expect(configOf('postgres://:@db.example.io/')).toEqual({ host: 'db.example.io', port: 5432 })
+    expect(configOf('postgres://db.example.io/app?options=-c+search_path%3Dmine')).toEqual({
+      host: 'db.example.io',
+      port: 5432,
+      database: 'app',
+      options: '-c search_path=mine',
+    })
+  })
+
+  it('names the scheme and the target from the same reading the driver is handed', () => {
+    const read = readStoreUrl('PostgreSQL://me:secret@db.example.io:5433/app')
+    expect(read).toMatchObject({ scheme: 'postgresql:', target: 'db.example.io:5433' })
+    expect(read).not.toHaveProperty('file')
+  })
+
+  it('reads sslmode into the TLS setting the driver is handed, and leaves it out when the URL does', () => {
+    const tls = (mode: string) => {
+      const config = configOf(`postgres://db.example.io/app?sslmode=${mode}`)
+      return typeof config === 'string' ? config : config.ssl
+    }
+    expect(
+      {
+        disable: tls('disable'),
+        require: tls('require'),
+        verifyCa: tls('verify-ca'),
+        verifyFull: tls('verify-full'),
+        noVerify: tls('no-verify'),
+      },
+      'mutation-verdict:behavior:postgres-url-reads-sslmode',
+    ).toEqual({
+      disable: false,
+      require: true,
+      verifyCa: true,
+      verifyFull: true,
+      noVerify: { rejectUnauthorized: false },
+    })
+    expect(configOf('postgres://db.example.io/app')).not.toHaveProperty('ssl')
+    for (const mode of ['prefer', 'allow', 'REQUIRE', '', 'true']) {
+      expect(
+        { mode, refused: tls(mode) },
+        'mutation-verdict:behavior:postgres-url-refuses-an-sslmode-not-listed',
+      ).toEqual({
+        mode,
+        refused: 'must write sslmode as one of disable, require, verify-ca, verify-full, no-verify',
+      })
+    }
+  })
+
+  it('refuses a query member outside sslmode and options, so none can name another server', () => {
+    const MEMBER = 'holds a query member this store does not take; it takes sslmode, options'
+    for (const url of [
+      'postgres://decoy.example.io/app?host=other.example.io',
+      'postgres://decoy.example.io/app?port=5999',
+      'postgres://decoy.example.io/app?hostaddr=10.0.0.1',
+      'postgres://decoy.example.io/app?user=other',
+      'postgres://decoy.example.io/app?password=other',
+      'postgres://decoy.example.io/app?sslrootcert=/etc/passwd',
+      'postgres://decoy.example.io/app?application_name=x',
+    ]) {
+      expect(
+        { url, refused: configOf(url) },
+        'mutation-verdict:behavior:postgres-url-takes-two-query-members',
+      ).toEqual({ url, refused: MEMBER })
+    }
+    // A URL with no // after its scheme, and one with no host, are not read at all.
+    expect(configOf('postgres:me:secret%40db.example.io/app')).toBe(
+      'must start with postgres:// or postgresql:// and then name a host',
+    )
+    expect(configOf('postgres:///app')).toContain('must name a host after its //')
+  })
+
+  it('makes a pool from what was read and never from the URL, given alone or inside a configuration', async () => {
+    const url = 'postgres://me:secret@db.example.io:5433/app?sslmode=disable'
+    const alone = await poolOptionsOf(url)
+    expect(alone).toMatchObject({
+      host: 'db.example.io',
+      port: 5433,
+      user: 'me',
+      password: 'secret',
+      database: 'app',
+      ssl: false,
+    })
+    expect(
+      Object.hasOwn(alone, 'connectionString'),
+      'mutation-verdict:behavior:postgres-pool-is-handed-no-url',
+    ).toBe(false)
+    // What a configuration states beside the URL stands over what the URL says.
+    const inside = await poolOptionsOf({ connectionString: url, database: 'other', max: 1 })
+    expect(inside).toMatchObject({ host: 'db.example.io', database: 'other', max: 1 })
+    expect(
+      Object.hasOwn(inside, 'connectionString'),
+      'mutation-verdict:behavior:postgres-pool-is-handed-no-url',
+    ).toBe(false)
+    // A configuration with no URL is handed as it is.
+    expect(postgresPoolConfig({ host: 'db.example.io', max: 2 })).toEqual({
+      host: 'db.example.io',
+      max: 2,
+    })
+  })
+
+  it('throws a TypeError that holds nothing of a URL it refuses', () => {
+    for (const config of [
+      'postgres://me:hunter2@db.example.io/app?hostess=hunter2',
+      { connectionString: 'postgres://me:hunter2@db.example.io/app?hostess=hunter2' },
+    ]) {
+      let thrown: unknown
+      try {
+        PgExecutor.open(config)
+      } catch (error) {
+        thrown = error
+      }
+      expect(thrown).toBeInstanceOf(TypeError)
+      expect((thrown as TypeError).message).toBe(
+        'the store URL holds a query member this store does not take; it takes sslmode, options',
+      )
+    }
+  })
+})

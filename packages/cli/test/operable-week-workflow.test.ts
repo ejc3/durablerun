@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { digestKey, digestPeriod } from '../../../apps/dogfood/src/week-receipt.js'
 import { parseInvocation } from '../src/commands.js'
-import { storeTarget } from '../src/open-store.js'
+import { readStore } from '../src/open-store.js'
 import { ROOT } from './support.js'
 
 /**
@@ -161,7 +161,7 @@ function runStep(step: Step, env: Readonly<Record<string, string>>): StepRun {
 }
 
 /** The pinned URL of the cases, which carries a path and a query. */
-const PINNED_URL = 'libsql://week-database.example/path?mode=x'
+const PINNED_URL = 'libsql://week-database.example/path?tls=1'
 
 /** What the workflow hands its command steps. */
 const STEP_ENV = {
@@ -285,7 +285,7 @@ describe('the workflow of the operable week', () => {
       params: { repository: 'example-owner/example-repository', ref: 'main' },
       queue: 'digest',
       // What the CLI itself names as the target of the pinned URL: its host.
-      target: await storeTarget(PINNED_URL),
+      target: (await readStore(PINNED_URL, undefined)).target,
       json: true,
       reveal: false,
     })
@@ -329,7 +329,7 @@ describe('the workflow of the operable week', () => {
       expect({ strings: purge.strings, execute: purge.booleans.execute }).toEqual({
         strings: {
           queue: 'digest',
-          target: await storeTarget(PINNED_URL),
+          target: (await readStore(PINNED_URL, undefined)).target,
           'completed-after': '7d',
           'cancelled-after': '14d',
         },
@@ -399,7 +399,7 @@ describe('the workflow of the operable week', () => {
     const sent = [ENQUEUE, DAILY]
       .flatMap((name) => runStep(stepNamed(name), elsewhere).sent)
       .map((argv) => parseInvocation(argv))
-    const pinned = await storeTarget(PINNED_URL)
+    const pinned = (await readStore(PINNED_URL, undefined)).target
     expect(
       sent.map(({ spec, strings }) => ({
         verb: spec.verb,

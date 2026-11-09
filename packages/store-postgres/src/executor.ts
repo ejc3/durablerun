@@ -11,6 +11,8 @@ import {
   type SqlStatement,
   type SqlTransactionLock,
   StoreUnavailableError,
+  type StoreUrlReading,
+  type StoreUrlRefusal,
   isTreeBuiltRead,
   refuseUnknownLockKind,
   sqlBatchMode,
@@ -27,6 +29,7 @@ import {
 } from 'pg'
 import { compilePostgresPlaceholders } from './placeholders.js'
 import { SCHEMA_VERSION_READ_SQL } from './schema.js'
+import { postgresPoolConfig, readPostgresUrl } from './store-url.js'
 
 const INT8_OID = 20
 const BYTEA_OID = 17
@@ -68,12 +71,22 @@ interface PreparedStatement {
 class PostgresResultContractError extends TypeError {}
 
 /**
+ * Reads a PostgreSQL URL once, into what names the store and a way to open it from that
+ * reading (DESIGN.md §3.11), or into a refusal that quotes nothing of the URL.
+ */
+export function readStoreUrl(url: string): StoreUrlReading<PgExecutor> | StoreUrlRefusal {
+  const read = readPostgresUrl(url)
+  if ('refused' in read) return read
+  return { scheme: read.scheme, target: read.target, open: () => PgExecutor.open(read.config) }
+}
+
+/**
  * Construct a pool whose idle-client failures have an EventEmitter owner.
  * pg-pool removes the failed idle client before emitting; the listener keeps
  * that recoverable pool maintenance event from terminating the Node process.
  */
 export function createOwnedPostgresPool(config: string | PoolConfig = {}): Pool {
-  const pool = new Pool(typeof config === 'string' ? { connectionString: config } : config)
+  const pool = new Pool(postgresPoolConfig(config))
   pool.on('error', (error) => {
     void error
   })
@@ -444,6 +457,11 @@ export class PgExecutor implements SqlExecutor {
     return this.deadlockVictims
   }
 
+  /**
+   * Opens a pool of the executor's own. A URL, given alone or as the configuration's
+   * `connectionString`, is read by this package's one reader (DESIGN.md §3.11), and the
+   * driver is handed what was read and never the URL.
+   */
   static open(config: string | PoolConfig = {}): PgExecutor {
     return new PgExecutor(createOwnedPostgresPool(config), true)
   }

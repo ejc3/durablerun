@@ -1,0 +1,161 @@
+/**
+ * The one reading of a store URL (DESIGN.md §3.11). A store package reads the URL it is given
+ * once, here and in its own reader, into the values its driver is handed. No driver is handed
+ * the URL's text, so nothing reads the URL a second time and no two readers can disagree about
+ * which host it names.
+ */
+
+/**
+ * A store URL that is refused. `refused` ends a sentence that starts with what the caller
+ * calls the URL. It quotes nothing of the URL, no member's name and no value, because any part
+ * of a mistyped URL can hold a password.
+ */
+export interface StoreUrlRefusal {
+  readonly refused: string
+}
+
+/** What a store package's reader answers for a URL it takes. */
+export interface StoreUrlReading<Executor> {
+  /** The scheme the URL was read under, in lower case with its colon. `:memory:` is its own. */
+  readonly scheme: string
+  /**
+   * What names the store to an operator: the host the driver is handed, with the port when
+   * the URL writes one, or the path of a database file, or `:memory:`.
+   */
+  readonly target: string
+  /**
+   * The absolute path of the database file that opening creates when none is there. Only a
+   * URL that names a file has one.
+   */
+  readonly file?: string
+  /** Opens the store from this reading. The URL's text is not read again. */
+  open(): Executor
+}
+
+/** A server's URL as read: every value decoded, and the query held to the members named. */
+export interface ServerUrl {
+  /** In lower case, with its colon. */
+  readonly scheme: string
+  /** Undefined when the URL has no user name and password part. */
+  readonly user?: string
+  /** Undefined when the URL writes no colon after the user name. */
+  readonly password?: string
+  /** The host a driver dials: an IPv6 address is without its brackets. */
+  readonly host: string
+  readonly port?: number
+  /** The host as the URL writes it, with the port when the URL writes one. */
+  readonly target: string
+  /** The path, decoded, with its leading slash, or empty when the URL has none. */
+  readonly path: string
+  /** The query's members by name, decoded. Every name is one the caller listed. */
+  readonly members: ReadonlyMap<string, string>
+}
+
+const SHAPE = /^([A-Za-z][A-Za-z0-9+.-]*:)\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?(#.*)?$/s
+const HOST = /^(?:\[([0-9A-Fa-f:.]+)\]|([A-Za-z0-9._-]+))(?::(.*))?$/s
+const PORT = /^[0-9]{1,5}$/
+
+const DOES_NOT_DECODE =
+  'holds a user name, a password, a path or a query that does not percent-decode; a % that is not part of an escape is written %25'
+
+function decoded(text: string): string | undefined {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Reads `scheme://[user[:password]@]host[:port][/path][?name=value&...]`.
+ *
+ * The part between the `//` and the first `/`, `?` or `#` names the server. Its last `@` ends
+ * the user name and the password, which the first colon before that divides. An `@` after
+ * that part is refused: an unencoded `/`, `?` or `#` in a password ends the part early, and
+ * then what reads as the host is a piece of the password. A `#` anywhere else is refused too.
+ * The host is written with letters, digits, dots, hyphens and underscores, or as an IPv6
+ * address in brackets, and nothing in it is decoded. The user name, the password, the path
+ * and the query are percent-decoded, and a `+` in the query is a space. A query member must be
+ * one of `members` and may appear once.
+ */
+export function readServerUrl(
+  url: string,
+  schemes: readonly string[],
+  members: readonly string[],
+): ServerUrl | StoreUrlRefusal {
+  const shape = SHAPE.exec(url)
+  const scheme = shape?.[1]?.toLowerCase()
+  if (shape === null || scheme === undefined || !schemes.includes(scheme)) {
+    return {
+      refused: `must start with ${schemes.map((each) => `${each}//`).join(' or ')} and then name a host`,
+    }
+  }
+  const [, , authority = '', rawPath = '', rawQuery = '', fragment] = shape
+  if (`${rawPath}${rawQuery}${fragment ?? ''}`.includes('@')) {
+    return {
+      refused:
+        'has an @ outside its user name and password, and an @ there must be written %40. An unencoded # / or ? in a password ends the host early; percent-encode every # / ? @ % and space in a password',
+    }
+  }
+  if (fragment !== undefined) {
+    return { refused: 'must hold no #; a # in a password or a name is written %23' }
+  }
+  const at = authority.lastIndexOf('@')
+  const credentials = at < 0 ? undefined : authority.slice(0, at)
+  const colon = credentials?.indexOf(':') ?? -1
+  const user = credentials === undefined ? undefined : decoded(credentials.split(':', 1)[0] ?? '')
+  const password =
+    credentials === undefined || colon < 0 ? undefined : decoded(credentials.slice(colon + 1))
+  const path = decoded(rawPath)
+  if (
+    path === undefined ||
+    (credentials !== undefined && user === undefined) ||
+    (colon >= 0 && password === undefined)
+  ) {
+    return { refused: DOES_NOT_DECODE }
+  }
+  const named = HOST.exec(authority.slice(at + 1))
+  const host = named?.[1] ?? named?.[2]
+  if (named === null || host === undefined) {
+    return {
+      refused:
+        'must name a host after its //, with letters, digits, dots and hyphens, or as an IPv6 address in brackets',
+    }
+  }
+  const writtenPort = named[3]
+  const port = writtenPort === undefined ? undefined : Number(writtenPort)
+  if (
+    writtenPort !== undefined &&
+    (!PORT.test(writtenPort) || port === undefined || port < 1 || port > 65535)
+  ) {
+    return { refused: 'must write its port as a number from 1 to 65535' }
+  }
+  const taken = new Map<string, string>()
+  for (const pair of rawQuery.split('&')) {
+    if (pair === '') continue
+    const equals = pair.indexOf('=')
+    const name = decoded((equals < 0 ? pair : pair.slice(0, equals)).replaceAll('+', ' '))
+    const value = decoded((equals < 0 ? '' : pair.slice(equals + 1)).replaceAll('+', ' '))
+    if (name === undefined || value === undefined) return { refused: DOES_NOT_DECODE }
+    if (!members.includes(name)) {
+      return {
+        refused:
+          members.length === 0
+            ? 'must hold no query'
+            : `holds a query member this store does not take; it takes ${members.join(', ')}`,
+      }
+    }
+    if (taken.has(name)) return { refused: 'names a query member twice' }
+    taken.set(name, value)
+  }
+  return {
+    scheme,
+    ...(user === undefined ? {} : { user }),
+    ...(password === undefined ? {} : { password }),
+    host,
+    ...(port === undefined ? {} : { port }),
+    target: authority.slice(at + 1),
+    path,
+    members: taken,
+  }
+}

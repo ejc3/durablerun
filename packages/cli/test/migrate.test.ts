@@ -81,7 +81,9 @@ describe('migrate on libSQL', () => {
     const { opener, sent } = recordingOpener()
     const run = await runCli(
       ['migrate', '--yes', '--target', '', '--json'],
-      { DURABLERUN_STORE_URL: 'postgres:///app?host=/nonexistent-socket-dir' },
+      // file: with no path is the database SQLite keeps private to one connection. It has no
+      // name a --target could equal.
+      { DURABLERUN_STORE_URL: 'file:' },
       opener,
     )
     expect(
