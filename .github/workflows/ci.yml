@@ -347,26 +347,14 @@ jobs:
           previous = base.read_text()
           candidate = Path('scripts/mutation-probe.py').read_text()
           digest = hashlib.sha256(previous.encode()).hexdigest()
-          def exempt(repaired, candidate, markers):
-              # Exempt verdict markers this tree registers and the base registry predates.
-              table = 'VERDICT_MARKER_EXEMPTIONS = {\n'
-              if repaired.count(table) != 1:
-                  raise SystemExit('verdict exemptions: the bridge requires one exemption table.')
-              for marker in markers:
-                  if f'"{marker}"' in repaired or f'"{marker}"' not in candidate:
-                      raise SystemExit(f'{marker}: the bridge exempts only markers this tree registers and the base does not.')
-              entries = ''.join(
-                  f'    "{marker}": (\n        "registered by the head registry, which the base predates"\n    ),\n'
-                  for marker in markers
-              )
-              return repaired.replace(table, table + entries)
           def reaim_entry(repaired, candidate, name):
               # Replace one entry of the base registry with this tree's entry of the same name, for a
               # mutation whose target line this tree rewrote. Its name must stand, and so must
               # whatever comment the entry opens with, so only the file, the find, the replacement and
-              # the description move. An entry stands at the top of the list or inside an extension
-              # of it, and its name may also stand in the verdict group that lists it, so the entry
-              # is the one whose next line is its file.
+              # the description move. The file moves when the text a mutant rewrites moved to another
+              # file, as a consumer's line does when core takes it over. An entry stands at the top of
+              # the list or inside an extension of it, and its name may also stand in the verdict
+              # group that lists it, so the entry is the one whose next line is its file.
               def span(text):
                   found = list(re.finditer(
                       r'^(?P<indent> +)\(\n(?:(?P=indent)    #[^\n]*\n)*(?P=indent)    "' + re.escape(name) + r'",\n(?P=indent)    "packages/',
@@ -384,6 +372,19 @@ jobs:
               if repaired[start:named] != candidate[new_start:new_named]:
                   raise SystemExit(f'{name}: the bridge may change only file, find, replacement, and description.')
               return repaired[:start] + candidate[new_start:new_end] + repaired[end:]
+          def exempt(repaired, candidate, markers):
+              # Exempt verdict markers this tree registers and the base registry predates.
+              table = 'VERDICT_MARKER_EXEMPTIONS = {\n'
+              if repaired.count(table) != 1:
+                  raise SystemExit('verdict exemptions: the bridge requires one exemption table.')
+              for marker in markers:
+                  if f'"{marker}"' in repaired or f'"{marker}"' not in candidate:
+                      raise SystemExit(f'{marker}: the bridge exempts only markers this tree registers and the base does not.')
+              entries = ''.join(
+                  f'    "{marker}": (\n        "registered by the head registry, which the base predates"\n    ),\n'
+                  for marker in markers
+              )
+              return repaired.replace(table, table + entries)
           def retire(repaired, candidate, names, inventory):
               # Remove each named entry, for a mutation whose code this tree deleted, with what the
               # base registry holds under its name: its verdict, or the line that gives it the
@@ -423,7 +424,7 @@ jobs:
               if repaired.count(size) != 1:
                   raise SystemExit('the bridge requires the base inventory size assertion.')
               return repaired.replace(size, f'        if len(MUTATIONS) != {inventory - len(names)}:\n')
-          if digest == '3b33b17acde617303a2e5bdd881fcb821243d9ad3cbad8411f252fb8dbdc2c3f':
+          if digest == '43a9f93bdefc067cbca64b623f7964cc1ae4626efbaeae7cf389f0251d9cf7dc':
               # A store URL is read once, in its store package. Six mutations of the CLI's own
               # reading of a URL are retired with the code they named: the refusal of a URL the
               # CLI could not read, the two of where a URL's host part ends, the refusal of a
@@ -443,7 +444,7 @@ jobs:
                   'cli-libsql-url-refuses-a-password',
                   'cli-file-url-reads-the-client-path',
                   'cli-file-url-refuses-a-fragment',
-              ), 1528)
+              ), 1584)
               for name in (
                   'cli-read-creates-no-file',
                   'cli-store-url-prints-no-credential',
