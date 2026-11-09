@@ -35,29 +35,50 @@ describe('the libSQL reading of a store URL', () => {
   })
 
   it('refuses a file URL the client would read another way', () => {
-    const HOST = 'names a host before the path of its file'
-    const QUERY = 'takes no query when it names a file'
-    const cases: readonly (readonly [url: string, says: string, marker: string])[] = [
+    // Each row is one refusal: the mutation of the reader its URLs fail under, the sentence,
+    // and the URLs.
+    const cases: readonly (readonly [marker: string, says: string, urls: readonly string[]])[] = [
       // The client opens no file under a host, and under localhost it opens the path after it.
-      ['file://data/db.sqlite', HOST, 'libsql-file-url-refuses-a-host'],
-      ['file://localhost/data/db.sqlite', HOST, 'libsql-file-url-refuses-a-host'],
-      ['file:/data/db.sqlite?mode=ro', QUERY, 'libsql-file-url-refuses-a-query'],
-      ['file:/data/db.sqlite?cache=shared', QUERY, 'libsql-file-url-refuses-a-query'],
-      ['file:/data/db.sqlite#x', 'must hold no #', 'libsql-file-url-refuses-a-fragment'],
-      ['file:/data/db.sqlite?mode=ro#x', 'must hold no #', 'libsql-file-url-refuses-a-fragment'],
-      ['file:/data/%zz.sqlite', 'does not percent-decode', 'libsql-file-url-refuses-a-bad-escape'],
+      [
+        'mutation-verdict:behavior:libsql-file-url-refuses-a-host',
+        'names a host before the path of its file',
+        ['file://data/db.sqlite', 'file://localhost/data/db.sqlite'],
+      ],
+      [
+        'mutation-verdict:behavior:libsql-file-url-refuses-a-query',
+        'takes no query when it names a file',
+        ['file:/data/db.sqlite?mode=ro', 'file:/data/db.sqlite?cache=shared'],
+      ],
+      [
+        'mutation-verdict:behavior:libsql-file-url-refuses-a-fragment',
+        'must hold no #',
+        ['file:/data/db.sqlite#x', 'file:/data/db.sqlite?mode=ro#x'],
+      ],
+      [
+        'mutation-verdict:behavior:libsql-file-url-refuses-a-bad-escape',
+        'does not percent-decode',
+        ['file:/data/%zz.sqlite'],
+      ],
       // The client reads :memory: anywhere in a path as a database in memory.
-      ['file:/data/:memory:', 'holds :memory: inside', 'libsql-file-url-refuses-memory-in-a-path'],
-      ['file:x:memory:y', 'holds :memory: inside', 'libsql-file-url-refuses-memory-in-a-path'],
-      ['file::memory:?mode=ro', 'takes one query member', 'libsql-memory-url-takes-cache-only'],
-      ['file::memory:?cache=other', 'takes one query member', 'libsql-memory-url-takes-cache-only'],
+      [
+        'mutation-verdict:behavior:libsql-file-url-refuses-memory-in-a-path',
+        'holds :memory: inside',
+        ['file:/data/:memory:', 'file:x:memory:y'],
+      ],
+      [
+        'mutation-verdict:behavior:libsql-memory-url-takes-cache-only',
+        'takes one query member',
+        ['file::memory:?mode=ro', 'file::memory:?cache=other'],
+      ],
     ]
-    for (const [url, says, marker] of cases) {
-      const read = readOf(url)
-      expect(
-        { url, says: typeof read === 'string' && read.includes(says) },
-        `mutation-verdict:behavior:${marker}`,
-      ).toEqual({ url, says: true })
+    for (const [marker, says, urls] of cases) {
+      for (const url of urls) {
+        const read = readOf(url)
+        expect({ url, says: typeof read === 'string' && read.includes(says) }, marker).toEqual({
+          url,
+          says: true,
+        })
+      }
     }
   })
 
@@ -105,33 +126,50 @@ describe('the libSQL reading of a store URL', () => {
   })
 
   it("refuses a server's URL that holds what a libSQL server does not take", () => {
-    const CREDENTIALS = 'holds a user name or a password'
-    const TLS = 'may write the query member tls as 0 or 1, and only on a libsql: URL'
-    const MEMBER = 'holds a query member this store does not take; it takes tls, authToken'
-    const cases: readonly (readonly [url: string, says: string, marker: string])[] = [
-      ['libsql://me:hunter2@db.example.io', CREDENTIALS, 'libsql-server-url-refuses-a-password'],
-      ['libsql://hunter2@db.example.io', CREDENTIALS, 'libsql-server-url-refuses-a-password'],
-      ['libsql://@db.example.io', CREDENTIALS, 'libsql-server-url-refuses-a-password'],
-      ['https://db.example.io?tls=0', TLS, 'libsql-server-url-reads-tls'],
-      ['libsql://db.example.io:8080?tls=2', TLS, 'libsql-server-url-reads-tls'],
+    // Each row is one refusal: the mutation of the reader its URLs fail under, the sentence,
+    // and the URLs.
+    const cases: readonly (readonly [marker: string, says: string, urls: readonly string[]])[] = [
       [
-        'libsql://db.example.io?tls=0',
-        'must write a port when its query turns TLS off',
-        'libsql-server-url-needs-a-port-without-tls',
+        'mutation-verdict:behavior:libsql-server-url-refuses-a-password',
+        'holds a user name or a password',
+        [
+          'libsql://me:hunter2@db.example.io',
+          'libsql://hunter2@db.example.io',
+          'libsql://@db.example.io',
+        ],
       ],
-      ['libsql://db.example.io?hunter2=1', MEMBER, 'libsql-server-url-takes-two-query-members'],
-      ['libsql://db.example.io?authtoken=x', MEMBER, 'libsql-server-url-takes-two-query-members'],
-      ['libsql:db.example.io', 'must start with libsql://', 'libsql-server-url-needs-its-slashes'],
-      ['postgres://db.example.io/app', 'must be :memory:', 'libsql-url-refuses-another-scheme'],
-      ['', 'must be :memory:', 'libsql-url-refuses-another-scheme'],
+      [
+        'mutation-verdict:behavior:libsql-server-url-reads-tls',
+        'may write the query member tls as 0 or 1, and only on a libsql: URL',
+        ['https://db.example.io?tls=0', 'libsql://db.example.io:8080?tls=2'],
+      ],
+      [
+        'mutation-verdict:behavior:libsql-server-url-needs-a-port-without-tls',
+        'must write a port when its query turns TLS off',
+        ['libsql://db.example.io?tls=0'],
+      ],
+      [
+        'mutation-verdict:behavior:libsql-server-url-takes-two-query-members',
+        'holds a query member this store does not take; it takes tls, authToken',
+        ['libsql://db.example.io?hunter2=1', 'libsql://db.example.io?authtoken=x'],
+      ],
+      [
+        'mutation-verdict:behavior:libsql-url-refuses-another-scheme',
+        'must be :memory:',
+        ['postgres://db.example.io/app', ''],
+      ],
     ]
-    for (const [url, says, marker] of cases) {
-      const read = readOf(url)
-      expect(
-        { url, says: typeof read === 'string' && read.includes(says) },
-        `mutation-verdict:behavior:${marker}`,
-      ).toEqual({ url, says: true })
+    for (const [marker, says, urls] of cases) {
+      for (const url of urls) {
+        const read = readOf(url)
+        expect({ url, says: typeof read === 'string' && read.includes(says) }, marker).toEqual({
+          url,
+          says: true,
+        })
+      }
     }
+    // A server's URL with no // after its scheme is refused by the reader every store shares.
+    expect(readOf('libsql:db.example.io')).toContain('must start with libsql://')
     // A token in the query and one beside the URL: two answers to one question.
     expect(
       readOf('libsql://db.example.io?authToken=one', 'two'),

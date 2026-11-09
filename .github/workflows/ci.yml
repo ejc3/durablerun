@@ -341,6 +341,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import hashlib
+          import re
           from pathlib import Path
           base = Path('/tmp/base/scripts/mutation-probe.py')
           previous = base.read_text()
@@ -359,51 +360,140 @@ jobs:
                   for marker in markers
               )
               return repaired.replace(table, table + entries)
-          if digest == 'd92ef6f06c840199a9b596620f0d89a4cec25739e956601708b777e621f5f975':
-              # The self-test command, the week receipt's checker and the workflow of the week
-              # register forty-six mutations: seventeen caught by cases of `selftest` and of the
-              # opener, twenty-two by cases of the week receipt's checker, and seven by cases that
-              # read the week's workflow. Their cases carry thirty-seven verdict markers, because
-              # nine of the mutations are caught under the marker of another. Each marker is newer
-              # than the base registry, so each is exempted there. No base entry is re-aimed.
-              repaired = exempt(previous, candidate, (
-                  "mutation-verdict:behavior:cli-keeps-what-is-sent-for-selftest-alone",
-                  "mutation-verdict:behavior:cli-opener-keeps-a-record-only-when-asked",
-                  "mutation-verdict:behavior:cli-selftest-checks-what-each-call-answered",
-                  "mutation-verdict:behavior:cli-selftest-declares-or-names-every-label",
-                  "mutation-verdict:behavior:cli-selftest-marks-every-label-a-step-was-answered-under",
-                  "mutation-verdict:behavior:cli-selftest-names-the-labels-a-step-that-failed-was-answered-under",
-                  "mutation-verdict:behavior:cli-selftest-prints-a-label-by-what-was-sent",
-                  "mutation-verdict:behavior:cli-selftest-prints-a-stored-state-as-any-command-does",
-                  "mutation-verdict:behavior:cli-selftest-prints-no-text-a-database-answered",
-                  "mutation-verdict:behavior:cli-selftest-reads-a-refused-row-as-an-answer",
-                  "mutation-verdict:behavior:cli-selftest-refuses-a-queue-that-holds-rows",
-                  "mutation-verdict:behavior:cli-selftest-refuses-a-schema-that-is-not-the-builds",
-                  "mutation-verdict:behavior:operable-week-workflow-enqueues-under-the-periods-key",
-                  "mutation-verdict:behavior:operable-week-workflow-is-off-until-enabled",
-                  "mutation-verdict:behavior:operable-week-workflow-names-the-pinned-target",
-                  "mutation-verdict:behavior:operable-week-workflow-purges-until-no-more-remain",
-                  "mutation-verdict:behavior:operable-week-workflow-requires-the-pinned-database",
-                  "mutation-verdict:behavior:operable-week-workflow-stops-at-a-report-it-cannot-read",
-                  "mutation-verdict:behavior:week-receipt-allows-the-injected-task-its-rows",
-                  "mutation-verdict:behavior:week-receipt-allows-the-runs-it-shows",
-                  "mutation-verdict:behavior:week-receipt-counts-a-unit-whose-answer-was-lost",
-                  "mutation-verdict:behavior:week-receipt-fails-closed",
-                  "mutation-verdict:behavior:week-receipt-reads-a-purge-that-reached-no-unit",
-                  "mutation-verdict:behavior:week-receipt-reads-no-refusal-of-a-purge-as-a-run",
-                  "mutation-verdict:behavior:week-receipt-reads-what-the-cli-prints",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-count-over-the-bound",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-day-without-a-purge",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-failed-window-too-long",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-missing-daily-snapshot",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-seal-that-does-not-match",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-span-under-seven-days",
-                  "mutation-verdict:behavior:week-receipt-refuses-a-test-clock",
-                  "mutation-verdict:behavior:week-receipt-refuses-an-explanation-of-another-cause",
-                  "mutation-verdict:behavior:week-receipt-refuses-an-unknown-kind",
-                  "mutation-verdict:behavior:week-receipt-refuses-fewer-than-160-periods",
-                  "mutation-verdict:behavior:week-receipt-refuses-no-selftest-record",
-                  "mutation-verdict:behavior:week-receipt-unit-rows-are-the-measured-rows",
+          def reaim_entry(repaired, candidate, name):
+              # Replace one entry of the base registry with this tree's entry of the same name, for a
+              # mutation whose target line this tree rewrote. Its name must stand, and so must
+              # whatever comment the entry opens with, so only the file, the find, the replacement and
+              # the description move. An entry stands at the top of the list or inside an extension
+              # of it, and its name may also stand in the verdict group that lists it, so the entry
+              # is the one whose next line is its file.
+              def span(text):
+                  found = list(re.finditer(
+                      r'^(?P<indent> +)\(\n(?:(?P=indent)    #[^\n]*\n)*(?P=indent)    "' + re.escape(name) + r'",\n(?P=indent)    "packages/',
+                      text,
+                      re.M,
+                  ))
+                  if len(found) != 1:
+                      raise SystemExit(f'{name}: the bridge requires exactly one entry.')
+                  entry = found[0]
+                  named = entry.end() - len(entry.group('indent') + '    "packages/')
+                  close = '\n' + entry.group('indent') + '),\n'
+                  return entry.start(), named, text.index(close, named) + len(close)
+              start, named, end = span(repaired)
+              new_start, new_named, new_end = span(candidate)
+              if repaired[start:named] != candidate[new_start:new_named]:
+                  raise SystemExit(f'{name}: the bridge may change only file, find, replacement, and description.')
+              return repaired[:start] + candidate[new_start:new_end] + repaired[end:]
+          def retire(repaired, candidate, names, inventory):
+              # Remove each named entry, for a mutation whose code this tree deleted, with what the
+              # base registry holds under its name: its verdict, or the line that gives it the
+              # verdict of another, and its reason for a changed count of question marks. The entry
+              # and the verdict sit one level inside a block, which is the indentation matched
+              # here. This tree must no longer register the name, and the inventory assertion
+              # drops by the number removed.
+              def cut(text, opening, closing, least):
+                  if not least <= text.count(opening) <= 1:
+                      raise SystemExit(f'{opening.strip()}: the bridge requires at most one, and exactly one entry.')
+                  if opening not in text:
+                      return text
+                  start = text.index(opening)
+                  return text[:start] + text[text.index(closing, start) + len(closing):]
+              table = 'QUESTION_TOKEN_DELTA_REASONS = {\n'
+              if repaired.count(table) != 1:
+                  raise SystemExit('question reasons: the bridge requires one table.')
+              for name in names:
+                  if f'"{name}"' in candidate:
+                      raise SystemExit(f'{name}: the bridge retires only an entry this tree no longer registers.')
+                  repaired = cut(repaired, f'        (\n            "{name}",\n', '\n        ),\n', 1)
+                  repaired = cut(repaired, f'        "{name}": ExpectedVerdict(\n', '\n        ),\n', 0)
+                  start = repaired.index(table)
+                  end = repaired.index('\n}\n', start) + 1
+                  repaired = repaired[:start] + cut(repaired[start:end], f'    "{name}": (\n', '\n    ),\n', 0) + repaired[end:]
+              # A verdict given by assignment names two entries, and its line goes when either is
+              # retired. A kept entry that loses its verdict so is refused by the base's own check.
+              repaired = ''.join(
+                  line
+                  for line in repaired.splitlines(keepends=True)
+                  if not (line.startswith('VERDICTS["') and any(f'"{name}"' in line for name in names))
+              )
+              for name in names:
+                  if f'"{name}"' in repaired:
+                      raise SystemExit(f'{name}: the base registry still names the retired entry.')
+              size = f'        if len(MUTATIONS) != {inventory}:\n'
+              if repaired.count(size) != 1:
+                  raise SystemExit('the bridge requires the base inventory size assertion.')
+              return repaired.replace(size, f'        if len(MUTATIONS) != {inventory - len(names)}:\n')
+          if digest == '3b33b17acde617303a2e5bdd881fcb821243d9ad3cbad8411f252fb8dbdc2c3f':
+              # A store URL is read once, in its store package. Six mutations of the CLI's own
+              # reading of a URL are retired with the code they named: the refusal of a URL the
+              # CLI could not read, the two of where a URL's host part ends, the refusal of a
+              # password in a libSQL URL, and the two of how a file: URL is read. Three base
+              # entries are re-aimed, because their lines are written another way now: the read
+              # that creates no file, the refusal that prints no credential, and the client that
+              # throws as it is made. Forty-nine mutations of the readers are registered, eighteen
+              # in core, six in the PostgreSQL store, six in the MySQL store, fifteen in the libSQL
+              # store, and four caught by the sweep of a secret through every position of a URL.
+              # Their cases carry forty-three verdict markers, because six of the mutations are
+              # caught under the marker of another. Each marker is newer than the base registry,
+              # so each is exempted there.
+              repaired = retire(previous, candidate, (
+                  'cli-refuses-a-store-url-it-cannot-read',
+                  'cli-store-url-refuses-an-at-outside-its-authority',
+                  'cli-store-url-authority-ends-at-a-backslash-in-https',
+                  'cli-libsql-url-refuses-a-password',
+                  'cli-file-url-reads-the-client-path',
+                  'cli-file-url-refuses-a-fragment',
+              ), 1528)
+              for name in (
+                  'cli-read-creates-no-file',
+                  'cli-store-url-prints-no-credential',
+                  'cli-refuses-a-url-its-store-client-refuses',
+              ):
+                  repaired = reaim_entry(repaired, candidate, name)
+              repaired = exempt(repaired, candidate, (
+                  "mutation-verdict:behavior:cli-url-sweep-libsql",
+                  "mutation-verdict:behavior:cli-url-sweep-libsql-file",
+                  "mutation-verdict:behavior:cli-url-sweep-mysql",
+                  "mutation-verdict:behavior:cli-url-sweep-postgresql",
+                  "mutation-verdict:behavior:libsql-file-url-hands-the-path-it-names",
+                  "mutation-verdict:behavior:libsql-file-url-refuses-a-bad-escape",
+                  "mutation-verdict:behavior:libsql-file-url-refuses-a-fragment",
+                  "mutation-verdict:behavior:libsql-file-url-refuses-a-host",
+                  "mutation-verdict:behavior:libsql-file-url-refuses-a-query",
+                  "mutation-verdict:behavior:libsql-file-url-refuses-memory-in-a-path",
+                  "mutation-verdict:behavior:libsql-memory-url-takes-cache-only",
+                  "mutation-verdict:behavior:libsql-server-url-holds-no-token",
+                  "mutation-verdict:behavior:libsql-server-url-needs-a-port-without-tls",
+                  "mutation-verdict:behavior:libsql-server-url-reads-tls",
+                  "mutation-verdict:behavior:libsql-server-url-refuses-a-password",
+                  "mutation-verdict:behavior:libsql-server-url-takes-two-query-members",
+                  "mutation-verdict:behavior:libsql-url-refuses-another-scheme",
+                  "mutation-verdict:behavior:libsql-url-takes-a-token-once",
+                  "mutation-verdict:behavior:mysql-pool-is-handed-no-url",
+                  "mutation-verdict:behavior:mysql-url-hands-a-port-always",
+                  "mutation-verdict:behavior:mysql-url-hands-the-host-it-names",
+                  "mutation-verdict:behavior:mysql-url-reads-ssl-mode",
+                  "mutation-verdict:behavior:mysql-url-refuses-an-ssl-mode-not-listed",
+                  "mutation-verdict:behavior:mysql-url-takes-one-query-member",
+                  "mutation-verdict:behavior:postgres-pool-is-handed-no-url",
+                  "mutation-verdict:behavior:postgres-url-hands-a-port-always",
+                  "mutation-verdict:behavior:postgres-url-hands-the-host-it-names",
+                  "mutation-verdict:behavior:postgres-url-reads-sslmode",
+                  "mutation-verdict:behavior:postgres-url-refuses-an-sslmode-not-listed",
+                  "mutation-verdict:behavior:postgres-url-takes-two-query-members",
+                  "mutation-verdict:behavior:store-url-last-at-ends-the-credentials",
+                  "mutation-verdict:behavior:store-url-needs-its-slashes",
+                  "mutation-verdict:behavior:store-url-refuses-a-fragment",
+                  "mutation-verdict:behavior:store-url-refuses-a-host-outside-its-letters",
+                  "mutation-verdict:behavior:store-url-refuses-a-member-not-listed",
+                  "mutation-verdict:behavior:store-url-refuses-a-member-twice",
+                  "mutation-verdict:behavior:store-url-refuses-a-password-that-does-not-decode",
+                  "mutation-verdict:behavior:store-url-refuses-a-path-that-does-not-decode",
+                  "mutation-verdict:behavior:store-url-refuses-a-port-that-is-no-port",
+                  "mutation-verdict:behavior:store-url-refuses-a-query-that-does-not-decode",
+                  "mutation-verdict:behavior:store-url-refuses-a-scheme-not-listed",
+                  "mutation-verdict:behavior:store-url-refuses-a-user-name-that-does-not-decode",
+                  "mutation-verdict:behavior:store-url-refuses-an-at-after-the-host",
               ))
           else:
               print('Base registry does not need the re-aim bridge.')

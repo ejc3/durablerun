@@ -64,68 +64,96 @@ describe('the one reader of a server URL', () => {
     const HOST = 'must name a host after its //'
     const PORT = 'must write its port as a number from 1 to 65535'
     const MEMBER = 'holds a query member this store does not take; it takes mode, options'
-    const cases: readonly (readonly [url: string, says: string, marker: string])[] = [
-      // A scheme that is not listed, and a listed one with no // after it.
-      ['other://db.example.io/app', START, 'store-url-refuses-a-scheme-not-listed'],
-      ['db:me:pw%40db.example.io/app', START, 'store-url-refuses-a-scheme-not-listed'],
-      ['db:/db.example.io/app', START, 'store-url-refuses-a-scheme-not-listed'],
-      ['db.example.io/app', START, 'store-url-refuses-a-scheme-not-listed'],
+    // Each row is one refusal: the mutation of the reader its URLs fail under, the sentence,
+    // and the URLs, in the order the reader checks.
+    const cases: readonly (readonly [marker: string, says: string, urls: readonly string[]])[] = [
+      [
+        'mutation-verdict:behavior:store-url-refuses-a-scheme-not-listed',
+        START,
+        ['other://db.example.io/app', 'db.example.io/app'],
+      ],
+      [
+        'mutation-verdict:behavior:store-url-needs-its-slashes',
+        START,
+        ['db:me:pw%40db.example.io/app', 'db:/db.example.io/app'],
+      ],
       // An unencoded / ? or # in a password ends the host early, and the @ lands after it.
-      ['db://me:p/w@db.example.io/app', AT, 'store-url-refuses-an-at-after-the-host'],
-      ['db://me:p?w@db.example.io/app', AT, 'store-url-refuses-an-at-after-the-host'],
-      ['db://me:p#w@db.example.io/app', AT, 'store-url-refuses-an-at-after-the-host'],
-      ['db://db.example.io/app?mode=a@b', AT, 'store-url-refuses-an-at-after-the-host'],
-      ['db://db.example.io/app#frag', 'must hold no #', 'store-url-refuses-a-fragment'],
-      ['db://db.example.io/app?mode=x#', 'must hold no #', 'store-url-refuses-a-fragment'],
-      // Each decoded part is checked: the user name, the password, the path, a query name and
-      // a query value.
       [
-        'db://m%zz:pw@db.example.io/app',
-        DECODE,
-        'store-url-refuses-a-user-name-that-does-not-decode',
+        'mutation-verdict:behavior:store-url-refuses-an-at-after-the-host',
+        AT,
+        [
+          'db://me:p/w@db.example.io/app',
+          'db://me:p?w@db.example.io/app',
+          'db://me:p#w@db.example.io/app',
+          'db://db.example.io/app?mode=a@b',
+        ],
       ],
       [
-        'db://me:p%zz@db.example.io/app',
-        DECODE,
-        'store-url-refuses-a-password-that-does-not-decode',
+        'mutation-verdict:behavior:store-url-refuses-a-fragment',
+        'must hold no #',
+        ['db://db.example.io/app#frag', 'db://db.example.io/app?mode=x#'],
       ],
-      ['db://db.example.io/a%zz', DECODE, 'store-url-refuses-a-path-that-does-not-decode'],
-      ['db://db.example.io/app?mode=%zz', DECODE, 'store-url-refuses-a-query-that-does-not-decode'],
-      ['db://db.example.io/app?m%zz=x', DECODE, 'store-url-refuses-a-query-that-does-not-decode'],
+      // Each decoded part is checked: the user name, the password, the path, a query value and
+      // a query name.
+      [
+        'mutation-verdict:behavior:store-url-refuses-a-user-name-that-does-not-decode',
+        DECODE,
+        ['db://m%zz:pw@db.example.io/app'],
+      ],
+      [
+        'mutation-verdict:behavior:store-url-refuses-a-password-that-does-not-decode',
+        DECODE,
+        ['db://me:p%zz@db.example.io/app'],
+      ],
+      [
+        'mutation-verdict:behavior:store-url-refuses-a-path-that-does-not-decode',
+        DECODE,
+        ['db://db.example.io/a%zz'],
+      ],
+      [
+        'mutation-verdict:behavior:store-url-refuses-a-query-that-does-not-decode',
+        DECODE,
+        ['db://db.example.io/app?mode=%zz', 'db://db.example.io/app?m%zz=x'],
+      ],
       // The host is written with its own letters, and nothing in it is decoded.
-      ['db:///app', HOST, 'store-url-refuses-a-host-outside-its-letters'],
-      ['db://me:pw@/app', HOST, 'store-url-refuses-a-host-outside-its-letters'],
       [
-        'db://me:pw@db.example.io\\evil.example.io/app',
+        'mutation-verdict:behavior:store-url-refuses-a-host-outside-its-letters',
         HOST,
-        'store-url-refuses-a-host-outside-its-letters',
+        [
+          'db:///app',
+          'db://me:pw@/app',
+          'db://me:pw@db.example.io\\evil.example.io/app',
+          'db://db%2Eexample.io/app',
+          'db://db example.io/app',
+          'db://[::1/app',
+        ],
       ],
-      ['db://db%2Eexample.io/app', HOST, 'store-url-refuses-a-host-outside-its-letters'],
-      ['db://db example.io/app', HOST, 'store-url-refuses-a-host-outside-its-letters'],
-      ['db://[::1/app', HOST, 'store-url-refuses-a-host-outside-its-letters'],
-      ['db://db.example.io:/app', PORT, 'store-url-refuses-a-port-that-is-no-port'],
-      ['db://db.example.io:0/app', PORT, 'store-url-refuses-a-port-that-is-no-port'],
-      ['db://db.example.io:65536/app', PORT, 'store-url-refuses-a-port-that-is-no-port'],
-      ['db://db.example.io:54a3/app', PORT, 'store-url-refuses-a-port-that-is-no-port'],
-      ['db://db.example.io:5433:5434/app', PORT, 'store-url-refuses-a-port-that-is-no-port'],
       [
-        'db://db.example.io/app?host=evil.example.io',
+        'mutation-verdict:behavior:store-url-refuses-a-port-that-is-no-port',
+        PORT,
+        [
+          'db://db.example.io:/app',
+          'db://db.example.io:0/app',
+          'db://db.example.io:65536/app',
+          'db://db.example.io:54a3/app',
+          'db://db.example.io:5433:5434/app',
+        ],
+      ],
+      [
+        'mutation-verdict:behavior:store-url-refuses-a-member-not-listed',
         MEMBER,
-        'store-url-refuses-a-member-not-listed',
+        ['db://db.example.io/app?host=evil.example.io', 'db://db.example.io/app?Mode=x'],
       ],
-      ['db://db.example.io/app?Mode=x', MEMBER, 'store-url-refuses-a-member-not-listed'],
       [
-        'db://db.example.io/app?mode=x&mode=y',
+        'mutation-verdict:behavior:store-url-refuses-a-member-twice',
         'names a query member twice',
-        'store-url-refuses-a-member-twice',
+        ['db://db.example.io/app?mode=x&mode=y'],
       ],
     ]
-    for (const [url, says, marker] of cases) {
-      const refused = refusal(url)
-      expect({ url, says: refused.includes(says) }, `mutation-verdict:behavior:${marker}`).toEqual({
-        url,
-        says: true,
-      })
+    for (const [marker, says, urls] of cases) {
+      for (const url of urls) {
+        expect({ url, says: refusal(url).includes(says) }, marker).toEqual({ url, says: true })
+      }
     }
     // A store that takes no member says so, and names none.
     expect(refusal('db://db.example.io/app?mode=x', [])).toBe('must hold no query')

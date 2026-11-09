@@ -204,20 +204,14 @@ describe('the store opener', () => {
       expect(databaseFiles(dir)).toEqual(['a b.sqlite', 'a#b.sqlite', 'a?b.sqlite'])
       const doctor = async (url: string) =>
         (await runCli(['doctor', '--queue', 'q', '--json'], { DURABLERUN_STORE_URL: url })).exit
-      expect(
-        {
-          space: await doctor(`file:${join(dir, 'a%20b.sqlite')}`),
-          question: await doctor(`file:${join(dir, 'a%3Fb.sqlite')}`),
-          hash: await doctor(`file:${join(dir, 'a%23b.sqlite')}`),
-        },
-        'mutation-verdict:behavior:cli-file-url-reads-the-client-path',
-      ).toEqual({ space: 0, question: 0, hash: 0 })
+      expect({
+        space: await doctor(`file:${join(dir, 'a%20b.sqlite')}`),
+        question: await doctor(`file:${join(dir, 'a%3Fb.sqlite')}`),
+        hash: await doctor(`file:${join(dir, 'a%23b.sqlite')}`),
+      }).toEqual({ space: 0, question: 0, hash: 0 })
       // An unencoded # starts a fragment and an unencoded ? a query, and a file: URL takes
       // neither, so each is refused.
-      expect(
-        await doctor(`file:${join(dir, 'a')}#b.sqlite`),
-        'mutation-verdict:behavior:cli-file-url-refuses-a-fragment',
-      ).toBe(2)
+      expect(await doctor(`file:${join(dir, 'a')}#b.sqlite`)).toBe(2)
       expect(await doctor(`file:${join(dir, 'a b.sqlite')}?mode=rw`)).toBe(2)
       // A client that throws as it is made, here for a directory that is not there, is
       // answered with exit 2 and a sentence of the CLI's own.

@@ -258,32 +258,31 @@ interface ServerDialect {
   readonly token: boolean
 }
 
-const SERVERS: readonly ServerDialect[] = [
-  {
-    name: 'PostgreSQL',
-    schemes: ['postgres:', 'postgresql:'],
-    credentials: true,
-    free: ['options'],
-    listed: [['sslmode', 'disable']],
-    token: false,
-  },
-  {
-    name: 'MySQL',
-    schemes: ['mysql:'],
-    credentials: true,
-    free: [],
-    listed: [['ssl-mode', 'DISABLED']],
-    token: false,
-  },
-  {
-    name: 'libSQL',
-    schemes: ['libsql:', 'https:', 'wss:'],
-    credentials: false,
-    free: ['authToken'],
-    listed: [['tls', '1']],
-    token: true,
-  },
-]
+const POSTGRESQL: ServerDialect = {
+  name: 'PostgreSQL',
+  schemes: ['postgres:', 'postgresql:'],
+  credentials: true,
+  free: ['options'],
+  listed: [['sslmode', 'disable']],
+  token: false,
+}
+const MYSQL: ServerDialect = {
+  name: 'MySQL',
+  schemes: ['mysql:'],
+  credentials: true,
+  free: [],
+  listed: [['ssl-mode', 'DISABLED']],
+  token: false,
+}
+const LIBSQL: ServerDialect = {
+  name: 'libSQL',
+  schemes: ['libsql:', 'https:', 'wss:'],
+  credentials: false,
+  free: ['authToken'],
+  listed: [['tls', '1']],
+  token: true,
+}
+const SERVERS: readonly ServerDialect[] = [POSTGRESQL, MYSQL, LIBSQL]
 
 /** Query members some driver reads out of a URL. A store takes only the ones its row lists. */
 const DRIVER_MEMBERS = [
@@ -423,23 +422,32 @@ async function sweep(cases: readonly SweepCase[], run: Runner): Promise<Swept> {
   }
 }
 
+/** Sweeps one store's schemes in process. `marker` names the mutation a broken case answers. */
+async function sweepsClean(dialect: ServerDialect, marker: string): Promise<void> {
+  const port = await closedPort()
+  const cases = dialect.schemes.flatMap((scheme) => serverCases(dialect, scheme, port))
+  const swept = await sweep(cases, inProcess)
+  expect(swept.broken, marker).toEqual([])
+  // The sweep did something: each scheme has cases the rule takes and cases it refuses.
+  expect({
+    taken: swept.taken >= 4 * dialect.schemes.length,
+    refused: swept.refused >= 40 * dialect.schemes.length,
+  }).toEqual({ taken: true, refused: true })
+}
+
 describe('the sweep of a secret through every position of a store URL', () => {
-  for (const dialect of SERVERS) {
-    it(`${dialect.name}: a secret in any position prints in no stream, and every connection goes to the host --target names`, async () => {
-      const port = await closedPort()
-      const cases = dialect.schemes.flatMap((scheme) => serverCases(dialect, scheme, port))
-      const swept = await sweep(cases, inProcess)
-      expect(
-        swept.broken,
-        `mutation-verdict:behavior:cli-url-sweep-${dialect.name.toLowerCase()}`,
-      ).toEqual([])
-      // The sweep did something: each scheme has cases the rule takes and cases it refuses.
-      expect({
-        taken: swept.taken >= 4 * dialect.schemes.length,
-        refused: swept.refused >= 40 * dialect.schemes.length,
-      }).toEqual({ taken: true, refused: true })
-    }, 240_000)
-  }
+  // One case for each store, each with a title of its own, so a failure names its store.
+  it('PostgreSQL: a secret in any position prints in no stream, and every connection goes to the host --target names', async () => {
+    await sweepsClean(POSTGRESQL, 'mutation-verdict:behavior:cli-url-sweep-postgresql')
+  }, 240_000)
+
+  it('MySQL: a secret in any position prints in no stream, and every connection goes to the host --target names', async () => {
+    await sweepsClean(MYSQL, 'mutation-verdict:behavior:cli-url-sweep-mysql')
+  }, 240_000)
+
+  it('libSQL: a secret in any position prints in no stream, and every connection goes to the host --target names', async () => {
+    await sweepsClean(LIBSQL, 'mutation-verdict:behavior:cli-url-sweep-libsql')
+  }, 240_000)
 
   it('a libSQL file: a secret outside the path is refused, and a write creates the file --target names and no other', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'durablerun-url-sweep-'))

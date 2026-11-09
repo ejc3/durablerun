@@ -427,10 +427,11 @@ describe('redaction', () => {
         { DURABLERUN_STORE_URL: url },
         opener,
       )
-      expect(
-        { url: url.replaceAll(CREDENTIAL, '<credential>'), exit: run.exit, sent: sent().length },
-        'mutation-verdict:behavior:cli-refuses-a-store-url-it-cannot-read',
-      ).toEqual({ url: url.replaceAll(CREDENTIAL, '<credential>'), exit: 2, sent: 0 })
+      expect({
+        url: url.replaceAll(CREDENTIAL, '<credential>'),
+        exit: run.exit,
+        sent: sent().length,
+      }).toEqual({ url: url.replaceAll(CREDENTIAL, '<credential>'), exit: 2, sent: 0 })
     }
   })
 

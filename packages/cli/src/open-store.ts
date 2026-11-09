@@ -242,7 +242,6 @@ function storeReading<Executor extends SqlExecutor & { close(): void | Promise<v
   }
 }
 
-/** A store's loader: it imports the one store package the URL picks and has it read the URL. */
 /**
  * A store's client, made from a reading. A client that throws as it is made, as libSQL's does
  * for a file in a directory that is not there, is answered by a sentence of the CLI's own:
@@ -258,6 +257,7 @@ function opened<Executor>(open: () => Executor): Executor {
   }
 }
 
+/** A store's loader: it imports the one store package the URL picks and has it read the URL. */
 type Loader = (url: string, token: string | undefined) => Promise<StoreReading>
 
 const libsql: Loader = async (url, token) => {

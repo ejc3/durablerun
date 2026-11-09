@@ -16357,9 +16357,6 @@ QUESTION_TOKEN_DELTA_REASONS = {
     "cli-stats-exits-10-for-a-corrupt-row": (
         "replacement removes a TypeScript conditional token, not a SQL bind"
     ),
-    "cli-file-url-reads-the-client-path": (
-        "replacement adds a TypeScript default operator and a string holding a question mark, not a SQL bind"
-    ),
     "cli-unreadable-reason-needs-reveal": (
         "replacement removes a TypeScript conditional token, not a SQL bind"
     ),
@@ -16496,6 +16493,30 @@ QUESTION_TOKEN_DELTA_REASONS = {
     ),
     "transport-closing-worker-answer-ends-its-connection": (
         "replacement removes a TypeScript conditional token, not a SQL bind"
+    ),
+    "store-url-needs-its-slashes": (
+        "replacement adds a non-capturing group and its optional mark inside a regular expression, not SQL binds"
+    ),
+    "store-url-refuses-an-at-after-the-host": (
+        "replacement removes a TypeScript nullish-coalescing token, not a SQL bind"
+    ),
+    "store-url-host-part-ends-at-a-question-mark": (
+        "replacement removes a question mark from a character class of a regular expression, not a SQL bind"
+    ),
+    "postgres-url-hands-a-port-always": (
+        "replacement puts a TypeScript conditional token where a nullish-coalescing token stood, not a SQL bind"
+    ),
+    "postgres-url-reads-sslmode": (
+        "replacement removes a TypeScript conditional token, not a SQL bind"
+    ),
+    "mysql-url-hands-a-port-always": (
+        "replacement puts a TypeScript conditional token where a nullish-coalescing token stood, not a SQL bind"
+    ),
+    "mysql-url-reads-ssl-mode": (
+        "replacement removes a TypeScript conditional token, not a SQL bind"
+    ),
+    "libsql-server-url-holds-no-token": (
+        "replacement removes a TypeScript conditional token and a string holding a question mark, not SQL binds"
     ),
 }
 
@@ -17430,7 +17451,7 @@ MUTATION_SPECS.extend(
         (
             "cli-read-creates-no-file",
             "packages/cli/src/open-store.ts",
-            "  if (!mayCreate && file !== undefined && !existsSync(file)) {\n",
+            "  if (options.mayCreate !== true && reading.file !== undefined && !existsSync(reading.file)) {\n",
             "  if (false) { // MUTATION: a read opens a file: URL that names no file\n",
             "a read of a file: URL that names no file creates an empty database there",
         ),
@@ -17496,46 +17517,18 @@ VERDICTS.update(
 )
 VERDICTS["cli-migrate-refuses-a-newer-schema"] = VERDICTS["cli-refuses-a-newer-schema"]
 
-# The operator CLI's second round: a store URL and its credential never print, a file: URL
-# is read as the libSQL client reads it, a write needs a target it can name, an unreadable
-# row has its own exit, every declared batch label is sent, and imports are held by where
-# they resolve.
+# The operator CLI's second round: a store URL and its credential never print, a client
+# that throws as it is made is answered as the URL's, a write needs a target it can name, an
+# unreadable row has its own exit, every declared batch label is sent, and imports are held
+# by where they resolve.
 MUTATION_SPECS.extend(
     (
         (
             "cli-store-url-prints-no-credential",
             "packages/cli/src/open-store.ts",
-            "    throw new StoreUrlError(UNPARSED_URL)\n",
-            "    throw Object.assign(new TypeError('Invalid URL'), { input: url }) // MUTATION: a URL that does not parse is refused by its own parse error, which holds the URL\n",
-            "a store URL that does not parse throws out of main, and the bin prints the error with the whole URL, its password included",
-        ),
-        (
-            "cli-refuses-a-store-url-it-cannot-read",
-            "packages/cli/src/open-store.ts",
-            "    decodeURIComponent(parsed.password)\n",
-            "    // MUTATION: a password that does not percent-decode reaches the driver\n",
-            "a PostgreSQL password that does not percent-decode reaches the driver, which fails on it as it connects, and the CLI answers exit 6, safe to repeat, for a URL no repeat can fix",
-        ),
-        (
-            "cli-store-url-refuses-an-at-outside-its-authority",
-            "packages/cli/src/open-store.ts",
-            "  if (url.includes('@', authorityEnd(url, scheme))) {\n",
-            "  if (false) { // MUTATION: an @ after the authority is let through\n",
-            "a password with an unencoded # / or ? parses with its rest as the host, the port or the query, which the --target mismatch message, a driver's error and mysql2's console warning print",
-        ),
-        (
-            "cli-store-url-authority-ends-at-a-backslash-in-https",
-            "packages/cli/src/open-store.ts",
-            "  const end = SPECIAL_SCHEMES.has(scheme) ? /[/?#\\\\]/g : /[/?#]/g\n",
-            "  const end = SPECIAL_SCHEMES.has(scheme) ? /[/?#]/g : /[/?#]/g // MUTATION: a backslash does not end an https: host\n",
-            "an https: URL whose password holds digits and then a backslash parses with those digits as the port, and migrate's --target mismatch message quotes them",
-        ),
-        (
-            "cli-libsql-url-refuses-a-password",
-            "packages/cli/src/open-store.ts",
-            "  if (LOADERS[scheme] === libsql && (parsed.username !== '' || parsed.password !== '')) {\n",
-            "  if (false) { // MUTATION: a libSQL server's URL may carry a password, which its client quotes\n",
-            "a libSQL server's URL with a password reaches its client, whose fetch quotes the whole URL in an error --reveal prints",
+            "    throw new StoreUrlError(\n      `DURABLERUN_STORE_URL ${read.refused}. The URL is not printed, because it can hold a password`,\n    )\n",
+            "    throw new TypeError(`Invalid URL: ${read.refused}`) // MUTATION: a URL its store refuses throws an error that is not the CLI's\n",
+            "a URL its store refuses throws out of main as an error that is not the CLI's, and the bin answers it as a defect of the CLI where exit 2 says the URL is wrong",
         ),
         (
             "cli-last-catch-prints-only-a-name",
@@ -17545,25 +17538,11 @@ MUTATION_SPECS.extend(
             "the bin's last catch prints an unexpected error's message, which can quote the store URL and its password",
         ),
         (
-            "cli-file-url-reads-the-client-path",
-            "packages/cli/src/open-store.ts",
-            "    return file.path\n",
-            "    return url.slice('file:'.length).split('?')[0] ?? '' // MUTATION: a file: URL's path is read undecoded\n",
-            "the read guard and --target read a file: URL's path undecoded, so a read checks one file and the client opens another",
-        ),
-        (
-            "cli-file-url-refuses-a-fragment",
-            "packages/cli/src/open-store.ts",
-            "    if (file === undefined || file.rest.startsWith('#')) {\n",
-            "    if (file === undefined) { // MUTATION: a file: URL may carry a fragment\n",
-            "a file: URL with a fragment, which the client refuses, is checked by the path before the fragment and answered as a missing database",
-        ),
-        (
             "cli-refuses-a-url-its-store-client-refuses",
             "packages/cli/src/open-store.ts",
-            "  const executor = openedBy(() => store.LibsqlExecutor.open(url, token))\n",
-            "  const executor = store.LibsqlExecutor.open(url, token) // MUTATION: a URL the client refuses is answered as a defect\n",
-            "a URL the libSQL client refuses as it is made is answered with exit 1, a defect, and its message can quote the URL",
+            "      const executor = opened(() => read.open())\n",
+            "      const executor = read.open() // MUTATION: a client that throws as it is made is answered as a defect\n",
+            "a client that throws as it is made, as libSQL's does for a file in a directory that is not there, is answered as a defect of the CLI, and --reveal prints its message, which can quote the URL",
         ),
         (
             "cli-write-refuses-an-empty-target",
@@ -17610,29 +17589,11 @@ VERDICTS.update(
             "redaction a credential in the store URL or its token prints in no stream of any command, and every command answers with an exit code",
             "mutation-verdict:behavior:cli-store-url-prints-no-credential",
         ),
-        "cli-refuses-a-store-url-it-cannot-read": ExpectedVerdict(
-            "behavior",
-            "packages/cli/test/redaction.test.ts",
-            "redaction refuses a store URL that does not parse, a password that does not percent-decode, and a libSQL server's URL with a password, with exit 2",
-            "mutation-verdict:behavior:cli-refuses-a-store-url-it-cannot-read",
-        ),
         "cli-last-catch-prints-only-a-name": ExpectedVerdict(
             "behavior",
             "packages/cli/test/redaction.test.ts",
             "redaction the bin's last catch prints an unexpected error's name and nothing of its message or fields",
             "mutation-verdict:behavior:cli-last-catch-prints-only-a-name",
-        ),
-        "cli-file-url-reads-the-client-path": ExpectedVerdict(
-            "behavior",
-            "packages/cli/test/open-store.test.ts",
-            "the store opener reads a file: URL's path as the libSQL client decodes it, for the read guard and for --target",
-            "mutation-verdict:behavior:cli-file-url-reads-the-client-path",
-        ),
-        "cli-file-url-refuses-a-fragment": ExpectedVerdict(
-            "behavior",
-            "packages/cli/test/open-store.test.ts",
-            "the store opener reads a file: URL's path as the libSQL client decodes it, for the read guard and for --target",
-            "mutation-verdict:behavior:cli-file-url-refuses-a-fragment",
         ),
         "cli-refuses-a-url-its-store-client-refuses": ExpectedVerdict(
             "behavior",
@@ -17666,10 +17627,627 @@ VERDICTS.update(
         ),
     }
 )
-VERDICTS["cli-libsql-url-refuses-a-password"] = VERDICTS["cli-refuses-a-store-url-it-cannot-read"]
-VERDICTS["cli-store-url-refuses-an-at-outside-its-authority"] = VERDICTS["cli-refuses-a-store-url-it-cannot-read"]
-VERDICTS["cli-store-url-authority-ends-at-a-backslash-in-https"] = VERDICTS["cli-refuses-a-store-url-it-cannot-read"]
 VERDICTS["cli-unreadable-reason-needs-reveal"] = VERDICTS["cli-unreadable-row-exits-10"]
+
+# The one reading of a store URL (DESIGN.md §3.11). Each store package reads its URL once,
+# over core's reader of a server's URL, and hands its driver the reading and never the text.
+# One mutation per condition of each reader: what it refuses, what it hands the driver, and
+# that no refusal quotes a part of the URL (the sweep of a secret through every position).
+MUTATION_SPECS.extend(
+    (
+        (
+            "store-url-refuses-a-scheme-not-listed",
+            "packages/core/src/store-url.ts",
+            "  if (shape === null || scheme === undefined || !schemes.includes(scheme)) {\n",
+            "  if (shape === null || scheme === undefined) { // MUTATION: a scheme the store did not list is read\n",
+            "a URL under a scheme the store does not list is read, so a store opens a URL written for another",
+        ),
+        (
+            "store-url-needs-its-slashes",
+            "packages/core/src/store-url.ts",
+            "const SHAPE = /^([A-Za-z][A-Za-z0-9+.-]*:)\\/\\/([^/?#]*)([^?#]*)(?:\\?([^#]*))?(#.*)?$/s\n",
+            "const SHAPE = /^([A-Za-z][A-Za-z0-9+.-]*:)(?:\\/\\/)?([^/?#]*)([^?#]*)(?:\\?([^#]*))?(#.*)?$/s // MUTATION: a URL with no // after its scheme is read\n",
+            "a URL with no // after its scheme is read, and what follows the scheme is taken for the host though every driver reads it another way",
+        ),
+        (
+            "store-url-refuses-an-at-after-the-host",
+            "packages/core/src/store-url.ts",
+            "  if (`${rawPath}${rawQuery}${fragment ?? ''}`.includes('@')) {\n",
+            "  if (false) { // MUTATION: an @ after the host part is let through\n",
+            "a password with an unencoded / ? or # is read with its first piece as the host or the port, and --target and the driver are handed that piece",
+        ),
+        (
+            "store-url-host-part-ends-at-a-slash",
+            "packages/core/src/store-url.ts",
+            "const SHAPE = /^([A-Za-z][A-Za-z0-9+.-]*:)\\/\\/([^/?#]*)([^?#]*)(?:\\?([^#]*))?(#.*)?$/s\n",
+            "const SHAPE = /^([A-Za-z][A-Za-z0-9+.-]*:)\\/\\/([^?#]*)([^?#]*)(?:\\?([^#]*))?(#.*)?$/s // MUTATION: a / does not end the host part\n",
+            "the host part does not end at the first /, so a URL whose path holds an @ names the host after that @ where a driver dials the one before the path",
+        ),
+        (
+            "store-url-host-part-ends-at-a-question-mark",
+            "packages/core/src/store-url.ts",
+            "const SHAPE = /^([A-Za-z][A-Za-z0-9+.-]*:)\\/\\/([^/?#]*)([^?#]*)(?:\\?([^#]*))?(#.*)?$/s\n",
+            "const SHAPE = /^([A-Za-z][A-Za-z0-9+.-]*:)\\/\\/([^/#]*)([^?#]*)(?:\\?([^#]*))?(#.*)?$/s // MUTATION: a question mark does not end the host part\n",
+            "the host part does not end at the first ?, so a password with an unencoded ? is taken whole where a driver reads its first piece as the host",
+        ),
+        (
+            "store-url-host-part-ends-at-a-hash",
+            "packages/core/src/store-url.ts",
+            "const SHAPE = /^([A-Za-z][A-Za-z0-9+.-]*:)\\/\\/([^/?#]*)([^?#]*)(?:\\?([^#]*))?(#.*)?$/s\n",
+            "const SHAPE = /^([A-Za-z][A-Za-z0-9+.-]*:)\\/\\/([^/?]*)([^?#]*)(?:\\?([^#]*))?(#.*)?$/s // MUTATION: a # does not end the host part\n",
+            "the host part does not end at the first #, so a password with an unencoded # is taken whole where a driver reads its first piece as the host",
+        ),
+        (
+            "store-url-refuses-a-fragment",
+            "packages/core/src/store-url.ts",
+            "  if (fragment !== undefined) {\n",
+            "  if (false) { // MUTATION: a URL may end in a fragment\n",
+            "a URL with a # is read, and what follows an unencoded # in a database name is dropped without a word",
+        ),
+        (
+            "store-url-last-at-ends-the-credentials",
+            "packages/core/src/store-url.ts",
+            "  const at = authority.lastIndexOf('@')\n",
+            "  const at = authority.indexOf('@') // MUTATION: the first @ ends the user name and password\n",
+            "a password with an unencoded @ is cut at it, and the rest is read as the host",
+        ),
+        (
+            "store-url-refuses-a-user-name-that-does-not-decode",
+            "packages/core/src/store-url.ts",
+            "    (credentials !== undefined && user === undefined) ||\n",
+            "    false || // MUTATION: a user name that does not percent-decode is read\n",
+            "a user name that does not percent-decode is read as no user name, and the driver connects as its default user",
+        ),
+        (
+            "store-url-refuses-a-password-that-does-not-decode",
+            "packages/core/src/store-url.ts",
+            "    (colon >= 0 && password === undefined)\n",
+            "    false // MUTATION: a password that does not percent-decode is read\n",
+            "a password that does not percent-decode is read as no password, and the driver connects with its default",
+        ),
+        (
+            "store-url-refuses-a-path-that-does-not-decode",
+            "packages/core/src/store-url.ts",
+            "    path === undefined ||\n",
+            "    false || // MUTATION: a path that does not percent-decode is read\n",
+            "a path that does not percent-decode is read as no path at all, and a store makes its database name of that",
+        ),
+        (
+            "store-url-refuses-a-query-that-does-not-decode",
+            "packages/core/src/store-url.ts",
+            "    if (name === undefined || value === undefined) return { refused: DOES_NOT_DECODE }\n",
+            "    if (false) return { refused: DOES_NOT_DECODE } // MUTATION: a query that does not percent-decode is read\n",
+            "a query value that does not percent-decode is read as no value, and the store takes its member as left out",
+        ),
+        (
+            "store-url-refuses-a-host-outside-its-letters",
+            "packages/core/src/store-url.ts",
+            "const HOST = /^(?:\\[([0-9A-Fa-f:.]+)\\]|([A-Za-z0-9._-]+))(?::(.*))?$/s\n",
+            "const HOST = /^(?:\\[([0-9A-Fa-f:.]+)\\]|([^:]*))(?::(.*))?$/s // MUTATION: a host may be empty or hold any character but a colon\n",
+            "a host that is empty, or holds a backslash, a space or a percent escape, is read and handed to the driver, which may dial another host than --target names",
+        ),
+        (
+            "store-url-refuses-a-port-that-is-no-port",
+            "packages/core/src/store-url.ts",
+            "    (!PORT.test(writtenPort) || port === undefined || port < 1 || port > 65535)\n",
+            "    (port === undefined || port < 1 || port > 65535) // MUTATION: a port is not held to digits\n",
+            "a port that is not a number is read and handed to the driver as no number",
+        ),
+        (
+            "store-url-refuses-port-zero",
+            "packages/core/src/store-url.ts",
+            "    (!PORT.test(writtenPort) || port === undefined || port < 1 || port > 65535)\n",
+            "    (!PORT.test(writtenPort) || port === undefined || port > 65535) // MUTATION: port 0 is read\n",
+            "port 0 is read and handed to the driver, which dials its default port where --target names 0",
+        ),
+        (
+            "store-url-refuses-a-port-above-65535",
+            "packages/core/src/store-url.ts",
+            "    (!PORT.test(writtenPort) || port === undefined || port < 1 || port > 65535)\n",
+            "    (!PORT.test(writtenPort) || port === undefined || port < 1) // MUTATION: a port above 65535 is read\n",
+            "a port above 65535 is read and handed to the driver, which no server listens on",
+        ),
+        (
+            "store-url-refuses-a-member-not-listed",
+            "packages/core/src/store-url.ts",
+            "    if (!members.includes(name)) {\n",
+            "    if (false) { // MUTATION: any query member is read\n",
+            "a query member the store does not list is read and dropped, so a URL that asks for what the store does not do is opened as if it had not asked",
+        ),
+        (
+            "store-url-refuses-a-member-twice",
+            "packages/core/src/store-url.ts",
+            "    if (taken.has(name)) return { refused: 'names a query member twice' }\n",
+            "    if (false) return { refused: 'names a query member twice' } // MUTATION: the last of two members stands\n",
+            "a query member written twice is read as its last value, where a driver may read its first",
+        ),
+        (
+            "postgres-url-hands-the-host-it-names",
+            "packages/store-postgres/src/store-url.ts",
+            "      host: read.host,\n",
+            "      // MUTATION: the driver is not handed the host\n",
+            "the driver is not handed the URL's host, and dials the one its environment names while --target names the URL's",
+        ),
+        (
+            "postgres-url-hands-a-port-always",
+            "packages/store-postgres/src/store-url.ts",
+            "      port: read.port ?? 5432,\n",
+            "      ...(read.port === undefined ? {} : { port: read.port }), // MUTATION: no port is handed when the URL writes none\n",
+            "with no port in the URL the driver takes the port its environment names, and dials a server --target does not name",
+        ),
+        (
+            "postgres-url-reads-sslmode",
+            "packages/store-postgres/src/store-url.ts",
+            "      ...(ssl === undefined ? {} : { ssl }),\n",
+            "      // MUTATION: sslmode is read and not handed to the driver\n",
+            "sslmode is read and never handed to the driver, so a URL that requires TLS connects as the driver's default decides",
+        ),
+        (
+            "postgres-url-refuses-an-sslmode-not-listed",
+            "packages/store-postgres/src/store-url.ts",
+            "  if (sslmode !== undefined && ssl === undefined) {\n",
+            "  if (false) { // MUTATION: an sslmode outside the list is read\n",
+            "an sslmode outside the list, as prefer or a mistyped require, is read as no sslmode, and the connection may not be encrypted",
+        ),
+        (
+            "postgres-url-takes-two-query-members",
+            "packages/store-postgres/src/store-url.ts",
+            "  const read = readServerUrl(url, ['postgres:', 'postgresql:'], ['sslmode', 'options'])\n",
+            "  const read = readServerUrl(url, ['postgres:', 'postgresql:'], ['sslmode', 'options', 'host']) // MUTATION: the query may name a host\n",
+            "a URL whose query names a host is read, and --target names a host the query was written to replace",
+        ),
+        (
+            "postgres-pool-is-handed-no-url",
+            "packages/store-postgres/src/store-url.ts",
+            "  return { ...read.config, ...stated }\n",
+            "  return { ...read.config, ...stated, connectionString } // MUTATION: the pool is handed the URL as well\n",
+            "the pool is handed the URL's text beside its reading, and the driver reads the URL a second time by its own rules",
+        ),
+        (
+            "mysql-url-hands-the-host-it-names",
+            "packages/store-mysql/src/store-url.ts",
+            "      host: read.host,\n",
+            "      // MUTATION: the driver is not handed the host\n",
+            "the driver is not handed the URL's host, and dials its own default while --target names the URL's",
+        ),
+        (
+            "mysql-url-hands-a-port-always",
+            "packages/store-mysql/src/store-url.ts",
+            "      port: read.port ?? 3306,\n",
+            "      ...(read.port === undefined ? {} : { port: read.port }), // MUTATION: no port is handed when the URL writes none\n",
+            "with no port in the URL the driver is handed none, and the port it dials is its own default and not this reading's",
+        ),
+        (
+            "mysql-url-reads-ssl-mode",
+            "packages/store-mysql/src/store-url.ts",
+            "      ...(ssl === undefined ? {} : { ssl }),\n",
+            "      // MUTATION: ssl-mode is read and not handed to the driver\n",
+            "ssl-mode is read and never handed to the driver, so a URL that requires TLS connects with none",
+        ),
+        (
+            "mysql-url-refuses-an-ssl-mode-not-listed",
+            "packages/store-mysql/src/store-url.ts",
+            "  if (mode !== undefined && !SSL_MODES.has(mode)) {\n",
+            "  if (false) { // MUTATION: an ssl-mode outside the list is read\n",
+            "an ssl-mode outside the list, as PREFERRED or a lower-case required, is read as none, and the connection is not encrypted",
+        ),
+        (
+            "mysql-url-takes-one-query-member",
+            "packages/store-mysql/src/store-url.ts",
+            "  const read = readServerUrl(url, ['mysql:'], ['ssl-mode'])\n",
+            "  const read = readServerUrl(url, ['mysql:'], ['ssl-mode', 'multipleStatements']) // MUTATION: the query may name an option of the pool\n",
+            "a URL whose query names an option of the pool is read, where the store takes ssl-mode alone",
+        ),
+        (
+            "mysql-pool-is-handed-no-url",
+            "packages/store-mysql/src/store-url.ts",
+            "  return { ...read.options, ...stated }\n",
+            "  return { ...read.options, ...stated, uri } // MUTATION: the pool is handed the URL as well\n",
+            "the pool is handed the URL's text beside its reading, and the driver reads the URL a second time, its query members included",
+        ),
+        (
+            "libsql-file-url-hands-the-path-it-names",
+            "packages/store-libsql/src/store-url.ts",
+            "  return { scheme: 'file:', target: path, file, url: pathToFileURL(file).href }\n",
+            "  return { scheme: 'file:', target: path, file, url: `file:${rawPath}` } // MUTATION: the client is handed the path as the URL writes it\n",
+            "the client is handed the path as the URL writes it and decodes it by its own rules, so it can open another file than the one --target names and the read guard checks",
+        ),
+        (
+            "libsql-file-url-refuses-a-host",
+            "packages/store-libsql/src/store-url.ts",
+            "  if (host !== '') {\n",
+            "  if (false) { // MUTATION: a file: URL may name a host\n",
+            "a file: URL with a host is read by its path alone, where the client refuses the host or opens a path under it",
+        ),
+        (
+            "libsql-file-url-refuses-a-query",
+            "packages/store-libsql/src/store-url.ts",
+            "  if (query !== undefined && query !== '') {\n",
+            "  if (false) { // MUTATION: a file: URL may carry a query\n",
+            "a file: URL with a query is read by its path alone, and what the query asked for is dropped without a word",
+        ),
+        (
+            "libsql-file-url-refuses-a-fragment",
+            "packages/store-libsql/src/store-url.ts",
+            "  if (fragment !== undefined) {\n",
+            "  if (false) { // MUTATION: a file: URL may end in a fragment\n",
+            "a file: URL with a # is read by the path before it, and an unencoded # in a file name opens a file with a shorter name",
+        ),
+        (
+            "libsql-file-url-refuses-a-bad-escape",
+            "packages/store-libsql/src/store-url.ts",
+            "    path = decodeURIComponent(rawPath)\n",
+            "    path = rawPath // MUTATION: the path is not percent-decoded\n",
+            "a file: URL's path is read undecoded, so a path that does not percent-decode is taken and an escaped name opens a file named by its escapes",
+        ),
+        (
+            "libsql-file-url-refuses-memory-in-a-path",
+            "packages/store-libsql/src/store-url.ts",
+            "  if (path.includes(':memory:')) {\n",
+            "  if (false) { // MUTATION: a path may hold :memory: inside it\n",
+            "a path that holds :memory: inside a longer one is read as a file, where the client opens a database in memory and what a command writes is lost",
+        ),
+        (
+            "libsql-memory-url-takes-cache-only",
+            "packages/store-libsql/src/store-url.ts",
+            "    if (query !== undefined && query !== '' && !CACHE.test(query)) {\n",
+            "    if (false) { // MUTATION: a database in memory takes any query\n",
+            "file::memory: with any query is read, and the query is handed to the client as written",
+        ),
+        (
+            "libsql-server-url-holds-no-token",
+            "packages/store-libsql/src/store-url.ts",
+            "    url: `${read.scheme}//${read.target}${path}${tls === '0' ? '?tls=0' : ''}`,\n",
+            "    url, // MUTATION: the client is handed the URL as written\n",
+            "the client is handed the URL as written, the token in its query included, and reads it a second time",
+        ),
+        (
+            "libsql-server-url-refuses-a-password",
+            "packages/store-libsql/src/store-url.ts",
+            "  if (read.user !== undefined) {\n",
+            "  if (false) { // MUTATION: a libSQL server's URL may hold a user name and a password\n",
+            "a libSQL server's URL with a user name or a password is read, and the password is dropped where the operator meant a token",
+        ),
+        (
+            "libsql-server-url-reads-tls",
+            "packages/store-libsql/src/store-url.ts",
+            "  if (tls !== undefined && (read.scheme !== 'libsql:' || (tls !== '0' && tls !== '1'))) {\n",
+            "  if (tls !== undefined && tls !== '0' && tls !== '1') { // MUTATION: tls is read under any scheme\n",
+            "tls=0 is read on an https: URL, where the client refuses it by an error of its own",
+        ),
+        (
+            "libsql-server-url-reads-tls-as-0-or-1",
+            "packages/store-libsql/src/store-url.ts",
+            "  if (tls !== undefined && (read.scheme !== 'libsql:' || (tls !== '0' && tls !== '1'))) {\n",
+            "  if (tls !== undefined && read.scheme !== 'libsql:') { // MUTATION: tls takes any value\n",
+            "a tls value that is neither 0 nor 1 is read as TLS on, where the client refuses it by an error of its own",
+        ),
+        (
+            "libsql-server-url-needs-a-port-without-tls",
+            "packages/store-libsql/src/store-url.ts",
+            "  if (tls === '0' && read.port === undefined) {\n",
+            "  if (false) { // MUTATION: TLS is turned off with no port written\n",
+            "a URL that turns TLS off and writes no port is read, where the client refuses it by an error of its own",
+        ),
+        (
+            "libsql-server-url-takes-two-query-members",
+            "packages/store-libsql/src/store-url.ts",
+            "  const read = readServerUrl(url, SERVER_SCHEMES, ['tls', 'authToken'])\n",
+            "  const read = readServerUrl(url, SERVER_SCHEMES, ['tls', 'authToken', 'authtoken']) // MUTATION: a mistyped member is read\n",
+            "a query member the store does not list is read and dropped, so a token under a mistyped name is sent to no one and the command runs without it",
+        ),
+        (
+            "libsql-url-refuses-another-scheme",
+            "packages/store-libsql/src/store-url.ts",
+            "  if (!SERVER.test(url)) {\n",
+            "  if (false) { // MUTATION: any text goes to the reader of a server's URL\n",
+            "a URL under no scheme of libSQL's is refused by the sentence for a server's URL, which names no file: and no :memory: form",
+        ),
+        (
+            "libsql-url-takes-a-token-once",
+            "packages/store-libsql/src/store-url.ts",
+            "  if (read.authToken !== undefined) {\n",
+            "  if (false) { // MUTATION: a token beside the URL stands over one in it\n",
+            "a token in the URL's query and another beside the URL are both taken, and the one beside it is used without a word",
+        ),
+        (
+            "cli-url-sweep-postgresql",
+            "packages/store-postgres/src/store-url.ts",
+            "    return { refused: `must write sslmode as one of ${[...SSL_MODES.keys()].join(', ')}` }\n",
+            "    return { refused: `must write sslmode as one of ${[...SSL_MODES.keys()].join(', ')}, and not ${sslmode}` } // MUTATION: a refusal quotes the value it refuses\n",
+            "a PostgreSQL URL's refusal quotes the sslmode value it refuses, which is a password when the URL is mistyped, and every command prints it",
+        ),
+        (
+            "cli-url-sweep-mysql",
+            "packages/store-mysql/src/store-url.ts",
+            "    return { refused: `must write ssl-mode as one of ${[...SSL_MODES.keys()].join(', ')}` }\n",
+            "    return { refused: `must write ssl-mode as one of ${[...SSL_MODES.keys()].join(', ')}, and not ${mode}` } // MUTATION: a refusal quotes the value it refuses\n",
+            "a MySQL URL's refusal quotes the ssl-mode value it refuses, which is a password when the URL is mistyped, and every command prints it",
+        ),
+        (
+            "cli-url-sweep-libsql",
+            "packages/store-libsql/src/store-url.ts",
+            "    return { refused: 'may write the query member tls as 0 or 1, and only on a libsql: URL' }\n",
+            "    return { refused: `may write the query member tls as 0 or 1, and only on a libsql: URL, and not ${tls}` } // MUTATION: a refusal quotes the value it refuses\n",
+            "a libSQL server URL's refusal quotes the tls value it refuses, which is a token when the URL is mistyped, and every command prints it",
+        ),
+        (
+            "cli-url-sweep-libsql-file",
+            "packages/store-libsql/src/store-url.ts",
+            "        'names a host before the path of its file, and a file: URL takes none; an absolute path is written file:/path or file:///path',\n",
+            "        `names the host ${host} before the path of its file, and a file: URL takes none; an absolute path is written file:/path or file:///path`, // MUTATION: a refusal quotes the host it refuses\n",
+            "a file: URL's refusal quotes the host it refuses, which is whatever a mistyped URL holds there, and every command prints it",
+        ),
+    )
+)
+VERDICTS.update(
+    {
+        "store-url-refuses-a-scheme-not-listed": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
+            "mutation-verdict:behavior:store-url-refuses-a-scheme-not-listed",
+        ),
+        "store-url-needs-its-slashes": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
+            "mutation-verdict:behavior:store-url-needs-its-slashes",
+        ),
+        "store-url-refuses-an-at-after-the-host": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
+            "mutation-verdict:behavior:store-url-refuses-an-at-after-the-host",
+        ),
+        "store-url-refuses-a-fragment": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
+            "mutation-verdict:behavior:store-url-refuses-a-fragment",
+        ),
+        "store-url-last-at-ends-the-credentials": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL ends the user name and password at the last @ before the first / ? or #, and divides them at the first colon",
+            "mutation-verdict:behavior:store-url-last-at-ends-the-credentials",
+        ),
+        "store-url-refuses-a-user-name-that-does-not-decode": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
+            "mutation-verdict:behavior:store-url-refuses-a-user-name-that-does-not-decode",
+        ),
+        "store-url-refuses-a-password-that-does-not-decode": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
+            "mutation-verdict:behavior:store-url-refuses-a-password-that-does-not-decode",
+        ),
+        "store-url-refuses-a-path-that-does-not-decode": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
+            "mutation-verdict:behavior:store-url-refuses-a-path-that-does-not-decode",
+        ),
+        "store-url-refuses-a-query-that-does-not-decode": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
+            "mutation-verdict:behavior:store-url-refuses-a-query-that-does-not-decode",
+        ),
+        "store-url-refuses-a-host-outside-its-letters": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
+            "mutation-verdict:behavior:store-url-refuses-a-host-outside-its-letters",
+        ),
+        "store-url-refuses-a-port-that-is-no-port": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
+            "mutation-verdict:behavior:store-url-refuses-a-port-that-is-no-port",
+        ),
+        "store-url-refuses-a-member-not-listed": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
+            "mutation-verdict:behavior:store-url-refuses-a-member-not-listed",
+        ),
+        "store-url-refuses-a-member-twice": ExpectedVerdict(
+            "behavior",
+            "packages/core/test/store-url.test.ts",
+            "the one reader of a server URL refuses a URL it does not read, by a sentence that holds nothing of the URL",
+            "mutation-verdict:behavior:store-url-refuses-a-member-twice",
+        ),
+        "postgres-url-hands-the-host-it-names": ExpectedVerdict(
+            "behavior",
+            "packages/store-postgres/test/store-url.test.ts",
+            "the PostgreSQL reading of a store URL hands the driver the host and a port always, and the rest only when the URL writes it",
+            "mutation-verdict:behavior:postgres-url-hands-the-host-it-names",
+        ),
+        "postgres-url-hands-a-port-always": ExpectedVerdict(
+            "behavior",
+            "packages/store-postgres/test/store-url.test.ts",
+            "the PostgreSQL reading of a store URL hands the driver the host and a port always, and the rest only when the URL writes it",
+            "mutation-verdict:behavior:postgres-url-hands-a-port-always",
+        ),
+        "postgres-url-reads-sslmode": ExpectedVerdict(
+            "behavior",
+            "packages/store-postgres/test/store-url.test.ts",
+            "the PostgreSQL reading of a store URL reads sslmode into the TLS setting the driver is handed, and leaves it out when the URL does",
+            "mutation-verdict:behavior:postgres-url-reads-sslmode",
+        ),
+        "postgres-url-refuses-an-sslmode-not-listed": ExpectedVerdict(
+            "behavior",
+            "packages/store-postgres/test/store-url.test.ts",
+            "the PostgreSQL reading of a store URL reads sslmode into the TLS setting the driver is handed, and leaves it out when the URL does",
+            "mutation-verdict:behavior:postgres-url-refuses-an-sslmode-not-listed",
+        ),
+        "postgres-url-takes-two-query-members": ExpectedVerdict(
+            "behavior",
+            "packages/store-postgres/test/store-url.test.ts",
+            "the PostgreSQL reading of a store URL refuses a query member outside sslmode and options, so none can name another server",
+            "mutation-verdict:behavior:postgres-url-takes-two-query-members",
+        ),
+        "postgres-pool-is-handed-no-url": ExpectedVerdict(
+            "behavior",
+            "packages/store-postgres/test/store-url.test.ts",
+            "the PostgreSQL reading of a store URL makes a pool from what was read and never from the URL, given alone or inside a configuration",
+            "mutation-verdict:behavior:postgres-pool-is-handed-no-url",
+        ),
+        "mysql-url-hands-the-host-it-names": ExpectedVerdict(
+            "behavior",
+            "packages/store-mysql/test/store-url.test.ts",
+            "the MySQL reading of a store URL hands the driver the host and a port always, and the rest only when the URL writes it",
+            "mutation-verdict:behavior:mysql-url-hands-the-host-it-names",
+        ),
+        "mysql-url-hands-a-port-always": ExpectedVerdict(
+            "behavior",
+            "packages/store-mysql/test/store-url.test.ts",
+            "the MySQL reading of a store URL hands the driver the host and a port always, and the rest only when the URL writes it",
+            "mutation-verdict:behavior:mysql-url-hands-a-port-always",
+        ),
+        "mysql-url-reads-ssl-mode": ExpectedVerdict(
+            "behavior",
+            "packages/store-mysql/test/store-url.test.ts",
+            "the MySQL reading of a store URL reads ssl-mode by MySQL's own names, and encrypts nothing when the URL leaves it out",
+            "mutation-verdict:behavior:mysql-url-reads-ssl-mode",
+        ),
+        "mysql-url-refuses-an-ssl-mode-not-listed": ExpectedVerdict(
+            "behavior",
+            "packages/store-mysql/test/store-url.test.ts",
+            "the MySQL reading of a store URL reads ssl-mode by MySQL's own names, and encrypts nothing when the URL leaves it out",
+            "mutation-verdict:behavior:mysql-url-refuses-an-ssl-mode-not-listed",
+        ),
+        "mysql-url-takes-one-query-member": ExpectedVerdict(
+            "behavior",
+            "packages/store-mysql/test/store-url.test.ts",
+            "the MySQL reading of a store URL refuses a query member outside ssl-mode, so none sets an option of the pool",
+            "mutation-verdict:behavior:mysql-url-takes-one-query-member",
+        ),
+        "mysql-pool-is-handed-no-url": ExpectedVerdict(
+            "behavior",
+            "packages/store-mysql/test/store-url.test.ts",
+            "the MySQL reading of a store URL makes a pool from what was read and never from the URL, with the options the store fixes last",
+            "mutation-verdict:behavior:mysql-pool-is-handed-no-url",
+        ),
+        "libsql-file-url-hands-the-path-it-names": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL reads a file URL into one path, which names the file and is what the client is handed",
+            "mutation-verdict:behavior:libsql-file-url-hands-the-path-it-names",
+        ),
+        "libsql-file-url-refuses-a-host": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL refuses a file URL the client would read another way",
+            "mutation-verdict:behavior:libsql-file-url-refuses-a-host",
+        ),
+        "libsql-file-url-refuses-a-query": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL refuses a file URL the client would read another way",
+            "mutation-verdict:behavior:libsql-file-url-refuses-a-query",
+        ),
+        "libsql-file-url-refuses-a-fragment": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL refuses a file URL the client would read another way",
+            "mutation-verdict:behavior:libsql-file-url-refuses-a-fragment",
+        ),
+        "libsql-file-url-refuses-a-bad-escape": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL refuses a file URL the client would read another way",
+            "mutation-verdict:behavior:libsql-file-url-refuses-a-bad-escape",
+        ),
+        "libsql-file-url-refuses-memory-in-a-path": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL refuses a file URL the client would read another way",
+            "mutation-verdict:behavior:libsql-file-url-refuses-memory-in-a-path",
+        ),
+        "libsql-memory-url-takes-cache-only": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL refuses a file URL the client would read another way",
+            "mutation-verdict:behavior:libsql-memory-url-takes-cache-only",
+        ),
+        "libsql-server-url-holds-no-token": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL hands the client a server's URL with no token in it, and the token as a value beside it",
+            "mutation-verdict:behavior:libsql-server-url-holds-no-token",
+        ),
+        "libsql-server-url-refuses-a-password": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL refuses a server's URL that holds what a libSQL server does not take",
+            "mutation-verdict:behavior:libsql-server-url-refuses-a-password",
+        ),
+        "libsql-server-url-reads-tls": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL refuses a server's URL that holds what a libSQL server does not take",
+            "mutation-verdict:behavior:libsql-server-url-reads-tls",
+        ),
+        "libsql-server-url-needs-a-port-without-tls": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL refuses a server's URL that holds what a libSQL server does not take",
+            "mutation-verdict:behavior:libsql-server-url-needs-a-port-without-tls",
+        ),
+        "libsql-server-url-takes-two-query-members": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL refuses a server's URL that holds what a libSQL server does not take",
+            "mutation-verdict:behavior:libsql-server-url-takes-two-query-members",
+        ),
+        "libsql-url-refuses-another-scheme": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL refuses a server's URL that holds what a libSQL server does not take",
+            "mutation-verdict:behavior:libsql-url-refuses-another-scheme",
+        ),
+        "libsql-url-takes-a-token-once": ExpectedVerdict(
+            "behavior",
+            "packages/store-libsql/test/store-url.test.ts",
+            "the libSQL reading of a store URL refuses a server's URL that holds what a libSQL server does not take",
+            "mutation-verdict:behavior:libsql-url-takes-a-token-once",
+        ),
+        "cli-url-sweep-postgresql": ExpectedVerdict(
+            "behavior",
+            "packages/cli/test/store-url-sweep.test.ts",
+            "the sweep of a secret through every position of a store URL PostgreSQL: a secret in any position prints in no stream, and every connection goes to the host --target names",
+            "mutation-verdict:behavior:cli-url-sweep-postgresql",
+        ),
+        "cli-url-sweep-mysql": ExpectedVerdict(
+            "behavior",
+            "packages/cli/test/store-url-sweep.test.ts",
+            "the sweep of a secret through every position of a store URL MySQL: a secret in any position prints in no stream, and every connection goes to the host --target names",
+            "mutation-verdict:behavior:cli-url-sweep-mysql",
+        ),
+        "cli-url-sweep-libsql": ExpectedVerdict(
+            "behavior",
+            "packages/cli/test/store-url-sweep.test.ts",
+            "the sweep of a secret through every position of a store URL libSQL: a secret in any position prints in no stream, and every connection goes to the host --target names",
+            "mutation-verdict:behavior:cli-url-sweep-libsql",
+        ),
+        "cli-url-sweep-libsql-file": ExpectedVerdict(
+            "behavior",
+            "packages/cli/test/store-url-sweep.test.ts",
+            "the sweep of a secret through every position of a store URL a libSQL file: a secret outside the path is refused, and a write creates the file --target names and no other",
+            "mutation-verdict:behavior:cli-url-sweep-libsql-file",
+        ),
+    }
+)
+VERDICTS["store-url-host-part-ends-at-a-slash"] = VERDICTS["store-url-refuses-an-at-after-the-host"]
+VERDICTS["store-url-host-part-ends-at-a-question-mark"] = VERDICTS["store-url-refuses-an-at-after-the-host"]
+VERDICTS["store-url-host-part-ends-at-a-hash"] = VERDICTS["store-url-refuses-an-at-after-the-host"]
+VERDICTS["store-url-refuses-port-zero"] = VERDICTS["store-url-refuses-a-port-that-is-no-port"]
+VERDICTS["store-url-refuses-a-port-above-65535"] = VERDICTS["store-url-refuses-a-port-that-is-no-port"]
+VERDICTS["libsql-server-url-reads-tls-as-0-or-1"] = VERDICTS["libsql-server-url-reads-tls"]
 
 # The operator's reads (core's one implementation of OperatorReads) and `inspect`: each
 # persisted integer a read consumes is held to its field's bounds, every count and instant
@@ -26917,7 +27495,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
                     TREE_CONDITIONS_WITHOUT_A_MUTATION.get(tree_rule_file, {}),
                 )
             )
-        if len(MUTATIONS) != 1528:
+        if len(MUTATIONS) != 1571:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18
