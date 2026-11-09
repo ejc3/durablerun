@@ -1528,6 +1528,17 @@ EmitAuthority ==
 \* payload: a deferral, a lost-launch reopen, a failure or a cancellation
 \* that dropped one is none of the four.  It says nothing of a wake with
 \* no payload, which is what a timeout leaves: WakeEventAuthority does.
+\* Two channels are the same for the payload and for the event of a wake,
+\* and each is named once.  SuccessorCreated(r): a failure or a revival
+\* brought the unused row r into use.  PassEndedWithoutFailing(r): the
+\* acting fenced context's run r ended its pass by a sleep, a chain or a
+\* completion.  A suspension added later joins the second, for both.
+SuccessorCreated(r) ==
+  /\ lastAction' \in {"SweepClaimTimeout", "FailRunWithRetry", "RetryTask"}
+  /\ runState[r] = "unused"
+PassEndedWithoutFailing(r) ==
+  /\ lastAction' \in {"Sleep", "Chain", "Complete"}
+  /\ lastCtx'.run = r
 PayloadAuthority ==
   [][ \A r \in RunIds :
         (runPayload'[r] # runPayload[r]) =>
@@ -1537,10 +1548,8 @@ PayloadAuthority ==
           \/ /\ lastAction' = "AwaitMiss"
              /\ lastCtx'.run = r
              /\ runPayload'[r] = NoPayload
-          \/ /\ lastAction' \in {"SweepClaimTimeout", "FailRunWithRetry", "RetryTask"}
-             /\ runState[r] = "unused"
-          \/ /\ lastAction' \in {"Sleep", "Chain", "Complete"}
-             /\ lastCtx'.run = r
+          \/ SuccessorCreated(r)
+          \/ /\ PassEndedWithoutFailing(r)
              /\ runPayload'[r] = NoPayload
     ]_vars
 
@@ -1576,10 +1585,8 @@ WakeEventAuthority ==
           \/ /\ lastAction' = "AwaitMiss"
              /\ lastCtx'.run = r
              /\ wakeEvent'[r] = waitEv'[r]
-          \/ /\ lastAction' \in {"SweepClaimTimeout", "FailRunWithRetry", "RetryTask"}
-             /\ runState[r] = "unused"
-          \/ /\ lastAction' \in {"Sleep", "Chain", "Complete"}
-             /\ lastCtx'.run = r
+          \/ SuccessorCreated(r)
+          \/ /\ PassEndedWithoutFailing(r)
              /\ wakeEvent'[r] = NoEvent
     ]_vars
 

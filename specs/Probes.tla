@@ -10,11 +10,12 @@ ProbeNoDelivery ==
     ~(runState[r] = "running" /\ activatedGen[r] = claimGen[r]
       /\ runPayload[r] # NoPayload)
 
-\* Witness: a timeout wake (wake_event set, payload NULL, claimed).
+\* A wake as a timeout leaves it: wake_event set, payload NULL.
+TimeoutWakeOn(r) == wakeEvent[r] # NoEvent /\ runPayload[r] = NoPayload
+\* Witness: a timeout wake on a claimed run.
 ProbeNoTimeoutWake ==
   \A r \in RunIds :
-    ~(runState[r] = "running" /\ wakeEvent[r] # NoEvent
-      /\ runPayload[r] = NoPayload /\ waitEv[r] = NoEvent)
+    ~(runState[r] = "running" /\ TimeoutWakeOn(r) /\ waitEv[r] = NoEvent)
 
 \* Witness: a cancellation that killed a RUNNING run (direct
 \* running -> cancelled) while its worker context is still alive (zombie).
@@ -55,7 +56,6 @@ ProbeNoWokenRunCompletes == [][~WokenRunEndsItsPassBy("Complete")]_vars
 \* no payload, as a timeout leaves it.  Each is a state invariant, because
 \* the wake is still there after the step.  Without them WakeEventAuthority
 \* could hold with no such wake to keep.
-TimeoutWakeOn(r) == wakeEvent[r] # NoEvent /\ runPayload[r] = NoPayload
 ProbeNoWokenRunIsDeferred ==
   ~(lastAction = "Defer" /\ TimeoutWakeOn(lastCtx.run))
 ProbeNoWokenRunIsReopened ==

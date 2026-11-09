@@ -390,8 +390,7 @@ describe('TLA tool artifact', () => {
     // on a loaded host, so the cases have a limit of their own.
     const SCOPE_LIMIT_MS = 120_000
 
-    async function runScope(scope: 'ci' | 'full', failing?: string) {
-      const SMALL_SCOPES = await smallScopes()
+    async function runScope(scope: 'ci' | 'full', extra: Record<string, string> = {}) {
       const root = await mkdtemp(join(tmpdir(), 'durablerun-tla-scope-'))
       scratch.push(root)
       const commands = await fakeCommands(root)
@@ -400,12 +399,16 @@ describe('TLA tool artifact', () => {
         TLA_SCOPE: scope,
         STUB_PROBES_WITNESSED: '1',
         STUB_MUTANTS: 'caught',
-        ...(failing === undefined ? {} : { STUB_FAILING_CFG: failing }),
+        ...extra,
       })
-      const javaLog = await readIfPresent(commands.javaLog)
+      const launches = (await readIfPresent(commands.javaLog)).split('\n')
+      const launchOf = (cfg: string) =>
+        launches.find((entry) => entry.includes(`-config ${cfg} Scheduler.tla`))
       return {
+        // The Java heap a configuration was launched with, in MB, or undefined if it never ran.
+        heapOf: (cfg: string) => launchOf(cfg)?.match(/-Xmx(\d+)m/)?.[1],
         output: `${result.stdout}\n${result.stderr}`,
-        ran: SMALL_SCOPES.filter((cfg) => javaLog.includes(`-config ${cfg} Scheduler.tla`)),
+        ran: (await smallScopes()).filter((cfg) => launchOf(cfg) !== undefined),
         status: result.status,
       }
     }
@@ -414,13 +417,13 @@ describe('TLA tool artifact', () => {
       it(
         `the ${scope} scope runs each small configuration, and fails when one of them fails`,
         async () => {
-          const SMALL_SCOPES = await smallScopes()
-          expect(SMALL_SCOPES).toContain('SchedulerWake.cfg')
+          const small = await smallScopes()
+          expect(small).toContain('SchedulerWake.cfg')
           const passing = await runScope(scope)
           expect(passing.status, passing.output).toBe(0)
-          expect(passing.ran).toEqual(SMALL_SCOPES)
-          for (const cfg of SMALL_SCOPES) {
-            const failing = await runScope(scope, cfg)
+          expect(passing.ran).toEqual(small)
+          for (const cfg of small) {
+            const failing = await runScope(scope, { STUB_FAILING_CFG: cfg })
             expect(failing.status, `${cfg}: ${failing.output}`).not.toBe(0)
             expect(failing.output, cfg).toContain('Invariant Stub is violated')
           }
@@ -432,23 +435,8 @@ describe('TLA tool artifact', () => {
     it(
       'the full scope gives the revival liveness check a share of its own',
       async () => {
-        const root = await mkdtemp(join(tmpdir(), 'durablerun-tla-share-'))
-        scratch.push(root)
-        const commands = await fakeCommands(root)
-        const result = runTla(repoRoot, commands, {
-          TLA_ONLY: '',
-          TLA_SCOPE: 'full',
-          TLA_HEAP_MB: '8192',
-          STUB_PROBES_WITNESSED: '1',
-          STUB_MUTANTS: 'caught',
-        })
-        expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0)
-        const javaLog = await readIfPresent(commands.javaLog)
-        const heapOf = (cfg: string) =>
-          javaLog
-            .split('\n')
-            .find((entry) => entry.includes(`-config ${cfg} Scheduler.tla`))
-            ?.match(/-Xmx(\d+)m/)?.[1]
+        const { heapOf, output, status } = await runScope('full', { TLA_HEAP_MB: '8192' })
+        expect(status, output).toBe(0)
         // Safety has a quarter of the budget, and the revival's liveness check half of that:
         // an eighth, 1024 MB of 8192, of which the Java heap is half. A third small
         // configuration takes nothing from it.
@@ -467,6 +455,8 @@ describe('TLA tool artifact', () => {
     // and a probe run at other constants would go on being witnessed beside it.
     const WAKE_SCOPES = [
       {
+        title:
+          'the wake scope checks that a wake is consumed at two hops, and its probes run at its constants',
         scope: 'SchedulerWake.cfg',
         properties: ['WakeConsumedByItsPass', 'WakeEventAuthority'],
         reaches: { constant: 'MaxHops', atLeast: 2 },
@@ -478,6 +468,8 @@ describe('TLA tool artifact', () => {
         ],
       },
       {
+        title:
+          'a scope that can lose a launch checks that the reopen keeps the wake, and its probe runs at its constants',
         scope: 'SchedulerCI.cfg',
         properties: ['WakeEventAuthority'],
         reaches: { constant: 'RelaunchCap', atLeast: 1 },
@@ -497,35 +489,25 @@ describe('TLA tool artifact', () => {
         .map((line) => line.trim())
         .filter(Boolean)
     }
-    const holdsItsWakeChecks = async ({
-      scope,
-      properties,
-      reaches,
-      probes,
-    }: (typeof WAKE_SCOPES)[number]) => {
-      const text = await readFile(join(specs, scope), 'utf8')
-      const constants = section(text, /^CONSTANTS$/)
-      const listed = section(text, /^PROPERTY$/)
-      for (const property of properties) expect(listed, `${scope} ${property}`).toContain(property)
-      const prefix = `${reaches.constant} = `
-      const line = constants.find((entry) => entry.startsWith(prefix))
-      expect(Number(line?.slice(prefix.length)), `${scope} ${line}`).toBeGreaterThanOrEqual(
-        reaches.atLeast,
-      )
-      for (const probe of probes) {
-        expect(section(await readFile(join(specs, probe), 'utf8'), /^CONSTANTS$/), probe).toEqual(
-          constants,
+    for (const { title, scope, properties, reaches, probes } of WAKE_SCOPES) {
+      it(title, async () => {
+        const text = await readFile(join(specs, scope), 'utf8')
+        const constants = section(text, /^CONSTANTS$/)
+        const listed = section(text, /^PROPERTY$/)
+        for (const property of properties)
+          expect(listed, `${scope} ${property}`).toContain(property)
+        const prefix = `${reaches.constant} = `
+        const line = constants.find((entry) => entry.startsWith(prefix))
+        expect(Number(line?.slice(prefix.length)), `${scope} ${line}`).toBeGreaterThanOrEqual(
+          reaches.atLeast,
         )
-      }
+        for (const probe of probes) {
+          expect(section(await readFile(join(specs, probe), 'utf8'), /^CONSTANTS$/), probe).toEqual(
+            constants,
+          )
+        }
+      })
     }
-
-    it('the wake scope checks that a wake is consumed at two hops, and its probes run at its constants', async () => {
-      await holdsItsWakeChecks(WAKE_SCOPES[0])
-    })
-
-    it('a scope that can lose a launch checks that the reopen keeps the wake, and its probe runs at its constants', async () => {
-      await holdsItsWakeChecks(WAKE_SCOPES[1])
-    })
 
     it('every probe of a woken run belongs to one of the scopes held above', async () => {
       const probes = (await readdir(specs)).filter((file) => /^ProbeNoWokenRun.+\.cfg$/.test(file))
