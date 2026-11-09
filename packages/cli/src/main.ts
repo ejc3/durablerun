@@ -120,20 +120,35 @@ export async function lastCatch(io: Io, body: () => Promise<number>): Promise<nu
   }
 }
 
-interface Answer {
-  readonly exit: ExitName
+interface Printed {
   readonly view: Record<string, unknown>
   /** Human lines that replace the generic rendering of the view. */
   readonly text?: readonly string[]
-  /**
-   * The view is the snapshot this command exists to print. A handler sets it by hand, and
-   * such an answer prints on stdout whatever the command exits with, so the exit code alone
-   * tells a script how it ended. Every other answer that did not exit `done` is a refusal
-   * and prints on stderr, one that names a fact about the store among them: the recorded
-   * schema version of a database outside the window, or the versions `migrate` would apply.
-   */
-  readonly holdsFacts?: true
 }
+
+/** An answer that exits `done`. It prints on stdout. */
+interface Done extends Printed {
+  readonly exit: 'done'
+}
+
+/** An exit that is not `done`. */
+type NotDoneExit = Exclude<ExitName, 'done'>
+
+/**
+ * An answer that does not exit `done` says which of two things it is, and cannot be built
+ * without saying. A snapshot is the view its command exists to print. It prints on stdout
+ * whatever the command exits with, so the exit code alone tells a script how it ended. A
+ * refusal prints on stderr, one that names a fact about the store among them: the recorded
+ * schema version of a database outside the window, or the versions `migrate` would apply.
+ * A command whose exit is computed says `snapshot` for every exit it has, `done` among
+ * them, and `emit` reads the word only where the exit is not `done`.
+ */
+interface NotDone extends Printed {
+  readonly exit: NotDoneExit
+  readonly holds: 'snapshot' | 'refusal'
+}
+
+type Answer = Done | NotDone
 
 interface Context {
   readonly invocation: Invocation
@@ -174,6 +189,7 @@ export async function main(
     const { message, usage } = error
     return emit(io, argv.includes('--json'), verb ?? null, undefined, {
       exit: 'usage',
+      holds: 'refusal',
       view: { error: { kind: 'usage', message, ...(usage === undefined ? {} : { usage }) } },
     })
   }
@@ -185,7 +201,11 @@ export async function main(
     return emit(io, json, spec.verb, undefined, await tick(invocation, env, clock))
   }
   const usageAnswer = (kind: string, message: string): number =>
-    emit(io, json, spec.verb, undefined, { exit: 'usage', view: { error: { kind, message } } })
+    emit(io, json, spec.verb, undefined, {
+      exit: 'usage',
+      holds: 'refusal',
+      view: { error: { kind, message } },
+    })
   const url = env.DURABLERUN_STORE_URL
   if (url === undefined || url === '') {
     return usageAnswer('usage', 'set DURABLERUN_STORE_URL to the store to open')
@@ -261,10 +281,10 @@ function emit(
   if (store !== undefined) {
     document.dialect = { scheme: store.scheme, schemaWindow: store.window }
   }
-  const failed = answer.exit !== 'done'
+  // One rule picks the stream in text, for an answer's own lines as for its rendered view.
+  const print = answer.exit === 'done' || answer.holds === 'snapshot' ? io.out : io.err
   if (json) io.out(canonicalJson(document))
-  else if (answer.text !== undefined) io.out(`${answer.text.join('\n')}\n`)
-  else (failed && answer.holdsFacts !== true ? io.err : io.out)(humanText(document))
+  else print(answer.text === undefined ? humanText(document) : `${answer.text.join('\n')}\n`)
   return exitCode(answer.exit)
 }
 
@@ -273,9 +293,10 @@ function emit(
  * quote a stored value, so it prints only with `--reveal`, and so does the message of an
  * error the CLI does not expect. A port's refusal names only what the caller passed.
  */
-function failure(error: unknown, reveal: boolean): Answer {
-  const hidden = (kind: string, exit: ExitName): Answer => ({
+function failure(error: unknown, reveal: boolean): NotDone {
+  const hidden = (kind: string, exit: NotDoneExit): NotDone => ({
     exit,
+    holds: 'refusal',
     view: {
       error:
         reveal && error instanceof Error
@@ -289,10 +310,18 @@ function failure(error: unknown, reveal: boolean): Answer {
     return hidden('schema', 'schema')
   }
   if (isPortRefusal(error)) {
-    return { exit: 'refused', view: { error: { kind: 'refused', message: error.message } } }
+    return {
+      exit: 'refused',
+      holds: 'refusal',
+      view: { error: { kind: 'refused', message: error.message } },
+    }
   }
   if (error instanceof MissingDatabaseError) {
-    return { exit: 'schema', view: { error: { kind: 'not-initialized', message: error.message } } }
+    return {
+      exit: 'schema',
+      holds: 'refusal',
+      view: { error: { kind: 'not-initialized', message: error.message } },
+    }
   }
   return hidden('internal', 'internal')
 }
@@ -357,6 +386,7 @@ async function readableVersion(store: OpenedStore): Promise<number | Answer> {
   if (problem === null) return version
   return {
     exit: 'schema',
+    holds: 'refusal',
     view: { recordedSchemaVersion: version, error: { kind: 'schema', message: problem } },
   }
 }
@@ -392,6 +422,7 @@ function appliedBy(plan: readonly number[], to: number): number[] {
 function confirmationRequired(from: number, plan: readonly number[]): Answer {
   return {
     exit: 'usage',
+    holds: 'refusal',
     view: {
       from,
       wouldApply: plan,
@@ -409,6 +440,7 @@ const migrate: Handler = async ({ invocation, store, reveal, note }) => {
     const problem = windowProblem(from, store.window)
     return {
       exit: 'schema',
+      holds: 'refusal',
       view: { recordedSchemaVersion: from, error: { kind: 'schema', message: problem } },
     }
   }
@@ -434,7 +466,7 @@ const migrate: Handler = async ({ invocation, store, reveal, note }) => {
     const failed = failure(error, reveal)
     const to = await store.admin.schemaVersion().catch(() => null)
     const applied = to === null ? null : appliedBy(plan, to)
-    return { exit: failed.exit, view: { from, to, applied, ...failed.view } }
+    return { ...failed, view: { from, to, applied, ...failed.view } }
   }
   const to = await store.admin.schemaVersion()
   const applied = appliedBy(plan, to)
@@ -448,6 +480,7 @@ const migrate: Handler = async ({ invocation, store, reveal, note }) => {
 /** The refusal of a flag's value, which the parser took as text. Nothing was read. */
 const flagRefused = (message: string): Answer => ({
   exit: 'usage',
+  holds: 'refusal',
   view: { error: { kind: 'usage', message } },
 })
 
@@ -488,7 +521,7 @@ const checkpoints: Handler = async (context) => {
  * was refused and can quote a value the row holds, so it prints only with --reveal.
  */
 function unreadable(view: Record<string, unknown>, reason: string, reveal: boolean): Answer {
-  return { exit: 'unreadable', view: reveal ? { ...view, reason } : view }
+  return { exit: 'unreadable', holds: 'refusal', view: reveal ? { ...view, reason } : view }
 }
 
 /**
@@ -565,7 +598,11 @@ async function readTask({ invocation, store }: Context): Promise<ReadTask | Answ
 
 /** The answer for a task the queue does not hold. `message` quotes no value a user wrote. */
 function notFound(view: Record<string, unknown>, message: string): Answer {
-  return { exit: 'not-found', view: { ...view, error: { kind: 'not-found', message } } }
+  return {
+    exit: 'not-found',
+    holds: 'refusal',
+    view: { ...view, error: { kind: 'not-found', message } },
+  }
 }
 
 /** The answer for a task id the queue holds no task under. A task id prints. */
@@ -654,7 +691,7 @@ const inspect: Handler = async (context) => {
       : unreadable({ state: 'unreadable' }, facts.outcome.refused, reveal).view
   return {
     exit: whatIsNotReadable(facts).length === 0 ? 'done' : 'unreadable',
-    holdsFacts: true,
+    holds: 'snapshot',
     view: { queue, taskId, ...factsView(facts, outcome, reveal) },
   }
 }
@@ -741,7 +778,7 @@ const explain: Handler = async (context) => {
   const { facts, diagnosis } = found
   return {
     exit: readUnreadableRow(diagnosis) ? 'unreadable' : 'done',
-    holdsFacts: true,
+    holds: 'snapshot',
     view: {
       queue,
       ...answerView(diagnosis, { queue, target: context.target, url: context.deployment }),
@@ -808,7 +845,7 @@ const stuck: Handler = async (context) => {
   const found = booleans['fail-if-any'] === true && listed > 0
   return {
     exit: notReadable > 0 ? 'unreadable' : found ? 'found' : 'done',
-    holdsFacts: true,
+    holds: 'snapshot',
     view: {
       queue,
       graceSeconds,
@@ -832,7 +869,7 @@ const stats: Handler = async (context) => {
   const status = await context.store.operator.queueStatus(queue)
   return {
     exit: status.corrupt.length > 0 ? 'unreadable' : 'done',
-    holdsFacts: true,
+    holds: 'snapshot',
     view: { queue, ...statsView(status) },
   }
 }
@@ -850,6 +887,7 @@ const sizes: Handler = async (context) => {
 /** The refusal of a write that was not confirmed: what it would do, and that nothing was changed. */
 const notConfirmed = (view: Record<string, unknown>, message: string): Answer => ({
   exit: 'usage',
+  holds: 'refusal',
   view: { ...view, error: { kind: 'confirmation-required', message } },
 })
 
@@ -900,6 +938,7 @@ const enqueue: Handler = async (context) => {
     }
     return {
       exit: 'refused',
+      holds: 'refusal',
       view: {
         ...named,
         error: {
@@ -955,6 +994,7 @@ const emitEvent: Handler = async (context) => {
   if (isReservedEventName(eventName)) {
     return {
       exit: 'refused',
+      holds: 'refusal',
       view: {
         event: eventName,
         error: {
@@ -1108,6 +1148,7 @@ const cancel: Handler = async (context) => {
       : ['not-cancelled', 'the task is live, and nothing its rows show refuses it: run it again']
   return {
     exit: 'refused',
+    holds: 'refusal',
     view: {
       ...named,
       state: stateView(state, reveal),
@@ -1176,6 +1217,7 @@ const retry: Handler = async (context) => {
   const refusal = retryRefusal(taskId, admission)
   return {
     exit: 'refused',
+    holds: 'refusal',
     view: {
       ...named,
       state: stateView(admission.state, reveal),
@@ -1250,6 +1292,7 @@ async function notAtTheBuildsVersion(
       `the schema is recorded at version ${recorded}, and ${needs(store.window.newest)}`
     return {
       exit: 'schema',
+      holds: 'refusal',
       view: { ...named, recordedSchemaVersion: recorded, error: { kind: 'schema', message } },
     }
   }
@@ -1312,6 +1355,7 @@ const purge: Handler = async (context) => {
   if (status.fakeClock) {
     return {
       exit: 'usage',
+      holds: 'refusal',
       view: {
         ...named,
         error: {
@@ -1347,7 +1391,7 @@ const purge: Handler = async (context) => {
     if (!holdsAUnit) return answer
     return {
       exit: answer.exit,
-      holdsFacts: true,
+      holds: 'snapshot',
       view: {
         ...report,
         finished: false,
@@ -1398,6 +1442,7 @@ const purge: Handler = async (context) => {
  */
 const NO_RECORD_OF_WHAT_WAS_SENT: Answer = {
   exit: 'internal',
+  holds: 'refusal',
   view: {
     error: {
       kind: 'internal',
@@ -1530,6 +1575,7 @@ const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
   if (holdsARow) {
     return {
       exit: 'usage',
+      holds: 'refusal',
       view: {
         queue,
         ...sizesView(rows),
@@ -1547,7 +1593,7 @@ const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
   const passed = stopped === null && !unexpected
   return {
     exit: stopped !== null ? stopped.exit : unexpected ? 'failed' : 'done',
-    holdsFacts: true,
+    holds: 'snapshot',
     view: {
       queue,
       runId,
@@ -1591,13 +1637,18 @@ async function tick(
     token: env.DURABLERUN_TICK_TOKEN,
   })
   if ('refused' in request) {
-    return { exit: 'usage', view: { error: { kind: request.kind, message: request.refused } } }
+    return {
+      exit: 'usage',
+      holds: 'refusal',
+      view: { error: { kind: request.kind, message: request.refused } },
+    }
   }
   const sentTo = { url: request.endpoint, timeoutSeconds: seconds }
   const outcome = await postTick(request, seconds * 1000, clock)
   if (outcome.kind === 'timed-out' || outcome.kind === 'unreachable') {
     return {
       exit: 'unavailable',
+      holds: 'refusal',
       view: {
         ...sentTo,
         error: {
@@ -1616,8 +1667,9 @@ async function tick(
   if (status === 200 && body !== undefined)
     return { exit: 'done', view: { ...sentTo, status, tick: body } }
   const code = routerErrorCode(body)
-  const refused = (exit: ExitName, kind: string, message: string): Answer => ({
+  const refused = (exit: NotDoneExit, kind: string, message: string): Answer => ({
     exit,
+    holds: 'refusal',
     view: { ...sentTo, status, ...(code === undefined ? {} : { code }), error: { kind, message } },
   })
   if (status === 401 || status === 403) {

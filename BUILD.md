@@ -6712,16 +6712,24 @@ these three things; nothing else in the system does I/O, time, or randomness.
     so a change to PostgreSQL's or MySQL's copy is held by the conformance cases on that
     dialect and by no mutation. Trigger: a fourth file of this shape, batch checkers that
     read trees, or the next change to one of those fragments.
-  - Option for the stream an answer prints on, not built, with its trigger: make it part of
-    the answer's type, so that an answer which does not exit 0 cannot be built without
-    saying whether it is the snapshot its command exists to print or a refusal. Today a
-    handler marks a snapshot by hand, and `inspect`'s is the only one. Text mode cases
-    hold four answers to their stream: the snapshot of `inspect` at exit 10 on stdout, a
-    task that is not there on stderr, every store command on a database a newer build
-    migrated on stderr with the recorded version it names, and `migrate` without `--yes`
-    on stderr with the versions it would apply. No case reads the stream of any other
-    refusal in text mode. Trigger: the second command that prints a snapshot when it does
-    not exit 0.
+  - The stream an answer prints on is part of the answer's type, built in PR5.5b. An
+    answer that does not exit 0 cannot be built without saying whether it is the snapshot
+    its command exists to print or a refusal: the type requires the word, and the
+    typecheck refuses an answer that leaves it out. The mark a handler set by hand on a
+    snapshot is gone, and with it the rule that an answer with no mark is a refusal.
+    `src/main.ts` writes the word at 29 places: 6 say `snapshot`, one for each command
+    that prints one (`inspect`, `explain`, `stuck`, `stats`, `purge` and `selftest`), and
+    23 say `refusal`. A case of the CLI counts them in the source and holds these three
+    numbers. Text mode cases in one file hold each of the six snapshots on stdout at an
+    exit that is not 0, a refusal of each of the six commands on stderr, and the refusal
+    `result` and `checkpoints` give for a row the decoders refuse on stderr. The lines an
+    answer brings of its own print by the same rule as its rendered view. No answer that
+    does not exit 0 brings lines of its own today, so no case reaches that. The type does
+    not know which word is true: a refusal that says `snapshot` passes the typecheck, and
+    only a case that reads its stream fails it. This entry gave the type as an option
+    that was not built and said `inspect`'s snapshot was the only one. The read of this
+    pull request's last fold on 2026-11-08 found six commands with one, so the option's
+    trigger was met.
   - Option for the events of a snapshot, not built, with its trigger: key the events a
     task's runs and waits name by queue and name, and name the queue in a corrupt entry of
     an event. Today they are keyed by name alone, which is exact while a task's runs and

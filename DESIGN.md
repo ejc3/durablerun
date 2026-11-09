@@ -7182,15 +7182,21 @@ line the parser refuses is a field beside the message, `error.usage`, in text an
 redaction sweep, for every command, and requires one line a field and the queue printed
 back whole by every command that takes one.
 
-In human text one rule decides the stream. An answer prints on stdout when the command exits
-0. An answer its handler marks as the snapshot the command exists to print also prints on
+In human text one rule decides the stream, for the lines an answer brings of its own as
+for its rendered view. An answer prints on stdout when the command exits
+0. An answer that does not exit 0 is one of two things, and says which: the snapshot the
+command exists to print, or a refusal. The CLI's type for an answer has no form that
+leaves the word out, so the typecheck refuses a handler that builds one without it. A
+snapshot also prints on
 stdout, whatever the command exits with, so the exit code alone tells a script how it ended.
 The snapshot of `inspect`, the answer of `explain` and the reports of `stuck` and `stats`
-are marked so. Each prints there when it exits 10, and the report of `stuck` when it exits
-9. The report of a `purge` that its store failed partway through is marked so too: the units
+are snapshots. Each prints there when it exits 10, and the report of `stuck` when it exits
+9. The report of a `purge` that its store failed partway through is one too: the units
 that went print there, and the exit is the failure's. So is the report of `selftest`, which
 prints there with the calls it reached when it exits 11 or as a failure does. Every other answer that does not exit
-0 is a refusal and prints on stderr. That holds when the refusal names a fact about the
+0 is a refusal and prints on stderr. The type does not know which word is true, so cases
+that run each of those six commands in text hold its snapshot to stdout and a refusal of
+it to stderr. That holds when the refusal names a fact about the
 store. On a database recorded at a schema version outside the window, every read exits 5 and
 prints the recorded version on stderr. `migrate` without `--yes`, when a version is left
 to apply, exits 2 and prints the version it starts from and the versions it would apply on stderr, and a `migrate` that fails

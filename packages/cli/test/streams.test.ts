@@ -1,4 +1,6 @@
 import { MAX_EPOCH_MS } from '@durablerun/core'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { testIdSource } from '@durablerun/core/testing'
 import { describe, expect, it } from 'vitest'
 import { COMMANDS, type Verb } from '../src/commands.js'
@@ -9,6 +11,7 @@ import {
   OWN_QUEUE,
   PURGE_EVERY_STATE,
   QUEUE,
+  ROOT,
   type SeededTasks,
   faulting,
   onDb,
@@ -233,4 +236,24 @@ describe('the stream an answer that does not exit 0 prints on, in text, on libSQ
     const { got, want } = await eachPrinted(REFUSED_ROWS, 'stderr')
     expect(got, 'mutation-verdict:behavior:cli-prints-a-refused-row-on-stderr').toEqual(want)
   }, 120_000)
+
+  // An answer that does not exit 0 says in its type which of the two it is. This counts the
+  // places of the source that write the word, which is a count of text and not of answers:
+  // a helper that takes the exit writes it once for every answer it builds.
+  it('is said to be a snapshot at one place of the source for each command that prints one, and BUILD.md states how many places say each word', () => {
+    const source = readFileSync(join(ROOT, 'packages/cli/src/main.ts'), 'utf8')
+    const says = (word: string): number => source.split(`holds: '${word}',`).length - 1
+    const counted = { snapshot: says('snapshot'), refusal: says('refusal') }
+    expect(counted.snapshot).toBe(Object.keys(SNAPSHOTS).length)
+    const build = readFileSync(join(ROOT, 'BUILD.md'), 'utf8').replace(/\s+/g, ' ')
+    const stated =
+      /writes the word at (\d+) places: (\d+) say `snapshot`[^.]*? and (\d+) say `refusal`/.exec(
+        build,
+      )
+    expect(stated?.slice(1).map(Number)).toEqual([
+      counted.snapshot + counted.refusal,
+      counted.snapshot,
+      counted.refusal,
+    ])
+  })
 })
