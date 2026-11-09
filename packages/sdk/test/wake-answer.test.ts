@@ -312,6 +312,15 @@ const turns = async (count: number) => {
   for (let turn = 0; turn < count; turn++) await Promise.resolve()
 }
 
+/** At 20 seconds the event `go` is sent, after what a case does first. */
+const goIsSentAt20 = (f: Fixture, first?: () => void) => ({
+  atSeconds: 20,
+  act: () => {
+    first?.()
+    return f.store.emitEvent(Q, 'go', '{"sent":1}')
+  },
+})
+
 const TIMED_OUT = { event: 'go', step: '$await:go', timedOut: true }
 const STORED_TIMEOUT = '{"timedOut":true}'
 const waits = (ctx: TaskContext) => started(answered(ctx.awaitEvent('go', { timeoutSeconds: 30 })))
@@ -937,13 +946,9 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
           },
           {
             actions: [
-              {
-                atSeconds: 20,
-                act: () => {
-                  down = false
-                  return f.store.emitEvent(Q, 'go', '{"sent":1}')
-                },
-              },
+              goIsSentAt20(f, () => {
+                down = false
+              }),
             ],
           },
         )
@@ -1047,13 +1052,9 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
               settled = idle
             },
             actions: [
-              {
-                atSeconds: 20,
-                act: () => {
-                  down = false
-                  return f.store.emitEvent(Q, 'go', '{"sent":1}')
-                },
-              },
+              goIsSentAt20(f, () => {
+                down = false
+              }),
             ],
           },
         )
@@ -1109,13 +1110,9 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
           },
           {
             actions: [
-              {
-                atSeconds: 20,
-                act: () => {
-                  down = false
-                  return f.store.emitEvent(Q, 'go', '{"sent":1}')
-                },
-              },
+              goIsSentAt20(f, () => {
+                down = false
+              }),
             ],
           },
         )
@@ -1155,7 +1152,7 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
           },
           {
             spawn: { maxAttempts: 3, retryStrategy: { kind: 'fixed', baseSeconds: 10 } },
-            actions: [{ atSeconds: 20, act: () => f.store.emitEvent(Q, 'go', '{"sent":1}') }],
+            actions: [goIsSentAt20(f)],
           },
         )
         expect
