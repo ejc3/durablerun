@@ -323,4 +323,19 @@ describe('the PostgreSQL reading of a store URL', () => {
       }).toStrictEqual({ mode, ssl: { ca: 'PEM' } })
     }
   })
+
+  it('hands on a configuration with no URL as it was given, and takes a null connectionString as no URL', () => {
+    // The same object: a field of it that is not enumerable, as the password of a pool's own
+    // options is not, reaches the driver.
+    const given: PoolConfig = { host: 'db.example.io', max: 2 }
+    Object.defineProperty(given, 'password', { value: 'secret', enumerable: false })
+    expect(postgresPoolConfig(given)).toBe(given)
+    const beside = { connectionString: null, host: 'db.example.io' } as unknown as PoolConfig
+    expect(postgresPoolConfig(beside)).toBe(beside)
+    // Any other value that is not a string is refused, and nothing of it is printed.
+    const url = new URL('postgres://me:secret@db.example.io/app')
+    expect(() => postgresPoolConfig({ connectionString: url as never })).toThrow(
+      new TypeError('the store URL must be given as a string'),
+    )
+  })
 })

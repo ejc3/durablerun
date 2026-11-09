@@ -62,12 +62,14 @@ export function readMysqlUrl(url: string): MysqlUrl | StoreUrlRefusal {
  * `uri`, is read here, and what the options state beside it stands over what the URL says,
  * except that a stated field never erases what the URL says: a field stated as `undefined`
  * states nothing, and one stated with a falsy value does not replace a value the URL wrote.
- * A URL this package refuses, an empty one included, throws a TypeError that quotes nothing
- * of the URL.
+ * A `uri` that is `undefined` or `null` is no URL. A URL this package refuses, an empty one
+ * included, throws a TypeError that quotes nothing of the URL.
  */
 export function mysqlPoolOptions(config: string | PoolOptions): PoolOptions {
-  const { uri, ...stated } = typeof config === 'string' ? { uri: config } : config
-  if (uri === undefined) return stated
+  const given = typeof config === 'string' ? { uri: config } : config
+  const { uri, ...stated } = given
+  // With no URL there is nothing to read, and the options are handed on as they were given.
+  if (uri == null) return given
   const read = takenOrThrow(readMysqlUrl(uri))
   return statedOverUrl(read.options, stated)
 }

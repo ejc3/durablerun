@@ -5707,8 +5707,11 @@ that says nothing never leaves the driver to take a host, a credential or a TLS 
 from its own defaults, which for PostgreSQL's driver are what its `PG*` variables set.
 One helper in core, `statedOverUrl`, lays the stated fields over the reading for both
 stores.
+The stated fields are the configuration's own enumerable ones.
 An empty `connectionString` or `uri` is a URL that names no server and is refused,
-whatever fields stand beside it.
+whatever fields stand beside it. A `connectionString` or `uri` that is `undefined` or
+`null` is no URL, and the configuration is handed to the driver as it was given. Any
+other value that is not a string is refused.
 
 A server's URL is `scheme://[user[:password]@]host[:port][/path][?member=value&...]`,
 and core's `readServerUrl` reads it for every dialect. The part between the `//` and the

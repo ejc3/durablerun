@@ -248,6 +248,20 @@ describe('the one reader of a server URL', () => {
       ]),
     })
   })
+
+  it('refuses a value that is not a string, and prints nothing of it', () => {
+    for (const value of [
+      undefined,
+      null,
+      0,
+      ['db://db.example.io/app'],
+      new URL('db://db.example.io/app'),
+    ]) {
+      expect(readServerUrl(value as never, ['db:'], [])).toEqual({
+        refused: 'must be given as a string',
+      })
+    }
+  })
 })
 
 describe('the fields a configuration states beside a URL', () => {

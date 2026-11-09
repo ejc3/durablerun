@@ -271,4 +271,12 @@ describe('the MySQL reading of a store URL', () => {
     // the chain for the object below and not the server's name, though the URL asks for both.
     expect(mysqlPoolOptions({ uri, ssl: { ca: 'PEM' } }).ssl).toStrictEqual({ ca: 'PEM' })
   })
+
+  it('takes a null uri as no URL, and refuses any other value that is not a string', () => {
+    const beside = { uri: null, host: 'db.example.io' } as unknown as PoolOptions
+    expect(mysqlPoolOptions(beside)).toBe(beside)
+    expect(() => mysqlPoolOptions({ uri: 0 as never, host: 'db.example.io' })).toThrow(
+      new TypeError('the store URL must be given as a string'),
+    )
+  })
 })

@@ -102,6 +102,9 @@ export function readServerUrl(
   schemes: readonly string[],
   members: readonly string[],
 ): ServerUrl | StoreUrlRefusal {
+  // A caller without types can hand any value. One that is not a string is refused before
+  // anything reads it as text.
+  if (typeof url !== 'string') return { refused: 'must be given as a string' }
   if (holdsASpace(url)) return { refused: HOLDS_A_SPACE }
   const shape = SHAPE.exec(url)
   const scheme = shape?.[1]?.toLowerCase()
@@ -204,6 +207,8 @@ export function takenOrThrow<Read extends object>(read: Read | StoreUrlRefusal):
  * holds: laid over it, the driver would take its own default or its environment's for a host
  * or a TLS setting the URL wrote. Where the reading holds nothing for the field, a falsy value
  * is all there is, and it is handed on as stated. A truthy value stands over the reading.
+ * The stated fields are the configuration's own enumerable ones: an inherited field, or one
+ * that is not enumerable, states nothing.
  */
 export function statedOverUrl<Config extends object>(
   read: Config,
