@@ -838,8 +838,9 @@ function firstFound(view: View): Found | Needed | null {
 }
 
 /**
- * The verdict of a task that awaits a child. A child that is waiting, stuck, inconsistent
- * or unexplained gives its verdict to the task that waits for it. A child that is `ok` and
+ * The verdict an awaited child gives, before the clocks of the task that waits for it are
+ * read (`verdictThrough`). A child that is waiting, stuck, inconsistent or unexplained
+ * gives its own verdict. A child that is `ok` and
  * has not ended makes it `waiting`, whatever that child's cause is called: an `ok` task
  * that has not ended is one a worker is running. A child that is `ok` and has ended would
  * have woken the run in the batch that ended it, so a run still parked on it is
@@ -848,16 +849,36 @@ function firstFound(view: View): Found | Needed | null {
  * when a clock of some task of the ring ends its wait, and `stuck` when none does: no move
  * can come to them.
  */
-function verdictThrough(child: ChildEvidence | undefined): Verdict {
+function verdictOfTheChild(child: ChildEvidence | undefined): Verdict {
   if (child === undefined || typeof child === 'string') return 'unexplained'
   if ('ringEndedBy' in child) return child.ringEndedBy === 'nothing' ? 'stuck' : 'waiting'
   if (child.verdict !== 'ok') return child.verdict
   return child.ended ? 'unexplained' : 'waiting'
 }
 
-/** The verdict a cause's rule gives, for a cause that is `lateMs` past the instant it names. */
-function verdictOf(rule: Rule, lateMs: number | null, child: ChildEvidence | undefined): Verdict {
-  if (rule === 'child') return verdictThrough(child)
+/**
+ * The verdict of a task that awaits a child: the child's, but for one case. A child that is
+ * `stuck`, by either rule, leaves the task stuck only when no clock of the task's own ends
+ * its wait. A timeout on its await, or a cancellation deadline ahead, is such a clock, given
+ * as `ownClockAtMs`: at that instant a claim or the sweep moves the task, whatever holds
+ * the child, so the task is `waiting` and the child is still the one that is `stuck`.
+ */
+function verdictThrough(child: ChildEvidence | undefined, ownClockAtMs: number | null): Verdict {
+  const theirs = verdictOfTheChild(child)
+  return theirs === 'stuck' && ownClockAtMs !== null ? 'waiting' : theirs
+}
+
+/**
+ * The verdict a cause's rule gives, for a cause that is `lateMs` past the instant it names
+ * and a task whose next clock of its own, when it has one, is `ownClockAtMs`.
+ */
+function verdictOf(
+  rule: Rule,
+  lateMs: number | null,
+  child: ChildEvidence | undefined,
+  ownClockAtMs: number | null,
+): Verdict {
+  if (rule === 'child') return verdictThrough(child, ownClockAtMs)
   if (rule !== 'late') return rule
   return lateMs !== null && lateMs > DUE_GRACE_MS ? 'stuck' : 'waiting'
 }
@@ -877,11 +898,11 @@ export function diagnose(facts: TaskFacts, evidence: Evidence = {}): Diagnosis |
   const at = found.at ?? null
   const lateMs = at === null || facts.nowMs === null ? null : facts.nowMs - at
   const rule: Rule = CAUSES[found.cause].verdict
-  const verdict = verdictOf(rule, lateMs, evidence.child)
   // A live task's cancellation deadline is a fact of every cause, and a clock of its own:
   // at it the sweep cancels the task, whatever its run waits for.
   const cancelAtMs = isLiveState(facts.task.state) ? facts.task.cancelAtMs : null
   const next = earlier(at, isAhead(view, cancelAtMs) ? cancelAtMs : null)
+  const verdict = verdictOf(rule, lateMs, evidence.child, next)
   return {
     taskId: facts.task.taskId,
     cause: found.cause,

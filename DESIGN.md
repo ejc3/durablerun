@@ -5921,7 +5921,8 @@ that failed for good is `ok`: nothing will move it and nothing should.
   that no timeout and no cancellation deadline ends. Neither is a healthy task. No cause
   has `stuck` as a verdict of its own: the type of the table refuses one, so a task is
   `stuck` only by the `late` rule below, or by the `child` rule, for a ring it closes or
-  for a child it waits for that is `stuck`.
+  for a child it waits for that is `stuck`, and by the `child` rule only when no clock of
+  its own ends its wait.
 - `inconsistent`: a row is not readable, or the rows disagree in a way no engine path writes.
 - `unexplained`: no cause of the table takes the facts. It is the answer when every arm
   declines, so a state nobody listed is never read as a healthy one.
@@ -6047,9 +6048,14 @@ each diagnosis under `awaits` and, when a child was followed, names the last und
 child left unread, so a chain of awaits reads the facts of at most nine tasks, each a second
 time only when an instant passes between its two reads (below), and at most nine events'
 waiters. A task takes the
-verdict of what it waits for: `waiting`, `stuck`, `inconsistent` and `unexplained` pass up
+verdict of what it waits for: `waiting`, `inconsistent` and `unexplained` pass up
 as they are, and a child that is `ok` and has not ended makes its parent `waiting`: that is
 a child whose run is claimed under a live lease, however long it has run.
+`stuck` passes up to a task that has no clock of its own. A task whose await has a timeout,
+or that has a cancellation deadline ahead, is `waiting` for a child that is `stuck`, by the
+`late` rule or as a ring, and that instant is its next transition: a claim or the sweep
+moves the task then, whatever holds its child. `deepest` still names the child as `stuck`,
+and the next command is still the child's.
 The store lets a run await any task of its queue, so a task can wait on itself, and tasks
 can wait on each other in a ring. A child that is already on the way is not read a second
 time. The task that waits on it is `waiting` when some task of the ring has a timeout on

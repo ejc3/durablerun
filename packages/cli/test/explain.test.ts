@@ -965,6 +965,116 @@ describe('explain on libSQL', () => {
     }
   }, 60_000)
 
+  it('every seed as an awaited child, as built and past the grace, under each clock the waiting task can have: a task with a clock of its own is never stuck, and the engine moves it at the instant explain names and not before', async () => {
+    // Longer than any seed moves the clock, so the waiting task's lease and its deadline
+    // outlive the building of the child.
+    const FAR_SECONDS = HUNG_RUN_MS / 1000 + 86_400
+    const TIMEOUT_SECONDS = 600
+    type Row = Record<string, unknown>
+    const got: Row[] = []
+    const want: Row[] = []
+    const notParked: string[] = []
+    const stuckChildren = { none: 0, timeout: 0, deadline: 0 }
+    for (const seed of EXPLAIN_SEEDS) {
+      for (const pastTheGrace of [false, true]) {
+        for (const clock of ['none', 'timeout', 'deadline'] as const) {
+          const cell = `${seed.cause}, ${pastTheGrace ? 'past the grace' : 'as built'}, ${clock}`
+          const db = await openCliDb('libsql', 'explain-awaited-seed')
+          try {
+            let now = NOW_MS
+            const at = async (ms: number) => {
+              now = ms
+              await db.admin.setFakeNowEpochMs(ms)
+            }
+            // The waiting task starts first, so no claim of the seed's takes its run.
+            const outer = await db.store.spawn(
+              QUEUE,
+              'job',
+              '{}',
+              clock === 'deadline' ? { cancellation: { maxDurationSeconds: FAR_SECONDS } } : {},
+            )
+            const run = await claimActivated(db, 'w-outer', outer.taskId, QUEUE, FAR_SECONDS)
+            const child = await seed.build({ db, at })
+            if (pastTheGrace) await at(now + DUE_GRACE_MS + 1)
+            const parked = await db.store.awaitTaskDone(
+              QUEUE,
+              outer.taskId,
+              run.runId,
+              run.claimToken,
+              'await-seed',
+              child,
+              clock === 'timeout' ? TIMEOUT_SECONDS : null,
+            )
+            if (parked.emitted) {
+              // The child had ended, so the await answered at once and nothing is parked.
+              notParked.push(cell)
+              continue
+            }
+            const ownClockAtMs = {
+              none: null,
+              timeout: now + TIMEOUT_SECONDS * 1000,
+              deadline: NOW_MS + FAR_SECONDS * 1000,
+            }[clock]
+            const answer = await explain(db, outer.taskId)
+            const theirs = answer.awaits?.verdict
+            if (theirs === 'stuck') stuckChildren[clock]++
+            // What the engine does to the waiting task at an instant: a claim takes a run
+            // whose await timed out, and the sweep cancels a task at its deadline.
+            const movedAt = async (ms: number) => {
+              await db.admin.setFakeNowEpochMs(ms)
+              if (clock === 'timeout') {
+                const claimed = await db.store.claim(QUEUE, `w-${ms}`, {
+                  leaseSeconds: 60,
+                  limit: 100,
+                })
+                return claimed.some((one) => one.taskId === outer.taskId)
+              }
+              const swept = await db.store.sweep(QUEUE, 100)
+              return swept.some((one) => one.kind === 'cancelled' && one.taskId === outer.taskId)
+            }
+            got.push({
+              cell,
+              cause: answer.cause,
+              verdict: answer.verdict,
+              nextTransitionAtMs: answer.nextTransitionAtMs,
+              moved:
+                ownClockAtMs === null
+                  ? null
+                  : [await movedAt(ownClockAtMs - 1), await movedAt(ownClockAtMs)],
+            })
+            // The child's verdict passes up, but for two cases: a child that is ok and has
+            // not ended is one a worker runs, and a stuck child leaves a task with a clock
+            // of its own waiting.
+            const passedUp = theirs === 'ok' ? 'waiting' : theirs
+            const verdict = theirs === 'stuck' && ownClockAtMs !== null ? 'waiting' : passedUp
+            want.push({
+              cell,
+              cause: 'awaiting-a-child',
+              verdict,
+              nextTransitionAtMs: verdict === 'waiting' ? ownClockAtMs : null,
+              moved: ownClockAtMs === null ? null : [false, true],
+            })
+          } finally {
+            await db.close()
+          }
+        }
+      }
+    }
+    expect(got).toEqual(want)
+    // The rule itself, with no table: a task the engine moves at a known instant is never
+    // read as stuck.
+    expect(got.filter((row) => row.verdict === 'stuck' && row.moved !== null)).toEqual([])
+    // The grid is not empty where it matters: children that are stuck were awaited under
+    // every clock, and a seed parks nothing only when its task had ended, in all six of its
+    // cells.
+    expect(stuckChildren.none).toBeGreaterThanOrEqual(4)
+    expect(stuckChildren.timeout).toBe(stuckChildren.none)
+    expect(stuckChildren.deadline).toBe(stuckChildren.none)
+    expect(got.length + notParked.length).toBe(EXPLAIN_SEEDS.length * 6)
+    expect(notParked.length % 6).toBe(0)
+    expect(got.length / 6).toBeGreaterThanOrEqual(22)
+  }, 180_000)
+
   it('every suggestion emitted parses, holds no --yes and never names emit', async () => {
     const emitted: string[][] = []
     for (const seed of EXPLAIN_SEEDS) {
@@ -1820,10 +1930,16 @@ describe('diagnose', () => {
     // Once the child is read, the cause asks for the waits on the child's completion.
     expect(diagnose(parent, { child: 'absent' })).toEqual({ needs: 'waiters', eventName: child })
     const waiters = { waiters: { rows: [], atLeast: false }, corrupt: [] }
-    const through = (evidence: Parameters<typeof diagnose>[1]) => {
-      const answer = answered(diagnose(parent, { ...evidence, waiters }))
+    const through = (evidence: Parameters<typeof diagnose>[1], waiting = parent) => {
+      const answer = answered(diagnose(waiting, { ...evidence, waiters }))
       return [answer.cause, answer.verdict, answer.nextTransitionAtMs, answer.facts.followed]
     }
+    // The same await with no timeout, by a task with no cancellation deadline: no clock of
+    // its own ends this parent's wait.
+    const withNoClock = factsOf(
+      { state: 'sleeping', wakeEvent: child, wakeStep: 's', availableAtMs: null },
+      { waits: [waitOf(child, null)] },
+    )
     const childIs = (cause: Cause, verdict: Verdict, ended = false): Diagnosis => ({
       taskId: 'the-child',
       cause,
@@ -1841,6 +1957,10 @@ describe('diagnose', () => {
         // An ok child that has not ended is one a worker runs, whatever its cause is called.
         runningLong: through({ child: childIs('running-past-the-hung-bound', 'ok') }),
         stuck: through({ child: childIs('pending-due-unclaimed', 'stuck') }),
+        stuckWithNoClock: through(
+          { child: childIs('pending-due-unclaimed', 'stuck') },
+          withNoClock,
+        ),
         inconsistent: through({ child: childIs('unreadable', 'inconsistent') }),
         unexplained: through({ child: childIs('unexplained', 'unexplained') }),
         // A child that ended woke its waiters in the batch that ended it.
@@ -1854,7 +1974,9 @@ describe('diagnose', () => {
       waiting: ['awaiting-a-child', 'waiting', NOW_MS + 60_000, 'followed'],
       running: ['awaiting-a-child', 'waiting', NOW_MS + 60_000, 'followed'],
       runningLong: ['awaiting-a-child', 'waiting', NOW_MS + 60_000, 'followed'],
-      stuck: ['awaiting-a-child', 'stuck', null, 'followed'],
+      // A stuck child leaves the parent waiting for its own timeout, and stuck without one.
+      stuck: ['awaiting-a-child', 'waiting', NOW_MS + 60_000, 'followed'],
+      stuckWithNoClock: ['awaiting-a-child', 'stuck', null, 'followed'],
       inconsistent: ['awaiting-a-child', 'inconsistent', null, 'followed'],
       unexplained: ['awaiting-a-child', 'unexplained', null, 'followed'],
       ended: ['awaiting-a-child', 'unexplained', null, 'followed'],
