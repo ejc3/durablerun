@@ -43,7 +43,10 @@ export interface ServerUrl {
   /** The host a driver dials: an IPv6 address is without its brackets. */
   readonly host: string
   readonly port?: number
-  /** The host as the URL writes it, with the port when the URL writes one. */
+  /**
+   * The host as the URL writes it, with the port when the URL writes one. The port is the
+   * number read, so zeros before it are gone, and the target names the port a driver dials.
+   */
   readonly target: string
   /** The path, decoded, with its leading slash, or empty when the URL has none. */
   readonly path: string
@@ -154,7 +157,7 @@ export function readServerUrl(
     ...(password === undefined ? {} : { password }),
     host,
     ...(port === undefined ? {} : { port }),
-    target: authority.slice(at + 1),
+    target: `${named[1] === undefined ? host : `[${host}]`}${port === undefined ? '' : `:${port}`}`,
     path,
     members: taken,
   }

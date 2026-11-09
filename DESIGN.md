@@ -5701,7 +5701,10 @@ and core's `readServerUrl` reads it for every dialect. The part between the `//`
 first `/`, `?` or `#` names the server, and its last `@` ends the user name and the
 password, which the first colon divides. The host is written with letters, digits, dots,
 hyphens and underscores, or as an IPv6 address in brackets, and nothing in it is
-decoded. The user name, the password, the path and the query are percent-decoded. The
+decoded. The port is a number from 1 to 65535. The target is the host as the URL writes
+it, and the port as the number read when the URL writes one: `db.example.io:0443` is
+named `db.example.io:443`, the port a driver dials. The user name, the password, the path
+and the query are percent-decoded. The
 members a URL's query may carry are a closed set per dialect, and each may appear once:
 
 - PostgreSQL, under `postgres:` and `postgresql:`, takes `sslmode` and `options`.
@@ -5759,8 +5762,9 @@ path is percent-decoded and made absolute, the CLI checks that path, and the cli
 handed a URL built from that same path, so the file the CLI checks is the file the
 client opens. A path that holds `:memory:` inside a longer one, which the client reads
 as a database in memory, is refused. `migrate` is the only command that changes the schema. It must name its store
-again with `--target`, the URL's host with its port or the decoded path of a `file:`
-URL as the URL writes it, and a mismatch exits 2 before anything is opened, as does a
+again with `--target`, the target of the URL's one reading (the host with its port, or
+the decoded path of a `file:` URL as the URL writes it), and a mismatch exits 2 before
+anything is opened, as does a
 write to a URL whose reading has no target, which `--target` cannot name: `file:` with
 no path, the database SQLite keeps private to one connection. A store client that
 throws as it is made, as libSQL's does for a file in a directory that is not there, is
