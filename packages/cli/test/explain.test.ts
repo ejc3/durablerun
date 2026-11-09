@@ -357,6 +357,43 @@ describe('explain on libSQL', () => {
     }
   })
 
+  it('a parent still parked on a child that ended is unexplained, where the same parent of a running child is waiting', async () => {
+    const db = await openCliDb('libsql', 'explain-parked-on-an-ended-child')
+    try {
+      const [parent, child] = await chainOfAwaits(db, 2)
+      await claimActivated(db, 'w-child', child ?? '')
+      const read = async () => {
+        const answer = await explain(db, parent ?? '')
+        return { cause: answer.cause, verdict: answer.verdict, deepest: answer.deepest }
+      }
+      expect(await read()).toEqual({
+        cause: 'awaiting-a-child',
+        verdict: 'waiting',
+        deepest: { taskId: child, cause: 'running-under-a-live-lease', verdict: 'ok' },
+      })
+      // Fixture-built: the batch that ends a task emits its completion event and wakes the
+      // run parked on it. A task that a build older than child tasks ended has no such event.
+      await fixture(db, "UPDATE runs SET state = 'completed', result = '{}' WHERE task_id = ?", [
+        child ?? '',
+      ])
+      await fixture(
+        db,
+        "UPDATE tasks SET state = 'completed', completed_payload = '{}' WHERE task_id = ?",
+        [child ?? ''],
+      )
+      expect(
+        await read(),
+        'mutation-verdict:behavior:cli-explain-reads-whether-a-child-ended-from-its-task',
+      ).toEqual({
+        cause: 'awaiting-a-child',
+        verdict: 'unexplained',
+        deepest: { taskId: child, cause: 'completed', verdict: 'ok' },
+      })
+    } finally {
+      await db.close()
+    }
+  })
+
   it('names the cancellation deadline as the next instant when it comes before the wake, and prints it among the facts', async () => {
     const read = (answer: Answer) => ({
       cause: answer.cause,
@@ -610,6 +647,65 @@ describe('explain on libSQL', () => {
     }
   })
 
+  it('reads the event of a carried wake by its name among the events of the task, and says that it exists now, not that it woke the run', async () => {
+    const read = (answer: Answer) => ({
+      cause: answer.cause,
+      event: answer.facts.event,
+      eventExists: answer.facts.eventExists,
+      dueAtMs: answer.facts.dueAtMs,
+    })
+    const db = await openCliDb('libsql', 'explain-the-wake-event-by-name')
+    try {
+      // The first run parks on `first`, which is emitted, and then fails with an attempt left.
+      const task = await db.store.spawn(QUEUE, 'job', '{}', { maxAttempts: 2 })
+      const first = await claimActivated(db, 'w-first', task.taskId)
+      await db.store.awaitEvent(
+        QUEUE,
+        task.taskId,
+        first.runId,
+        first.claimToken,
+        'await-first',
+        'first',
+        null,
+      )
+      await db.store.emitEvent(QUEUE, 'first', '{}')
+      const woken = await claimActivated(db, 'w-woken', task.taskId)
+      await db.store.fail(QUEUE, woken.runId, woken.claimToken, '{"name":"Error"}', {
+        delaySeconds: 0,
+      })
+      // The second run parks on `approval` for 30 seconds, times out and fails for good.
+      const second = await claimActivated(db, 'w-second', task.taskId)
+      expect(second.runId).not.toBe(first.runId)
+      await db.store.awaitEvent(
+        QUEUE,
+        task.taskId,
+        second.runId,
+        second.claimToken,
+        'approve',
+        'approval',
+        30,
+      )
+      await db.admin.setFakeNowEpochMs(NOW_MS + 30_000)
+      const timedOut = await claimActivated(db, 'w-timed-out', task.taskId)
+      await db.store.fail(QUEUE, timedOut.runId, timedOut.claimToken, '{"name":"Error"}', null)
+      expect(await db.store.retryTask(QUEUE, task.taskId)).not.toBeNull()
+      // The revived run carries `approval`, which nobody emitted. The task's facts hold
+      // `first` as well, which exists, and it is not the event the run's fields name.
+      const carried = { cause: 'woken-unclaimed', event: 'approval', dueAtMs: NOW_MS + 30_000 }
+      expect(
+        read(await explain(db, task.taskId)),
+        'mutation-verdict:behavior:cli-explain-reads-the-wake-event-by-its-name',
+      ).toEqual({ ...carried, eventExists: false })
+      // An emit after the await timed out woke nothing, and the fact reads true from then on:
+      // it says the event exists now.
+      await db.admin.setFakeNowEpochMs(NOW_MS + 45_000)
+      await db.store.emitEvent(QUEUE, 'approval', '{}')
+      expect(read(await explain(db, task.taskId))).toEqual({ ...carried, eventExists: true })
+    } finally {
+      await db.close()
+    }
+  })
+
   it('follows an await of a child one hop at a time to depth 8, and reports the deepest cause', async () => {
     /** The task ids of the chain of awaits an answer followed, the named task first. */
     const followed = (answer: Answer, taskId: string): string[] => {
@@ -818,6 +914,40 @@ describe('explain on libSQL', () => {
       expect(await read(bounded, await waitsOnItself(bounded, null, options))).toEqual(ended)
     } finally {
       await bounded.close()
+    }
+    // A run that ended is no clock. The task's first run failed with a retry 30 seconds on,
+    // and it keeps that instant. The second run, an hour later, waits on the task itself
+    // with no timeout, and nothing ends that wait.
+    const retried = await openCliDb('libsql', 'explain-ring-after-a-failed-run')
+    try {
+      const task = await retried.store.spawn(QUEUE, 'job', '{}', { maxAttempts: 3 })
+      const first = await claimActivated(retried, 'w-first', task.taskId)
+      await retried.store.fail(QUEUE, first.runId, first.claimToken, '{"name":"Error"}', {
+        delaySeconds: 30,
+      })
+      await retried.admin.setFakeNowEpochMs(NOW_MS + HUNG_RUN_MS)
+      const second = await claimActivated(retried, 'w-second', task.taskId)
+      await retried.store.awaitTaskDone(
+        QUEUE,
+        task.taskId,
+        second.runId,
+        second.claimToken,
+        'await-self',
+        task.taskId,
+        null,
+      )
+      expect(
+        await read(retried, task.taskId),
+        'mutation-verdict:behavior:cli-explain-an-ended-run-is-no-clock-of-a-ring',
+      ).toEqual({
+        ...ring,
+        verdict: 'stuck',
+        nextTransitionAtMs: null,
+        next: 'inspect',
+        ringEndedBy: 'nothing',
+      })
+    } finally {
+      await retried.close()
     }
     // Two tasks that wait on each other, where only the second's await has a timeout: the
     // first has no clock of its own, and the second's ends the ring for both. Asked about

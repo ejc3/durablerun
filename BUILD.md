@@ -6800,7 +6800,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
     timeout and no cancellation deadline ends is `stuck`; `woken-unclaimed` says what its
     rows hold and whether the event exists; one function says what is not readable, for
     `inspect`'s exit and `explain`'s cause alike; and three statements say what the code
-    does. No review follows this fold: each fix was checked by running what it changes.
+    does. Nobody had read this fold when it merged: each fix was checked by running what it
+    changes. One read followed it on 2026-11-08. It found nine things, one of them MEDIUM, and
+    PR5.5b answers them.
   - Measured while building, and left as they are. The store's port lets `reschedule`,
     `suspendRun` and `awaitEvent` park a claim that was never activated, which no worker of
     this repository does. `explain` reads such a run with no wait as `never-started`, and

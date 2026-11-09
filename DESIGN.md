@@ -6004,7 +6004,9 @@ next instant. Once the delay has run it is a due run like any other sleeper,
 `woken-unclaimed` is a due run that carries the wake fields of an await, the event and the
 step. An emit that woke the run leaves them. So does an await that timed out, when the run
 that follows it, a retry or a revival, carries them on, and then nobody emitted the event.
-The facts say whether the event exists, under `eventExists`, which tells the two apart.
+The facts say whether the event exists now, under `eventExists`. That is a fact of the event
+and not of the wake: an event emitted after the await timed out reads the same as one whose
+emit woke the run, and the facts hold no instant of the wake to set beside the event's.
 
 Two causes name a task no deployed build runs. The current worker reads the claimed task's
 name before it starts the run, and parks a run it has no handler for with `deferLaunch`
