@@ -5772,7 +5772,9 @@ the store package exports for that version in `SCHEMA_VERSION_NOTES`, so what a 
 costs on each dialect is said by that dialect's package and the CLI holds none of it;
 every store has one for version 10 today, and a database that was never initialized,
 which holds no rows, gets none. With `--yes` it prints each version applied, and when it
-fails partway, the versions it applied and the version now recorded. `--queue` and
+fails partway, the versions it applied and the version now recorded. It takes `--reveal`
+as every other command that opens a store does: a migration the store refuses prints the
+store's own message only with it. `--queue` and
 `--target` are read from the arguments only.
 
 **The operator's reads.** `inspect (<taskId> | --key <idempotencyKey>) --queue Q` reads

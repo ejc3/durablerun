@@ -332,6 +332,11 @@ export const COMMANDS: Readonly<Record<Verb, CommandSpec>> = Object.freeze({
       ...OUTPUT_FLAGS,
       yes: { type: 'boolean', description: 'confirm the change; without it nothing changes' },
       target: TARGET_FLAG,
+      // migrate prints no value a user wrote. Its --reveal shows what the store said.
+      reveal: {
+        type: 'boolean',
+        description: "print the store's own error message, which is hidden by default",
+      },
     },
     opensStore: true,
     writes: true,
