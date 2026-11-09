@@ -1218,9 +1218,6 @@ difference between a model and the code that PR5.5 found and did not change.
   module that reads the selection for it, and a job that is handed a path and
   runs none of its tests. Trigger: a test file that runs once for each dialect
   found outside the MySQL job while the case passes.
-- `specs/Scheduler.tla` and what a sleep's suspension leaves on a run. The
-  model's `SleepSuspend` leaves `wakeEvent` and `runPayload` unchanged, and
-  its comments say the implementation clears neither. The code clears them:
 - A unit the purge keeps for a run that nothing reads. The purge keeps a
   child's unit while a run holds the child's outcome in its wake columns (B3
   of `specs/Retention.tla`, the condition `noRunHoldsTheOutcome`, which
@@ -1235,6 +1232,9 @@ difference between a model and the code that PR5.5 found and did not change.
   the row checker's rule that a payload on a run has its event
   (`payload/event-missing`). Trigger: a `purge` on a deployed queue that
   keeps units as `outcome-held` whose holders have all ended.
+- `specs/Scheduler.tla` and what a sleep's suspension leaves on a run. The
+  model's `SleepSuspend` leaves `wakeEvent` and `runPayload` unchanged, and
+  its comments say the implementation clears neither. The code clears them:
   `reschedule` and `suspend` share one statement
   (`packages/core/src/statements/suspend.ts`) that sets the wake columns to
   NULL, and a regression case holds it, "a consumed event wake is cleared by
