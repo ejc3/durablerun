@@ -1021,9 +1021,11 @@ const emitEvent: Handler = async (context) => {
  * Beside the outcome `cancelled`, `sagaBegan` is of that later read, so it is true of the
  * task this call cancelled: `sagaBegan: true` there means the cancellation halted a
  * rollback where it stood. A saga that began between the first read and the call shows
- * there, where the first read would have said no saga began. That read
- * follows a write the store answered, and a failure of it exits as any read's does: the
- * task is cancelled, and the command run again reports `already-cancelled`.
+ * there, where the first read would have said no saga began. When the port answered true,
+ * that read follows a write the store answered, so it goes through `readBack`: a task that
+ * cannot be read then is still answered `cancelled` with exit 0, with `sagaBegan: null`
+ * and why it was not read in `taskNotRead`. When the port answered false nothing was
+ * written, and a failure of the read that would say why exits as any read's does.
  */
 const cancel: Handler = async (context) => {
   const { invocation, store, reveal } = context
@@ -1062,8 +1064,15 @@ const cancel: Handler = async (context) => {
   }
   const asked: CancelOptions = haltRollback ? {} : { unlessSagaBegan: true }
   const cancelled = await store.scheduler.cancelTask(queue, taskId, asked)
+  if (cancelled) {
+    const after = await readBack(() => store.operator.taskFacts(queue, taskId))
+    const read =
+      'value' in after
+        ? namedAt(after.value)
+        : { ...namedAt(null), sagaBegan: null, taskNotRead: after.notRead }
+    return { exit: 'done', view: { ...read, outcome: 'cancelled' } }
+  }
   const after = await store.operator.taskFacts(queue, taskId)
-  if (cancelled) return { exit: 'done', view: { ...namedAt(after), outcome: 'cancelled' } }
   if (after === null) return noSuchTask(queue, taskId)
   const named = namedAt(after)
   const state = after.task.state

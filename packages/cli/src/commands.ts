@@ -109,8 +109,16 @@ export interface CommandSpec {
   /** The exit a fault at a batch the command sends ends in, or null for no store. */
   readonly faults: Readonly<Record<CliFault, ExitName>> | null
   /** Batches whose faults end differently, by label, written as in `ports`. */
-  readonly faultsAt?: Readonly<Record<string, Readonly<Partial<Record<CliFault, ExitName>>>>>
+  readonly faultsAt?: FaultsByLabel
+  /**
+   * Batches whose faults end differently once the command has sent a batch of another
+   * label, by that label and then as `faultsAt`. It is for a label the command sends on
+   * both sides of its write, where only a fault after the write ends differently.
+   */
+  readonly faultsAfter?: Readonly<Record<string, FaultsByLabel>>
 }
+
+type FaultsByLabel = Readonly<Record<string, Readonly<Partial<Record<CliFault, ExitName>>>>>
 
 const OUTPUT_FLAGS = {
   json: { type: 'boolean', description: 'print one JSON document' },
@@ -542,6 +550,14 @@ export const COMMANDS: Readonly<Record<Verb, CommandSpec>> = Object.freeze({
     ports: [SCHEMA_VERSION, TASK_FACTS, CANCEL_TASK],
     exits: [...DRIVE_EXITS, 'not-found'],
     faults: DRIVE_FAULTS,
+    // The read after a cancellation the store has answered fails nothing: the command
+    // answers `cancelled`, and says the task was not read. The read before it is a read.
+    faultsAfter: {
+      'cancel-task': {
+        'task-facts': { 'crash-before': 'done', 'crash-after': 'done' },
+        'fake-clock': { 'crash-before': 'done', 'crash-after': 'done' },
+      },
+    },
   },
   retry: {
     verb: 'retry',
@@ -706,12 +722,25 @@ export function declaresLabel(spec: CommandSpec, label: string): boolean {
   return spec.ports.some((port) => port.labels.some((declared) => labelMatches(declared, label)))
 }
 
-/** The exit the command table declares for a fault at a batch with this label. */
-export function faultExit(spec: CommandSpec, label: string, fault: CliFault): ExitName {
+/**
+ * The exit the command table declares for a fault at a batch with this label, which the
+ * command sends after the batches with the labels of `sentBefore`.
+ */
+export function faultExit(
+  spec: CommandSpec,
+  label: string,
+  fault: CliFault,
+  sentBefore: readonly string[],
+): ExitName {
   if (spec.faults === null) throw new Error(`${spec.verb} opens no store, so no fault meets it`)
-  for (const [declared, exits] of Object.entries(spec.faultsAt ?? {})) {
-    const exit = labelMatches(declared, label) ? exits[fault] : undefined
-    if (exit !== undefined) return exit
+  const after = Object.entries(spec.faultsAfter ?? {})
+    .filter(([first]) => sentBefore.some((sent) => labelMatches(first, sent)))
+    .map(([, exits]) => exits)
+  for (const byLabel of [...after, spec.faultsAt ?? {}]) {
+    for (const [declared, exits] of Object.entries(byLabel)) {
+      const exit = labelMatches(declared, label) ? exits[fault] : undefined
+      if (exit !== undefined) return exit
+    }
   }
   return spec.faults[fault]
 }

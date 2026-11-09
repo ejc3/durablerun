@@ -6560,10 +6560,15 @@ under how many of each outcome the walks reach.
   cancelled: `sagaBegan: true` there means the cancellation halted a rollback where it
   stood, and `result` then says whether a step was left uncompensated. With
   `--halt-rollback`, a saga that began between the first read and the call shows there.
-  A failure of the read after exits as any read's does: the task is cancelled, and
-  the command run again reports `already-cancelled`. When the port answers false it wrote
-  nothing, and the task as it stands
-  after says why: gone (exit 8), cancelled already (exit 0, `already-cancelled`), rolling
+  When the port answered true the cancellation stands, so the read after it fails nothing.
+  When the task cannot be read back then, the command still exits 0 with the outcome
+  `cancelled`, `sagaBegan` is `null`, and `taskNotRead` says why: `store-unavailable`,
+  `permanent-store-error`, `unreadable` for a row a read refuses, or `not-found` for a task
+  that is gone. The command table declares it: a fault at the read that follows the
+  cancellation ends in exit 0, a fault at the read before it exits as any read's does, and
+  the fault surface holds both on every dialect. When the port answers false it wrote
+  nothing, and a failure of the read after it exits as any read's does. The task as it
+  stands after says why the port answered false: gone (exit 8), cancelled already (exit 0, `already-cancelled`), rolling
   back with no `--halt-rollback` (exit 2, `confirmation-required`, with the rollback facts
   `taskFacts` carries: the attempts, the budget and every run), ended another way (exit 3,
   `already-terminal`), live with a run in another queue, which no engine path writes

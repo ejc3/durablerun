@@ -408,7 +408,7 @@ async function faultSurface(
   const labels = recording.sent().map((batch) => batch.label)
   for (const label of labels) expect(declaresLabel(spec, label), `${verb} sent ${label}`).toBe(true)
   let cases = 0
-  for (const site of sitesOf(labels)) {
+  for (const [sending, site] of sitesOf(labels).entries()) {
     for (const fault of only === undefined ? CLI_FAULTS : [only.fault]) {
       const where = `${dialect} ${verb} from ${scenario.name}: ${fault} at ${site.label} #${site.occurrence}`
       const { db, line } = await prepared(dialect, verb, scenario)
@@ -423,7 +423,7 @@ async function faultSurface(
         )
         expect({ where, exit: hit.exit }, only?.marker ?? where).toEqual({
           where,
-          exit: exitCode(faultExit(spec, site.label, fault)),
+          exit: exitCode(faultExit(spec, site.label, fault, labels.slice(0, sending))),
         })
         expectNoSentinel(hit, where)
         if (spec.repeat === 'resumes') {
@@ -497,6 +497,19 @@ describe('the CLI fault surface', () => {
     expect(cases).toBeGreaterThan(0)
   })
 
+  // cancel reads the task on both sides of its write under one label. The read before is a
+  // read, and its failure exits 6. The read after follows a cancellation the store answered,
+  // and its failure ends in exit 0 with the task cancelled.
+  it('a cancel that meets an unavailable store exits 6 at the read before the cancellation, and 0 at the read after it', async () => {
+    const [scenario] = SCENARIOS.cancel
+    if (scenario === undefined) throw new Error('cancel has no scenario')
+    const cases = await faultSurface('libsql', 'cancel', scenario, {
+      fault: 'crash-before',
+      marker: 'mutation-verdict:behavior:cli-cancel-read-after-the-write-fails-nothing',
+    })
+    expect(cases).toBeGreaterThan(0)
+  })
+
   // Exit test line 34's red for the drive verbs. The answer to the spawn is lost after the
   // batch commits, and the command is run again by a process whose ids are its own. Under
   // the key it finds the task the first run made. Spawned under no key it would make a
@@ -517,8 +530,14 @@ describe('the CLI fault surface', () => {
         for (const verb of STORE_VERBS) {
           const spec = COMMANDS[verb]
           const sent = new Set<string>()
+          // A label a run sent after another, as `first then label`.
+          const sentAfter = new Set<string>()
           for (const scenario of SCENARIOS[verb]) {
-            for (const label of await cleanLabels(dialect, verb, scenario)) sent.add(label)
+            const labels = await cleanLabels(dialect, verb, scenario)
+            for (const [sending, label] of labels.entries()) {
+              sent.add(label)
+              for (const first of labels.slice(0, sending)) sentAfter.add(`${first} then ${label}`)
+            }
           }
           const declared = [
             ...spec.ports.flatMap((port) => port.labels),
@@ -529,6 +548,16 @@ describe('the CLI fault surface', () => {
               { verb, label, sent: [...sent].some((one) => meets(spec, label, one)) },
               'mutation-verdict:behavior:cli-every-declared-label-is-sent',
             ).toEqual({ verb, label, sent: true })
+          }
+          for (const [first, byLabel] of Object.entries(spec.faultsAfter ?? {})) {
+            for (const declaredAfter of Object.keys(byLabel)) {
+              const label = `${first} then ${declaredAfter}`
+              const met = [...sentAfter].some((pair) => {
+                const [one = '', other = ''] = pair.split(' then ')
+                return meets(spec, first, one) && meets(spec, declaredAfter, other)
+              })
+              expect({ verb, label, sent: met }).toEqual({ verb, label, sent: true })
+            }
           }
         }
       }, 120_000)
