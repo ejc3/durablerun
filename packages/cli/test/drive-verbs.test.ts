@@ -643,6 +643,56 @@ describe('enqueue on libSQL', () => {
       ])
     }))
 
+  it('refuses a number of two to the 53rd or more that is not the number its stored text denotes, with a fraction and with an exponent below zero, in parameters and in a payload', () =>
+    onDb('drive-enqueue-number-stored-text', async (db) => {
+      const before = await db.dump()
+      const { opener, sent } = recordingOpener()
+      const asked = async (line: readonly string[]) => {
+        const run = await runCli([...line, ...writeFlags(db), '--json'], db.env, opener)
+        const answer = JSON.parse(run.stdout) as JsonAnswer
+        return [
+          run.exit,
+          answer.error?.kind,
+          (answer.error?.message ?? '').includes('a double cannot hold'),
+        ]
+      }
+      const enqueue = (params: string) =>
+        asked(['enqueue', 'report', '--key', 'k', '--params', params])
+      const said = {
+        // Twenty digits and a half: read, it is 12345678901234567168, and it is written
+        // again as 12345678901234567000.
+        aFraction: await enqueue('{"n":12345678901234567890.5}'),
+        // The same number with every digit before the exponent.
+        anExponentBelowZero: await enqueue('[123456789012345678905e-1]'),
+        // One past two to the 53rd and a half is read as 9007199254740994.
+        onePastAndAHalf: await enqueue('[9007199254740993.5]'),
+        // Two to the 53rd and a half is read as two to the 53rd.
+        aHalfPast: await enqueue('[-9007199254740992.5]'),
+        payload: await asked([
+          'emit',
+          'an-event',
+          '--payload',
+          '[12345678901234567890.5]',
+          '--yes',
+        ]),
+      }
+      const refused = [2, 'usage', true]
+      expect(
+        { said, sent: sent().length, unchanged: (await db.dump()) === before },
+        'mutation-verdict:behavior:cli-holds-a-number-of-two-to-the-53rd-to-its-stored-text',
+      ).toEqual({
+        said: {
+          aFraction: refused,
+          anExponentBelowZero: refused,
+          onePastAndAHalf: refused,
+          aHalfPast: refused,
+          payload: refused,
+        },
+        sent: 0,
+        unchanged: true,
+      })
+    }))
+
   it('answers a repeat the spawn answered when the task it found cannot be read back, and says the stored name is unknown and no mismatch', () =>
     onDb('drive-enqueue-found-unread', async (db) => {
       const line = (key: string) => ['enqueue', 'report', '--key', key, ...writeFlags(db), '--json']
