@@ -5698,8 +5698,13 @@ package read the URL. An executor's own `open` reads a URL the same way, given a
 as a configuration's `connectionString` (PostgreSQL) or `uri` (MySQL), and what the
 configuration states beside the URL stands over what the URL says. A field the
 configuration states as `undefined` states nothing: it does not erase what the URL says,
-so the driver is not left to take a host or a TLS setting from its own defaults. One
-helper in core, `statedOverUrl`, lays the stated fields over the reading for both stores.
+so the driver is not left to take a host or a TLS setting from its own defaults. A field
+stated with any other value stands as stated, an empty string, `null` and zero included.
+Each driver reads a host, a port, a user name or a password stated that way as one it was
+not given and takes its own default, PostgreSQL's driver does the same for a database
+name, and its defaults are what its `PG*` variables set. `ssl` stated as `null` or `false`
+is no TLS. One helper in core, `statedOverUrl`, lays the stated fields over the reading
+for both stores.
 An empty `connectionString` or `uri` is a URL that names no server and is refused,
 whatever fields stand beside it.
 
