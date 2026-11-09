@@ -1219,8 +1219,10 @@ difference between a model and the code that PR5.5 found and did not change.
   The property is which test files run their cases for a dialect, and which
   of them a job runs. What is still not held: a file that reaches the
   selection only through a helper of another file, as a function of a shared
-  module that reads the selection for it, and a job that is handed a path and
-  runs none of its tests. Trigger: a test file that runs once for each dialect
+  module that reads the selection for it, a file that reads the selection as
+  a member of a module it holds from an awaited `import()`, which was run and
+  passes the case, and a job that is handed a path and runs none of its
+  tests. Trigger: a test file that runs once for each dialect
   found outside the MySQL job while the case passes.
 - A unit the purge keeps for a run that nothing reads. The purge keeps a
   child's unit while a run holds the child's outcome in its wake columns (B3
