@@ -15193,8 +15193,8 @@ MUTATION_SPECS.extend(
         (
             "port-check-runs-before-the-entry",
             "packages/core/src/port-strings.ts",
-            "          requirePortStrings(method, args)\n",
-            "          // MUTATION: the entry is reached with nothing checked\n",
+            "          held = heldArguments(method, args)\n",
+            "          held = args // MUTATION: the entry is reached with nothing checked\n",
             "no store holds any string of any call: every entry of every dialect is reached with whatever its caller passed",
         ),
         (
@@ -16518,6 +16518,12 @@ QUESTION_TOKEN_DELTA_REASONS = {
     "per-dialect-reader-reads-a-member-only-of-a-namespace": (
         "replacement removes TypeScript conditional, optional-chaining or default operators, not a SQL bind"
     ),
+    "cli-explain-a-task-with-a-clock-is-not-stuck-by-its-child": (
+        "replacement removes TypeScript conditional, optional-chaining or default operators, not a SQL bind"
+    ),
+    "cli-prints-a-refusal-on-stderr": (
+        "replacement removes TypeScript conditional, optional-chaining or default operators, not a SQL bind"
+    ),
 }
 
 # PR3.3b, the hoists of the child-task review. Core holds the lock a statement names, so the
@@ -17596,15 +17602,15 @@ MUTATION_SPECS.extend(
         (
             "cli-unreadable-row-exits-10",
             "packages/cli/src/main.ts",
-            "  return { exit: 'unreadable', view: reveal ? { ...view, reason } : view }\n",
+            "  return { exit: 'unreadable', holds: 'refusal', view: reveal ? { ...view, reason } : view }\n",
             "  return { exit: 'done', view: reveal ? { ...view, reason } : view } // MUTATION: an unreadable row exits 0\n",
             "result answers a row the store's decoders refuse with exit 0, so a script reads it as a clean answer",
         ),
         (
             "cli-unreadable-reason-needs-reveal",
             "packages/cli/src/main.ts",
-            "  return { exit: 'unreadable', view: reveal ? { ...view, reason } : view }\n",
-            "  return { exit: 'unreadable', view: { ...view, reason } } // MUTATION: what refused a row prints without --reveal\n",
+            "  return { exit: 'unreadable', holds: 'refusal', view: reveal ? { ...view, reason } : view }\n",
+            "  return { exit: 'unreadable', holds: 'refusal', view: { ...view, reason } } // MUTATION: what refused a row prints without --reveal\n",
             "what refused a stored row, which can quote the row, prints without --reveal",
         ),
         (
@@ -17871,8 +17877,8 @@ MUTATION_SPECS.extend(
         (
             "cli-inspect-exits-10-for-a-corrupt-row",
             "packages/cli/src/main.ts",
-            "    exit: whatIsNotReadable(facts).length === 0 ? 'done' : 'unreadable',\n",
-            "    exit: whatIsNotReadable(facts).length === 0 ? 'done' : 'done', // MUTATION: a corrupt row exits 0\n",
+            "    exit: notReadable.length === 0 ? 'done' : 'unreadable',\n",
+            "    exit: notReadable.length === 0 ? 'done' : 'done', // MUTATION: a corrupt row exits 0\n",
             "inspect answers a task whose row holds a corrupt integer, or an outcome the decoders refuse, with exit 0, so a script reads it as a clean answer",
         ),
     )
@@ -18104,8 +18110,8 @@ MUTATION_SPECS.extend(
         (
             "cli-inspect-prints-a-snapshot-on-stdout",
             "packages/cli/src/main.ts",
-            "  else (failed && answer.holdsFacts !== true ? io.err : io.out)(humanText(document))\n",
-            "  else (failed ? io.err : io.out)(humanText(document)) // MUTATION: a snapshot that exits unreadable prints on stderr\n",
+            "  const print = answer.exit === 'done' || answer.holds === 'snapshot' ? io.out : io.err\n",
+            "  const print = answer.exit === 'done' ? io.out : io.err // MUTATION: a snapshot that does not exit done prints on stderr\n",
             "inspect of a task with a corrupt row prints nothing on stdout in text mode, so an operator who pipes it reads an empty answer",
         ),
         (
@@ -18220,13 +18226,13 @@ VERDICTS.update(
         "cli-inspect-exits-10-for-an-unknown-run-state": ExpectedVerdict(
             "behavior",
             "packages/cli/test/inspect.test.ts",
-            "inspect on libSQL exits 10 for a run's state or a wait's status that is not one of the engine's own",
+            "inspect on libSQL exits 10 for a run's state that is not one of the engine's own, and names the run",
             "mutation-verdict:behavior:cli-inspect-exits-10-for-an-unknown-run-state",
         ),
         "cli-inspect-exits-10-for-an-unknown-wait-status": ExpectedVerdict(
             "behavior",
             "packages/cli/test/inspect.test.ts",
-            "inspect on libSQL exits 10 for a run's state or a wait's status that is not one of the engine's own",
+            "inspect on libSQL exits 10 for a wait's status that is not one of the engine's own, and names the wait",
             "mutation-verdict:behavior:cli-inspect-exits-10-for-an-unknown-wait-status",
         ),
         "invariants-refuse-an-event-with-no-instant": ExpectedVerdict(
@@ -18424,8 +18430,8 @@ MUTATION_SPECS.extend(
         (
             "cli-explain-answers-stuck-for-no-healthy-state",
             "packages/cli/src/explain.ts",
-            "  const verdict = verdictOf(rule, lateMs, evidence.child)\n",
-            "  const verdict = (isLiveState(facts.task.state) && 'stuck') || verdictOf(rule, lateMs, evidence.child) // MUTATION: every live task is stuck\n",
+            "  const verdict = verdictOf(rule, lateMs, evidence.child, next)\n",
+            "  const verdict = (isLiveState(facts.task.state) && 'stuck') || verdictOf(rule, lateMs, evidence.child, next) // MUTATION: every live task is stuck\n",
             "explain answers stuck for a task that is delayed, asleep, awaiting, deferred or running under a live lease, so an operator clears healthy work",
         ),
         (
@@ -18487,8 +18493,8 @@ MUTATION_SPECS.extend(
         (
             "cli-explain-prints-its-answer-on-stdout",
             "packages/cli/src/main.ts",
-            "    exit: readUnreadableRow(diagnosis) ? 'unreadable' : 'done',\n    holdsFacts: true,\n",
-            "    exit: readUnreadableRow(diagnosis) ? 'unreadable' : 'done',\n    // MUTATION: the answer is not marked as the report the command exists to print\n",
+            "    exit: readUnreadableRow(diagnosis) ? 'unreadable' : 'done',\n    holds: 'snapshot',\n",
+            "    exit: readUnreadableRow(diagnosis) ? 'unreadable' : 'done',\n    holds: 'refusal', // MUTATION: the answer is said to be a refusal, not the report the command exists to print\n",
             "explain of a task with a row that is not readable prints nothing on stdout in text mode, so an operator who pipes it reads an empty answer",
         ),
         (
@@ -19661,8 +19667,8 @@ MUTATION_SPECS.extend(
         (
             "cli-stats-prints-its-report-on-stdout",
             "packages/cli/src/main.ts",
-            "    holdsFacts: true,\n    view: { queue, ...statsView(status) },\n",
-            "    view: { queue, ...statsView(status) }, // MUTATION: the report is not marked as what the command exists to print\n",
+            "    holds: 'snapshot',\n    view: { queue, ...statsView(status) },\n",
+            "    holds: 'refusal', // MUTATION: the report is said to be a refusal\n    view: { queue, ...statsView(status) },\n",
             "stats of a queue with a corrupt row prints nothing on stdout in text, so an operator who pipes it reads an empty answer",
         ),
         (
@@ -19703,15 +19709,15 @@ MUTATION_SPECS.extend(
         (
             "operator-finder-lists-every-due-run-in-one-leg",
             "packages/core/src/operator-reads.ts",
-            "    if (held.has(id)) {\n",
-            "    if (!held.has(id)) { // MUTATION: the rows the engine's leg answered are listed as the ones it does not take\n",
+            "    if (inTheWindow && held.has(kind.idOf(row))) continue\n",
+            "    if (inTheWindow && !held.has(kind.idOf(row))) continue // MUTATION: the rows the engine's leg answered are listed as the ones it does not take\n",
             "a due run a claim takes is listed a second time as one no claim admits, and a due run a claim refuses is in no leg",
         ),
         (
             "operator-finder-lists-the-due-runs-a-claim-refuses",
             "packages/core/src/operator-reads.ts",
-            "  for (const raw of read) {\n",
-            "  for (const raw of read.slice(0, 0)) { // MUTATION: no row of a window is examined\n",
+            "  for (let at = 0; at < read.length; at++) {\n",
+            "  for (let at = 0; at < 0; at++) { // MUTATION: no row of a window is examined\n",
             "a row a move is owed to that the engine will never take is in no leg of stuck at any grace, so --fail-if-any exits 0 for it",
         ),
         (
@@ -19773,14 +19779,14 @@ MUTATION_SPECS.extend(
         (
             "operator-reads-settle-a-window-row-only-ahead-of-the-last-taken",
             "packages/core/src/operator-reads.ts",
-            "    if (last === undefined || sortsBefore(placeOf(row), last)) {\n",
-            "    if (last === undefined || placeOf(row) !== last) { // MUTATION: a row behind the last the engine's leg answered is listed as one it does not take\n",
+            "    if (inTheWindow && (last === undefined || sortsBefore(placeOf(row), last))) {\n",
+            "    if (inTheWindow && (last === undefined || placeOf(row) !== last)) { // MUTATION: a row behind the last the engine's leg answered is listed as one it does not take\n",
             "a run a claim would take further down its order is listed as one no claim admits",
         ),
         (
             "operator-reads-say-when-a-window-left-rows-unsettled",
             "packages/core/src/operator-reads.ts",
-            "  return { rows, unexamined: unsettled || past }\n",
+            "  return { rows, unexamined }\n",
             "  return { rows, unexamined: false } // MUTATION: a window never says it left rows unsettled\n",
             "a leg of what the engine does not take reads as complete when rows lie past its window",
         ),
@@ -19815,23 +19821,23 @@ MUTATION_SPECS.extend(
         (
             "operator-reads-hold-an-unsettled-row-to-the-grace",
             "packages/core/src/operator-reads.ts",
-            "    } else if (aged(row.dueAtMs)) {\n",
-            "    } else if (aged(null)) { // MUTATION: a row the window did not settle counts whatever its age\n",
+            "    if (aged(row.dueAtMs)) unexamined = true\n",
+            "    if (inTheWindow || aged(row.dueAtMs)) unexamined = true // MUTATION: a row of the window that is not settled counts whatever its age\n",
             "a healthy backlog younger than the grace prints unexamined true, so the word says nothing an operator can act on",
         ),
         (
             "operator-reads-hold-the-rows-past-a-window-to-the-grace",
             "packages/core/src/operator-reads.ts",
-            "  const past = read.length > limit + 1 && aged(endsAt)\n",
-            "  const past = read.length > limit + 1 // MUTATION: rows past a full window count whatever the age of its last row\n",
-            "a full window of rows younger than the grace prints unexamined true, though no row past it could be listed",
+            "    if (aged(row.dueAtMs)) unexamined = true\n",
+            "    if (!inTheWindow || aged(row.dueAtMs)) unexamined = true // MUTATION: a row read past a window counts whatever its age\n",
+            "a row read past a window that is younger than the grace prints unexamined true, though the grace could not list it",
         ),
         (
             "operator-reads-examine-every-row-of-a-window",
             "packages/core/src/operator-reads.ts",
-            "  for (const raw of read) {\n",
-            "  for (const raw of read.slice(0, limit + 1)) { // MUTATION: the last row a window read is not examined\n",
-            "one run a claim takes beside many it refuses lists the limit and says atLeast false, with one more refused row read",
+            "  for (let at = 0; at < read.length; at++) {\n",
+            "  for (let at = 0; at < read.length - 1; at++) { // MUTATION: the last row a window read is not examined\n",
+            "the row read past a window is not examined, so a leg reads as complete when a row past its window could be listed",
         ),
         (
             "operator-reads-merge-every-window-of-deadlines",
@@ -21204,7 +21210,7 @@ VERDICTS.update(
 
 # What the drive verbs and the port they call take and say, held after the branch's first
 # round: a switch of a cancel's options is a boolean, a number is refused by its value, a
-# hosted route's own 500 is permanent whatever its code, a repeat the spawn answered is
+# hosted route's own 500 is permanent by one of its two codes, a repeat the spawn answered is
 # answered, a cancellation says whether it halted a rollback, and a retry that is not
 # confirmed says what a confirmed one would do.
 MUTATION_SPECS.extend(
@@ -21219,14 +21225,14 @@ MUTATION_SPECS.extend(
         (
             "cli-refuses-a-number-by-its-value",
             "packages/cli/src/drive.ts",
-            "    if (power >= 0 && BigInt(kept) * 10n ** BigInt(power) !== BigInt(Math.abs(read))) {\n",
-            "    if (fraction === '' && exponent === '0' && BigInt(kept) * 10n ** BigInt(power) !== BigInt(Math.abs(read))) { // MUTATION: only a number written with no fraction part and no exponent is compared\n",
+            "    if (!reachesTwoToThe53rd(written)) continue\n",
+            "    if (!/^-{0,1}[0-9]+$/.test(written.token) || !reachesTwoToThe53rd(written)) continue // MUTATION: only a number written with no fraction part and no exponent is compared\n",
             "enqueue --params with a 20 digit integer written with a fraction of zeros or an exponent stores another integer, and prints the digest of what it stored",
         ),
         (
             "cli-tick-exits-7-for-a-500-of-the-route-itself",
             "packages/cli/src/http.ts",
-            "  return status === 500 && code !== undefined\n",
+            "  return status === 500 && code !== undefined && ROUTES_OWN_500_CODES.has(code)\n",
             "  return status === 500 && code === 'internal_error' // MUTATION: one code of a hosted route's 500 is permanent, and every other is an outage\n",
             "tick exits 6 for a hosted route's own 500 with the code authorization_invalid, so a caller that repeats an outage repeats a deployment whose authorization is misconfigured",
         ),
@@ -21240,8 +21246,8 @@ MUTATION_SPECS.extend(
         (
             "cli-cancel-says-whether-it-halted-a-rollback",
             "packages/cli/src/main.ts",
-            "  if (cancelled) return { exit: 'done', view: { ...namedAt(after), outcome: 'cancelled' } }\n",
-            "  if (cancelled) return { exit: 'done', view: { ...namedAt(before), outcome: 'cancelled' } } // MUTATION: a cancellation prints the saga as the read before the call found it\n",
+            "        ? namedAt(after.value)\n",
+            "        ? namedAt(before) // MUTATION: a cancellation prints the saga as the read before the call found it\n",
             "cancel --halt-rollback of a task whose saga began beside the command halts the rollback and prints sagaBegan false, so the operator cannot see that a rollback was halted",
         ),
         (
@@ -21271,7 +21277,7 @@ VERDICTS.update(
         "cli-tick-exits-7-for-a-500-of-the-route-itself": ExpectedVerdict(
             "behavior",
             "packages/cli/test/tick.test.ts",
-            "tick --url against a hosted router on the loopback address exits 7 for a 500 that carries a hosted route's error body, whatever its code, and 6 for a 500 that carries none",
+            "tick --url against a hosted router on the loopback address exits 7 for a 500 that carries one of the two codes a hosted route gives a 500, and 6 for any other 500",
             "mutation-verdict:behavior:cli-tick-exits-7-for-a-500-of-the-route-itself",
         ),
         "cli-enqueue-answers-a-repeat-it-cannot-read-back": ExpectedVerdict(
@@ -23655,6 +23661,425 @@ VERDICTS["purge-keeps-a-unit-whose-outcome-a-failed-attempt-holds"] = ExpectedVe
     "mutation-verdict:behavior:purge-keeps-a-unit-whose-outcome-a-failed-attempt-holds",
     "packages/conformance/src/retention-purge.ts",
 )
+# What a window of an operator's read says is unexamined. A row is in the window by its place
+# in the read and not by the count of rows, an unreadable integer is reported only of a row the
+# window settled, and a row read past a window is held to the grace by its own instant.
+MUTATION_SPECS.extend(
+    (
+        (
+            "operator-reads-take-every-row-of-a-window-as-in-it",
+            "packages/core/src/operator-reads.ts",
+            "    const inTheWindow = at < windowRows(limit)\n",
+            "    const inTheWindow = at < windowRows(limit) - 1 // MUTATION: the last row of a window is taken for one read past it\n",
+            "a window that holds every row there is prints unexamined true, so stuck says rows may be unexamined when none is",
+        ),
+        (
+            "operator-reads-hold-the-row-past-a-window-beside-a-leg-that-is-not-full",
+            "packages/core/src/operator-reads.ts",
+            "    if (aged(row.dueAtMs)) unexamined = true\n",
+            "    if (last === undefined || aged(row.dueAtMs)) unexamined = true // MUTATION: beside a leg that is not full, the row read past a window counts whatever its age\n",
+            "a backlog of runs younger than the grace that a claim refuses prints unexamined true, though the grace lists none of them",
+        ),
+        (
+            "operator-reads-report-the-corrupt-integers-of-a-listed-window-row",
+            "packages/core/src/operator-reads.ts",
+            "      corrupt.push(...its)\n",
+            "      // MUTATION: an unreadable integer of a listed window row is not reported\n",
+            "stuck lists a row the engine refuses whose integer is not readable and exits as if every row were readable",
+        ),
+        (
+            "operator-reads-report-no-corrupt-integer-of-an-unsettled-row",
+            "packages/core/src/operator-reads.ts",
+            "    const row = kind.decode(raw, its)\n",
+            "    const row = kind.decode(raw, corrupt) // MUTATION: an unreadable integer of a row the window did not settle is reported\n",
+            "stuck exits 10 and names a row it does not list, for a row the engine may yet take",
+        ),
+        (
+            "operator-finder-reads-a-full-leg-of-the-sweep-as-full",
+            "packages/core/src/operator-reads.ts",
+            "    notTaken(readRows(b, ran, leg), tasksOwed, cancels, corrupt, limit, aged),\n",
+            "    notTaken(readRows(b, ran, leg), tasksOwed, cancels.slice(0, limit), corrupt, limit, aged), // MUTATION: the sweep's leg is never read as full\n",
+            "a task past its deadline that the sweep would cancel further down its order is listed as one no sweep cancels",
+        ),
+    )
+)
+VERDICTS["operator-reads-take-every-row-of-a-window-as-in-it"] = ExpectedVerdict(
+    "behavior",
+    "packages/core/test/operator-reads.test.ts",
+    "how an operator's read of what a move is owed to decodes its legs says nothing is unexamined for a window that holds every row there is, however many, and says it for one row more",
+    "mutation-verdict:behavior:operator-reads-leave-nothing-unexamined-in-a-whole-window",
+)
+VERDICTS["operator-reads-hold-the-row-past-a-window-beside-a-leg-that-is-not-full"] = ExpectedVerdict(
+    "behavior",
+    "packages/core/test/operator-reads.test.ts",
+    "how an operator's read of what a move is owed to decodes its legs holds the row read past a window to the grace by its own instant, for a backlog of runs a claim refuses",
+    "mutation-verdict:behavior:operator-reads-hold-the-row-past-a-window-to-the-grace",
+)
+VERDICTS["operator-reads-report-the-corrupt-integers-of-a-listed-window-row"] = ExpectedVerdict(
+    "behavior",
+    "packages/core/test/operator-reads.test.ts",
+    "how an operator's read of what a move is owed to decodes its legs lists an unreadable integer of a window row the engine refuses, and of no row the window did not settle",
+    "mutation-verdict:behavior:operator-reads-list-the-corrupt-integers-of-a-settled-window-row",
+)
+VERDICTS["operator-reads-report-no-corrupt-integer-of-an-unsettled-row"] = ExpectedVerdict(
+    "behavior",
+    "packages/core/test/operator-reads.test.ts",
+    "how an operator's read of what a move is owed to decodes its legs lists an unreadable integer of a window row the engine refuses, and of no row the window did not settle",
+    "mutation-verdict:behavior:operator-reads-list-the-corrupt-integers-of-a-settled-window-row",
+)
+VERDICTS["operator-finder-reads-a-full-leg-of-the-sweep-as-full"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "operator reads of a queue [libsql] says a deadline may be unexamined when its task sorts behind the last task of a full leg of the sweep, and lists it under a limit that reaches it",
+    "mutation-verdict:behavior:operator-finder-leaves-a-deadline-behind-a-full-leg-unexamined",
+    "packages/conformance/src/operator-queue-reads.ts",
+)
+# What explain reads of a ring of awaits, of a carried wake and of an awaited child. A ring is
+# the path from the task that closes it, an ended run is no clock of a ring, a task with a
+# clock of its own is not stuck by the task it awaits, a wake's event is read by its name, and
+# whether a child ended is read from its task.
+MUTATION_SPECS.extend(
+    (
+        (
+            "cli-explain-a-ring-is-the-path-from-its-child-on",
+            "packages/cli/src/explain.ts",
+            "  return { ringEndedBy: path.slice(from).some((one) => one.endsByAClock) ? 'a-clock' : 'nothing' }\n",
+            "  return { ringEndedBy: path.some((one) => one.endsByAClock) ? 'a-clock' : 'nothing' } // MUTATION: a clock of a task outside the ring is taken for a clock of the ring\n",
+            "a ring of awaits that no clock ends is answered waiting when a task that awaits one of its members has a timeout, so the ring is never named stuck",
+        ),
+        (
+            "cli-explain-a-task-with-a-clock-is-not-stuck-by-its-child",
+            "packages/cli/src/explain.ts",
+            "  return theirs === 'stuck' && ownClockAtMs !== null ? 'waiting' : theirs\n",
+            "  return theirs // MUTATION: a task is stuck when the task it awaits is, whatever clock of its own it has\n",
+            "explain answers stuck for a task whose own timeout or deadline the engine will act on, because the child it awaits is stuck",
+        ),
+        (
+            "cli-explain-reads-the-wake-event-by-its-name",
+            "packages/cli/src/explain.ts",
+            "  facts.events.some((event) => event.eventName === run.wakeEvent && event.exists)\n",
+            "  facts.events.some((event) => event.exists) // MUTATION: any event of the task is taken for the event of the wake\n",
+            "explain says the event of a carried wake exists when another event of the task does, so a run that waits for an event nobody emitted reads as woken",
+        ),
+        (
+            "cli-explain-reads-whether-a-child-ended-from-its-task",
+            "packages/cli/src/explain.ts",
+            "    ended: isTerminalState(facts.task.state),\n",
+            "    ended: false, // MUTATION: an awaited child is never read as ended\n",
+            "a parent still parked on a child that ended is answered waiting, so a wake that was lost is never shown",
+        ),
+        (
+            "cli-explain-an-ended-run-is-no-clock-of-a-ring",
+            "packages/cli/src/explain.ts",
+            "  facts.runs.some((run) => isLiveState(run.state) && run.availableAtMs !== null)\n",
+            "  facts.runs.some((run) => run.availableAtMs !== null) // MUTATION: an instant of a run that ended is taken for a clock\n",
+            "a ring of awaits whose member once ran with a timeout is answered waiting for a clock that no longer exists, and is never named stuck",
+        ),
+    )
+)
+VERDICTS["cli-explain-a-ring-is-the-path-from-its-child-on"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/explain.test.ts",
+    "explain on libSQL a task that waits for a member of a ring no clock ends is waiting until its own timeout or its own deadline, when the engine moves it, and the ring is still named stuck",
+    "mutation-verdict:behavior:cli-explain-a-ring-is-the-path-from-its-child-on",
+)
+VERDICTS["cli-explain-a-task-with-a-clock-is-not-stuck-by-its-child"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/explain.test.ts",
+    "explain on libSQL a task that waits for a member of a ring no clock ends is waiting until its own timeout or its own deadline, when the engine moves it, and the ring is still named stuck",
+    "mutation-verdict:behavior:cli-explain-a-task-with-a-clock-is-not-stuck-by-its-child",
+)
+VERDICTS["cli-explain-reads-the-wake-event-by-its-name"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/explain.test.ts",
+    "explain on libSQL reads the event of a carried wake by its name among the events of the task, and says that it exists now, not that it woke the run",
+    "mutation-verdict:behavior:cli-explain-reads-the-wake-event-by-its-name",
+)
+VERDICTS["cli-explain-reads-whether-a-child-ended-from-its-task"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/explain.test.ts",
+    "explain on libSQL a parent still parked on a child that ended is unexplained, where the same parent of a running child is waiting",
+    "mutation-verdict:behavior:cli-explain-reads-whether-a-child-ended-from-its-task",
+)
+VERDICTS["cli-explain-an-ended-run-is-no-clock-of-a-ring"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/explain.test.ts",
+    "explain on libSQL a ring of awaits that no clock ends is stuck, and one that a timeout or a deadline ends is waiting",
+    "mutation-verdict:behavior:cli-explain-an-ended-run-is-no-clock-of-a-ring",
+)
+# A number of two to the 53rd or more in parameters or a payload is held to the text that is
+# stored for it, however it is written, and one its stored text denotes is taken.
+MUTATION_SPECS.extend(
+    (
+        (
+            "cli-holds-a-number-with-a-fraction-to-its-stored-text",
+            "packages/cli/src/drive.ts",
+            "    if (!reachesTwoToThe53rd(written)) continue\n",
+            "    if (written.power < 0 || !reachesTwoToThe53rd(written)) continue // MUTATION: only a number with no digit after the point is compared\n",
+            "enqueue --params with a number of two to the 53rd or more written with a fraction stores another number, and prints the digest of what it stored",
+        ),
+        (
+            "cli-compares-a-number-with-the-text-that-is-stored",
+            "packages/cli/src/drive.ts",
+            "    const [stored] = numbersWritten(String(Math.abs(read)))\n",
+            "    const [stored] = numbersWritten(BigInt(Math.abs(read)).toString()) // MUTATION: the number is compared with the integer the double is, not with the text that is stored\n",
+            "enqueue refuses a number such as 1e23 that is stored as the same text it was written as",
+        ),
+    )
+)
+VERDICTS["cli-holds-a-number-with-a-fraction-to-its-stored-text"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/drive-verbs.test.ts",
+    "enqueue on libSQL refuses a number of two to the 53rd or more that is not the number its stored text denotes, with a fraction and with an exponent below zero, in parameters and in a payload",
+    "mutation-verdict:behavior:cli-holds-a-number-of-two-to-the-53rd-to-its-stored-text",
+)
+VERDICTS["cli-compares-a-number-with-the-text-that-is-stored"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/drive-verbs.test.ts",
+    "enqueue on libSQL refuses a number of two to the 53rd or more that is not the number its stored text denotes, with a fraction and with an exponent below zero, in parameters and in a payload",
+    "mutation-verdict:behavior:cli-takes-a-number-its-stored-text-denotes",
+)
+# A cancellation the store answered stands whatever the read after it does. The command table
+# declares the exit of a fault at a batch after the write, and a fault before the write keeps
+# the exit of a read.
+MUTATION_SPECS.extend(
+    (
+        (
+            "cli-cancel-answers-a-task-it-cannot-read-back",
+            "packages/cli/src/main.ts",
+            "    const after = await readBack(() => store.operator.taskFacts(queue, taskId))\n",
+            "    const after = { value: await store.operator.taskFacts(queue, taskId) } // MUTATION: a failure of the read after the cancellation fails the command\n",
+            "cancel exits 6 after it cancelled the task, so a script that repeats an outage repeats a cancellation that stands",
+        ),
+        (
+            "cli-fault-after-a-write-keeps-its-own-exit",
+            "packages/cli/src/commands.ts",
+            "    .filter(([first]) => sentBefore.some((sent) => labelMatches(first, sent)))\n",
+            "    .filter(() => true) // MUTATION: a fault before the write is held to the exit of one after it\n",
+            "the fault surface expects exit 0 of a cancel whose first read met an outage, so a cancel that exits 0 having cancelled nothing would pass",
+        ),
+        (
+            "cli-fault-surface-reads-what-a-command-declares-after-its-write",
+            "packages/cli/src/commands.ts",
+            "  for (const byLabel of [...after, spec.faultsAt ?? {}]) {\n",
+            "  for (const byLabel of [spec.faultsAt ?? {}]) { // MUTATION: what a command declares for a batch after its write is not read\n",
+            "the fault surface expects exit 6 of a cancel whose read after the cancellation met an outage, so the declared exit 0 is held by nothing",
+        ),
+    )
+)
+VERDICTS["cli-cancel-answers-a-task-it-cannot-read-back"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/drive-verbs.test.ts",
+    "cancel on libSQL answers cancelled when the task it cancelled cannot be read back, with why it was not read, and exits as a read does when it cancelled nothing",
+    "mutation-verdict:behavior:cli-cancel-answers-a-task-it-cannot-read-back",
+)
+VERDICTS["cli-fault-after-a-write-keeps-its-own-exit"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/fault-surface.test.ts",
+    "the CLI fault surface a cancel that meets an unavailable store exits 6 at the read before the cancellation, and 0 at the read after it",
+    "mutation-verdict:behavior:cli-cancel-read-after-the-write-fails-nothing",
+)
+VERDICTS["cli-fault-surface-reads-what-a-command-declares-after-its-write"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/fault-surface.test.ts",
+    "the CLI fault surface a cancel that meets an unavailable store exits 6 at the read before the cancellation, and 0 at the read after it",
+    "mutation-verdict:behavior:cli-cancel-read-after-the-write-fails-nothing",
+)
+# The options of a cancellation are held to the members the port names, and the entry acts on
+# the values the check read.
+MUTATION_SPECS.extend(
+    (
+        (
+            "port-cancel-options-hold-only-what-the-port-names",
+            "packages/core/src/port-strings.ts",
+            "    if (name !== undefined && !hasOwn(switches, name)) {\n",
+            "    if (name === undefined) { // MUTATION: a member the table does not name is taken\n",
+            "a cancel whose sparing switch is misspelt reads as one with the switch left out, and halts a rollback its caller meant to spare",
+        ),
+        (
+            "port-cancel-acts-on-the-switch-the-check-read",
+            "packages/core/src/port-strings.ts",
+            "        return apply(called as (...entryArgs: unknown[]) => unknown, this, held)\n",
+            "        return apply(called as (...entryArgs: unknown[]) => unknown, this, args) // MUTATION: the entry is handed the caller's own options\n",
+            "a cancel whose switch answers true to the check and false to the store halts a rollback the check read as spared",
+        ),
+    )
+)
+VERDICTS["port-cancel-options-hold-only-what-the-port-names"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "saga conformance [libsql] a cancellation whose options hold a member the port does not name is refused, and one whose switch answers another value when it is read again spares the saga",
+    "mutation-verdict:behavior:port-cancel-options-hold-only-what-the-port-names",
+    "packages/conformance/src/sagas.ts",
+)
+VERDICTS["port-cancel-acts-on-the-switch-the-check-read"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "saga conformance [libsql] a cancellation whose options hold a member the port does not name is refused, and one whose switch answers another value when it is read again spares the saga",
+    "mutation-verdict:behavior:port-cancel-acts-on-the-switch-the-check-read",
+    "packages/conformance/src/sagas.ts",
+)
+# A conjunct that speaks of a failed task gives its cause only to a failed task, and a rollback
+# that a cancel halted prints the facts of the read before the call.
+MUTATION_SPECS.extend(
+    (
+        (
+            "cli-retry-gives-no-cause-of-a-failed-task-to-another",
+            "packages/cli/src/drive.ts",
+            "  const givingACause = conjunctsNotHeld.filter((name) => !(notFailed && OF_A_FAILED_TASK.has(name)))\n",
+            "  const givingACause = conjunctsNotHeld // MUTATION: a conjunct of a failed task gives its cause to a task in any state\n",
+            "retry of a task that completed says its failure reason is missing, which reads as a corrupt row where the task is only not failed",
+        ),
+        (
+            "cli-retry-gives-a-cause-of-a-failed-task-to-a-failed-task",
+            "packages/cli/src/drive.ts",
+            "  const givingACause = conjunctsNotHeld.filter((name) => !(notFailed && OF_A_FAILED_TASK.has(name)))\n",
+            "  const givingACause = conjunctsNotHeld.filter((name) => !OF_A_FAILED_TASK.has(name)) // MUTATION: a conjunct of a failed task gives no cause to a failed task either\n",
+            "retry of a failed task with no failure reason is refused with no cause, so the operator is told nothing of why",
+        ),
+        (
+            "cli-cancel-prints-the-rollback-it-halted",
+            "packages/cli/src/main.ts",
+            "    return { exit: 'done', view: { ...read, ...halted, outcome: 'cancelled' } }\n",
+            "    return { exit: 'done', view: { ...read, outcome: 'cancelled' } } // MUTATION: a rollback the cancel halted prints no facts\n",
+            "cancel --halt-rollback prints nothing of the rollback it halted, so the operator cannot see which compensations ran",
+        ),
+    )
+)
+VERDICTS["cli-retry-gives-no-cause-of-a-failed-task-to-another"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/drive-verbs.test.ts",
+    "retry on libSQL says of a task that completed only that it is not failed, asked and confirmed, and gives no cause that speaks of a failed task",
+    "mutation-verdict:behavior:cli-retry-gives-a-cause-of-a-failed-task-to-a-failed-task",
+)
+VERDICTS["cli-retry-gives-a-cause-of-a-failed-task-to-a-failed-task"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/drive-verbs.test.ts",
+    "retry on libSQL a revival the guard refuses is named by the conjunct that is false, from a read after the refusal hasAFailureReason: a failed task whose reason is then set to NULL, fixture-built",
+    "mutation-verdict:behavior:cli-retry-names-the-conjunct-that-refuses",
+)
+VERDICTS["cli-cancel-prints-the-rollback-it-halted"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/drive-verbs.test.ts",
+    "cancel on libSQL refuses a task whose saga began without --halt-rollback, prints the rollback facts, and cancels it with the flag",
+    "mutation-verdict:behavior:cli-cancel-prints-the-rollback-it-halted",
+)
+# tick holds a 500 to the two codes a hosted route gives one. The CLI does not load the driver,
+# so a case asks the driver's router for each code.
+MUTATION_SPECS.extend(
+    (
+        (
+            "cli-tick-holds-the-codes-the-router-gives-a-500",
+            "packages/driver/src/hosted.ts",
+            "      return errorResponse(500, 'internal_error')\n",
+            "      return errorResponse(500, 'internal_failure' as ErrorCode) // MUTATION: the router gives a 500 a code the CLI does not hold\n",
+            "tick exits 6 for a failure of the route that a repeat does not cure, so a caller that repeats an outage repeats it without end",
+        ),
+        (
+            "cli-tick-exits-6-for-a-500-with-a-code-no-route-gives",
+            "packages/cli/src/http.ts",
+            "  return status === 500 && code !== undefined && ROUTES_OWN_500_CODES.has(code)\n",
+            "  return status === 500 && code !== undefined // MUTATION: a 500 with any code is taken for the route's own\n",
+            "tick exits 7 for a gateway's 500 that answers in the route's shape, so a caller gives up on an outage a repeat would cure",
+        ),
+    )
+)
+VERDICTS["cli-tick-holds-the-codes-the-router-gives-a-500"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/tick.test.ts",
+    "tick --url against a hosted router on the loopback address is answered each of the two codes a hosted route gives a 500 by the router itself, and exits 7 for each",
+    "mutation-verdict:behavior:cli-tick-holds-the-codes-the-router-gives-a-500",
+)
+VERDICTS["cli-tick-exits-6-for-a-500-with-a-code-no-route-gives"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/tick.test.ts",
+    "tick --url against a hosted router on the loopback address exits 7 for a 500 that carries one of the two codes a hosted route gives a 500, and 6 for any other 500",
+    "mutation-verdict:behavior:cli-tick-exits-7-for-a-500-of-the-route-itself",
+)
+# An answer that does not exit done says whether it is the snapshot its command prints or a
+# refusal, and in text the first prints on stdout and the second on stderr.
+MUTATION_SPECS.extend(
+    (
+        (
+            "cli-stuck-prints-its-list-on-stdout",
+            "packages/cli/src/main.ts",
+            "    exit: notReadable > 0 ? 'unreadable' : found ? 'found' : 'done',\n    holds: 'snapshot',\n",
+            "    exit: notReadable > 0 ? 'unreadable' : found ? 'found' : 'done',\n    holds: 'refusal', // MUTATION: the list is said to be a refusal\n",
+            "stuck prints the rows it found on stderr in text, so a pipe that reads its list reads nothing",
+        ),
+        (
+            "cli-purge-prints-a-stopped-walk-on-stdout",
+            "packages/cli/src/main.ts",
+            "      exit: answer.exit,\n      holds: 'snapshot',\n",
+            "      exit: answer.exit,\n      holds: 'refusal', // MUTATION: the report of a walk that stopped is said to be a refusal\n",
+            "purge prints the units a stopped walk purged on stderr in text, so a pipe that records what went records nothing",
+        ),
+        (
+            "cli-selftest-prints-a-failed-report-on-stdout",
+            "packages/cli/src/main.ts",
+            "    exit: stopped !== null ? stopped.exit : unexpected ? 'failed' : 'done',\n    holds: 'snapshot',\n",
+            "    exit: stopped !== null ? stopped.exit : unexpected ? 'failed' : 'done',\n    holds: 'refusal', // MUTATION: the report of a run that did not pass is said to be a refusal\n",
+            "selftest prints the calls a failed run reached on stderr in text, so a pipe that reads its report reads nothing",
+        ),
+        (
+            "cli-prints-a-refusal-on-stderr",
+            "packages/cli/src/main.ts",
+            "  const print = answer.exit === 'done' || answer.holds === 'snapshot' ? io.out : io.err\n",
+            "  const print = io.out // MUTATION: every answer prints on stdout in text\n",
+            "a refusal prints on stdout in text, so a pipe reads an error message as the command's answer",
+        ),
+        (
+            "cli-prints-a-refused-row-on-stderr",
+            "packages/cli/src/main.ts",
+            "  return { exit: 'unreadable', holds: 'refusal', view: reveal ? { ...view, reason } : view }\n",
+            "  return { exit: 'unreadable', holds: 'snapshot', view: reveal ? { ...view, reason } : view } // MUTATION: the refusal of a row the decoders refuse says it is a snapshot\n",
+            "result and checkpoints print the refusal of a row they cannot read on stdout in text, where a pipe reads it as the task's result",
+        ),
+        (
+            "cli-inspect-prints-what-is-not-readable",
+            "packages/cli/src/main.ts",
+            "    view: { queue, taskId, ...factsView(facts, outcome, reveal), notReadable },\n",
+            "    view: { queue, taskId, ...factsView(facts, outcome, reveal) }, // MUTATION: what is not readable is not printed\n",
+            "inspect exits 10 and does not say which field of which row it could not read",
+        ),
+    )
+)
+VERDICTS["cli-stuck-prints-its-list-on-stdout"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/streams.test.ts",
+    "the stream an answer that does not exit 0 prints on, in text, on libSQL is stdout for the snapshot of each of the six commands that print one, with nothing on stderr",
+    "mutation-verdict:behavior:cli-prints-a-snapshot-on-stdout-whatever-it-exits-with",
+)
+VERDICTS["cli-purge-prints-a-stopped-walk-on-stdout"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/streams.test.ts",
+    "the stream an answer that does not exit 0 prints on, in text, on libSQL is stdout for the snapshot of each of the six commands that print one, with nothing on stderr",
+    "mutation-verdict:behavior:cli-prints-a-snapshot-on-stdout-whatever-it-exits-with",
+)
+VERDICTS["cli-selftest-prints-a-failed-report-on-stdout"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/streams.test.ts",
+    "the stream an answer that does not exit 0 prints on, in text, on libSQL is stdout for the snapshot of each of the six commands that print one, with nothing on stderr",
+    "mutation-verdict:behavior:cli-prints-a-snapshot-on-stdout-whatever-it-exits-with",
+)
+VERDICTS["cli-prints-a-refusal-on-stderr"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/streams.test.ts",
+    "the stream an answer that does not exit 0 prints on, in text, on libSQL is stderr for a refusal of each of those six commands, with nothing on stdout",
+    "mutation-verdict:behavior:cli-prints-a-refusal-on-stderr",
+)
+VERDICTS["cli-prints-a-refused-row-on-stderr"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/streams.test.ts",
+    "the stream an answer that does not exit 0 prints on, in text, on libSQL is stderr for the refusal result and checkpoints give for a row the decoders refuse, with nothing on stdout",
+    "mutation-verdict:behavior:cli-prints-a-refused-row-on-stderr",
+)
+VERDICTS["cli-inspect-prints-what-is-not-readable"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/inspect.test.ts",
+    "inspect on libSQL prints a corrupt row where it stands and exits 10, so a script does not read it as a clean answer",
+    "mutation-verdict:behavior:cli-inspect-exits-10-for-a-corrupt-row",
+)
 
 MUTATIONS = [
     Mutation(
@@ -25190,6 +25615,9 @@ DYNAMIC_BEHAVIOR_VERDICT_TITLE_REASONS = {
     ),
     "stamp-case-compares-the-batch-with-the-corpus": (
         "the case runs once for each stamp case, and its title carries the label, the shape and the path"
+    ),
+    "cli-retry-gives-a-cause-of-a-failed-task-to-a-failed-task": (
+        "the case runs once for each conjunct of the retry guard, and its title carries the conjunct and the state planted for it"
     ),
 }
 
@@ -27645,7 +28073,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
                     TREE_CONDITIONS_WITHOUT_A_MUTATION.get(tree_rule_file, {}),
                 )
             )
-        if len(MUTATIONS) != 1574:
+        if len(MUTATIONS) != 1602:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18
