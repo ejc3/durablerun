@@ -386,15 +386,16 @@ jobs:
                   raise SystemExit(f'{name}: the bridge may change only file, find, replacement, and description.')
               return repaired[:start] + candidate[new_start:new_end] + repaired[end:]
           if digest == '3b33b17acde617303a2e5bdd881fcb821243d9ad3cbad8411f252fb8dbdc2c3f':
-              # Forty-five mutations are registered: of what one purge walk says when it ends,
+              # Forty-six mutations are registered: of what one purge walk says when it ends,
               # of the builder of a purge, of what the purge command leaves beside its units,
               # of what the fault matrix requires of a cell's purge walks, of what selftest
               # and the week receipt's checker say, of the words of a refused value, of the
-              # cases of an ending's stamp, and of which test files run once for each selected
-              # dialect. Their cases carry twenty-eight verdict markers. Twenty-seven are newer
-              # than the base registry, so each is exempted there, and the base registers the
-              # other. Seven base entries are re-aimed, each because this tree rewrote the
-              # line its mutant changes.
+              # cases of an ending's stamp, of which test files run once for each selected
+              # dialect, and of what a failed attempt's run keeps of its wake. Their cases
+              # carry twenty-nine verdict markers. Twenty-eight are newer than the base
+              # registry, so each is exempted there, and the base registers the other. Seven
+              # base entries are re-aimed, each because this tree rewrote the line its mutant
+              # changes.
               repaired = exempt(previous, candidate, (
                   "mutation-verdict:behavior:cli-purge-changes-nothing-beside-the-protocol-tables",
                   "mutation-verdict:behavior:cli-purge-prints-the-reasons-the-model-gives",
@@ -415,6 +416,7 @@ jobs:
                   "mutation-verdict:behavior:per-dialect-reader-finds-every-shape",
                   "mutation-verdict:behavior:per-dialect-reader-reads-no-comment-or-string",
                   "mutation-verdict:behavior:purge-builder-builds-nothing-for-a-key-that-names-no-parent",
+                  "mutation-verdict:behavior:purge-keeps-a-unit-whose-outcome-a-failed-attempt-holds",
                   "mutation-verdict:behavior:purge-walk-counts-a-gone-unit-among-those-that-left",
                   "mutation-verdict:behavior:purge-walk-reports-no-reason-it-made-untrue",
                   "mutation-verdict:behavior:refused-value-converts-no-object",

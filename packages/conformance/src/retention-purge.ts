@@ -40,6 +40,7 @@ import {
   startOf,
 } from './retention-grid.js'
 import { type KeptBy, dumpDifferences, purgeOracle } from './retention-oracle.js'
+import { SHORTEST_WINDOW_MS } from './retention-policies.js'
 import {
   awaitTaskOwned,
   describeFailure,
@@ -372,6 +373,65 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
             step: AWAIT_STEP,
             payloadJson: String(event?.payload),
           },
+          violations: [],
+        })
+      })
+    })
+
+    it("a holder woken with a child's outcome that fails an attempt keeps the child's unit, through its successor's completion, until its own unit is purged", async () => {
+      await withFixture(makeFixture, 'consequence failed attempt', async (f) => {
+        const queue = 'q'
+        const startMs = 1_000_000
+        await f.admin.setFakeNowEpochMs(startMs)
+        const child = await f.store.spawn(queue, 'child', '{}', { maxAttempts: 1 })
+        const childRun = await startOf(f, queue, child.taskId, 'w-child')
+        const holderTask = await f.store.spawn(queue, 'holder', '{}', { maxAttempts: 2 })
+        const parked = await startOf(f, queue, holderTask.taskId, 'w-holder')
+        await awaitTaskOwned(f.store, queue, parked, AWAIT_STEP, child.taskId, null)
+        // The child's ending wakes the holder with the payload. The woken run fails its
+        // attempt, and the failed run keeps what it was woken with. Its successor completes.
+        await f.store.complete(queue, childRun.runId, childRun.claimToken, '"child"')
+        const woken = await startOf(f, queue, holderTask.taskId, 'w-woken')
+        await f.store.fail(queue, woken.runId, woken.claimToken, '{"name":"Boom"}', {
+          delaySeconds: 0,
+        })
+        const successor = await startOf(f, queue, holderTask.taskId, 'w-successor')
+        await f.store.complete(queue, successor.runId, successor.claimToken, '"holder"')
+        const holding = await readOne(
+          f.raw,
+          `SELECT COUNT(*) AS n FROM runs
+           WHERE task_id = ? AND wake_event = ? AND event_payload IS NOT NULL`,
+          [holderTask.taskId, taskDoneEventName(child.taskId)],
+        )
+        await f.admin.setFakeNowEpochMs(startMs + SHORTEST_WINDOW_MS + 1)
+        const retention = f.retentionOver(f.raw)
+        const target = { taskId: child.taskId }
+        const said = await retention.purgeAdmission(queue, target, GRID_POLICY)
+        const whileHeld = await retention.purgeUnit(queue, target, GRID_POLICY)
+        const holderGone = await retention.purgeUnit(
+          queue,
+          { taskId: holderTask.taskId },
+          GRID_POLICY,
+        )
+        const afterwards = await retention.purgeUnit(queue, target, GRID_POLICY)
+        expect(
+          {
+            runsOfTheHolderThatHoldTheOutcome: Number(holding?.n),
+            refusedBy: Object.entries(said?.holds ?? {})
+              .filter(([, holds]) => !holds)
+              .map(([condition]) => condition),
+            whileHeld,
+            holderGone: holderGone?.rows.runs,
+            afterwards: afterwards?.rows.tasks,
+            violations: await engineHistoryViolations(f.raw),
+          },
+          'mutation-verdict:behavior:purge-keeps-a-unit-whose-outcome-a-failed-attempt-holds',
+        ).toEqual({
+          runsOfTheHolderThatHoldTheOutcome: 1,
+          refusedBy: ['noRunHoldsTheOutcome'],
+          whileHeld: null,
+          holderGone: 2,
+          afterwards: 1,
           violations: [],
         })
       })

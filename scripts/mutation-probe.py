@@ -23635,6 +23635,26 @@ VERDICTS["per-dialect-files-left-out-are-not-run"] = ExpectedVerdict(
     "a dialect with a CI job of its own runs every test file that runs once for each selected dialect finds them by what they import, and requires each to be a path the script runs or to be named with its reason",
     "mutation-verdict:behavior:per-dialect-files-left-out-are-not-run",
 )
+# What a failed attempt's run keeps (specs/Retention.tla, HolderAttemptFails): the wake columns
+# it was woken with stay on the failed run, and a child's purge reads them there.
+MUTATION_SPECS.extend(
+    (
+        (
+            "purge-keeps-a-unit-whose-outcome-a-failed-attempt-holds",
+            "packages/core/src/statements/fail.ts",
+            "        ...failedRunColumns(binds.failureJson),\n        claim_expires_at_ms: null,\n",
+            "        ...failedRunColumns(binds.failureJson),\n        wake_event: null,\n        event_payload: null,\n        wake_step: null,\n        claim_expires_at_ms: null,\n",
+            "a run that fails an attempt gives up the wake columns it was woken with, so a purge takes the unit of a child whose outcome that failed run should hold",
+        ),
+    )
+)
+VERDICTS["purge-keeps-a-unit-whose-outcome-a-failed-attempt-holds"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "what a kept unit's parent and holder find [libsql] a holder woken with a child's outcome that fails an attempt keeps the child's unit, through its successor's completion, until its own unit is purged",
+    "mutation-verdict:behavior:purge-keeps-a-unit-whose-outcome-a-failed-attempt-holds",
+    "packages/conformance/src/retention-purge.ts",
+)
 
 MUTATIONS = [
     Mutation(
@@ -27625,7 +27645,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
                     TREE_CONDITIONS_WITHOUT_A_MUTATION.get(tree_rule_file, {}),
                 )
             )
-        if len(MUTATIONS) != 1573:
+        if len(MUTATIONS) != 1574:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18
