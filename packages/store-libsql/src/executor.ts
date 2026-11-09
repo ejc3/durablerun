@@ -12,6 +12,7 @@ import {
   type StoreUrlReading,
   type StoreUrlRefusal,
   sqlBatchMode,
+  takenOrThrow,
 } from '@durablerun/core'
 import { type Client, LibsqlError, createClient } from '@libsql/client'
 import { SCHEMA_VERSION_READ_SQL } from './schema.js'
@@ -196,11 +197,10 @@ export class LibsqlExecutor implements SqlExecutor {
     private readonly fileBacked = false,
     databaseUrl?: string,
   ) {
-    const read = !fileBacked || databaseUrl === undefined ? undefined : readLibsqlUrl(databaseUrl)
-    if (read === undefined) return
+    if (!fileBacked || databaseUrl === undefined) return
     // A URL the reader refuses names no file this executor can be sure of. It is refused as
     // `open` refuses it, and not taken as an executor that never reconnects.
-    if ('refused' in read) throw new TypeError(`the store URL ${read.refused}`)
+    const read = takenOrThrow(readLibsqlUrl(databaseUrl))
     // The caller's client stores the path its URL writes, so that path is the one fixed.
     if (read.file !== undefined) this.file = fileAt(read.target) ?? null
   }
@@ -225,9 +225,7 @@ export class LibsqlExecutor implements SqlExecutor {
    * TypeError that quotes nothing of the URL.
    */
   static open(url: string, authToken?: string): LibsqlExecutor {
-    const read = readLibsqlUrl(url, authToken)
-    if ('refused' in read) throw new TypeError(`the store URL ${read.refused}`)
-    return openRead(read)
+    return openRead(takenOrThrow(readLibsqlUrl(url, authToken)))
   }
 
   /**

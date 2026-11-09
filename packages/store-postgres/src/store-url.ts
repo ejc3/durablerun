@@ -1,4 +1,4 @@
-import { type StoreUrlRefusal, readServerUrl, statedOverUrl } from '@durablerun/core'
+import { type StoreUrlRefusal, readServerUrl, statedOverUrl, takenOrThrow } from '@durablerun/core'
 import type { PoolConfig } from 'pg'
 
 /**
@@ -75,7 +75,6 @@ export function postgresPoolConfig(config: string | PoolConfig): PoolConfig {
   const { connectionString, ...stated } =
     typeof config === 'string' ? { connectionString: config } : config
   if (connectionString === undefined) return stated
-  const read = readPostgresUrl(connectionString)
-  if ('refused' in read) throw new TypeError(`the store URL ${read.refused}`)
+  const read = takenOrThrow(readPostgresUrl(connectionString))
   return statedOverUrl(read.config, stated)
 }

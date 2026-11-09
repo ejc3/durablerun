@@ -187,6 +187,16 @@ export function readServerUrl(
 }
 
 /**
+ * The reading of a URL a store's reader takes. For a URL it refuses, this throws the TypeError
+ * every store package throws: the refusal's fixed sentence after "the store URL", which quotes
+ * nothing of the URL.
+ */
+export function takenOrThrow<Read extends object>(read: Read | StoreUrlRefusal): Read {
+  if ('refused' in read) throw new TypeError(`the store URL ${read.refused}`)
+  return read
+}
+
+/**
  * What a driver is handed when a configuration states fields beside a URL: what was read from
  * the URL, with each field the configuration states laid over it. A field stated as
  * `undefined` states nothing. Laid over the reading it would erase what the URL says, and the
