@@ -196,11 +196,13 @@ export class LibsqlExecutor implements SqlExecutor {
     private readonly fileBacked = false,
     databaseUrl?: string,
   ) {
-    const read = databaseUrl === undefined ? undefined : readLibsqlUrl(databaseUrl)
+    const read = !fileBacked || databaseUrl === undefined ? undefined : readLibsqlUrl(databaseUrl)
+    if (read === undefined) return
+    // A URL the reader refuses names no file this executor can be sure of. It is refused as
+    // `open` refuses it, and not taken as an executor that never reconnects.
+    if ('refused' in read) throw new TypeError(`the store URL ${read.refused}`)
     // The caller's client stores the path its URL writes, so that path is the one fixed.
-    if (fileBacked && read !== undefined && !('refused' in read) && read.file !== undefined) {
-      this.file = fileAt(read.target) ?? null
-    }
+    if (read.file !== undefined) this.file = fileAt(read.target) ?? null
   }
 
   static {

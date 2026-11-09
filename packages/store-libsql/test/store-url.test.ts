@@ -2,6 +2,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { createClient } from '@libsql/client'
 import { describe, expect, it } from 'vitest'
 import { LibsqlExecutor, readStoreUrl } from '../src/executor.js'
 import { readLibsqlUrl } from '../src/store-url.js'
@@ -217,6 +218,22 @@ describe('the libSQL reading of a store URL', () => {
         'the store URL names a host before the path of its file, and a file: URL takes none; an absolute path is written file:/path or file:///path',
       )
       expect(readdirSync(dir).filter((name) => name.endsWith('.sqlite'))).toEqual(['a b.sqlite'])
+      // The constructor is handed a client its caller made and the URL it was made with. A
+      // file-backed one fixes its file from that URL, so a URL the reader refuses is refused
+      // there too, and is not taken as an executor with no file, which never reconnects.
+      const client = createClient({ url: ':memory:' })
+      try {
+        const refusedUrl = `file://localhost${dir}/db.sqlite`
+        expect(() => new LibsqlExecutor(client, true, refusedUrl)).toThrow(
+          new TypeError(
+            'the store URL names a host before the path of its file, and a file: URL takes none; an absolute path is written file:/path or file:///path',
+          ),
+        )
+        // An executor that is not file-backed fixes no file, and reads no URL for one.
+        expect(() => new LibsqlExecutor(client, false, refusedUrl)).not.toThrow()
+      } finally {
+        client.close()
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
