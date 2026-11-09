@@ -315,8 +315,18 @@ function requireNamed(named: NamedStrings | undefined, value: unknown, where: st
  * the caller passed or left out.
  */
 export function requirePortStrings(method: PortMethod, args: readonly unknown[]): void {
+  heldArguments(method, args)
+}
+
+/**
+ * The check, and the arguments an entry is called with after it. They are the caller's,
+ * but for the options of `cancelTask`, which are the switches the check read: an entry
+ * that read the caller's object again could be answered another value than the check was.
+ */
+function heldArguments(method: PortMethod, args: readonly unknown[]): readonly unknown[] {
   requireArguments(PORT_STRINGS[method], method, args)
-  if (method === 'cancelTask') requireSwitches('cancelTask[2]', CANCEL_SWITCHES, args[2])
+  if (method !== 'cancelTask') return args
+  return [args[0], args[1], requireSwitches('cancelTask[2]', CANCEL_SWITCHES, args[2])]
 }
 
 /**
@@ -329,20 +339,33 @@ const CANCEL_SWITCHES: Readonly<Record<keyof CancelOptions, 'boolean'>> = freeze
 })
 
 /**
- * Hold an options object of switches. It may be left out, and so may each switch. One that
- * is passed is an object, and a switch that is passed is a boolean. A store asks whether a
- * switch is `true`, so any other value there would read as the switch left off: a caller
- * that passed `1` or `'true'` for `unlessSagaBegan` asked for a saga to be spared, and the
- * cancel would have halted it. The table of strings above names no string here, which is
- * why these options have a check of their own.
+ * Hold an options object of switches, and return the switches it read. The object may be
+ * left out, and so may each switch. One that is passed is an object, and a switch that is
+ * passed is a boolean. A store asks whether a switch is `true`, so any other value there
+ * would read as the switch left off: a caller that passed `1` or `'true'` for
+ * `unlessSagaBegan` asked for a saga to be spared, and the cancel would have halted it. A
+ * member the table does not name is refused for the same reason: a switch that is misspelt
+ * would read as the switch left off. The table of strings above names no string here,
+ * which is why these options have a check of their own.
+ *
+ * What is returned holds each switch as it was read, once, and nothing else. It has no
+ * prototype and is frozen, so the entry that is handed it reads what this check read.
  */
 function requireSwitches(
   where: string,
   switches: Readonly<Record<string, 'boolean'>>,
   value: unknown,
-): void {
-  if (value === undefined) return
+): Readonly<Record<string, boolean>> | undefined {
+  if (value === undefined) return undefined
   requireObject(where, value)
+  const passed = objectKeys(value)
+  for (let index = 0; index < passed.length; index++) {
+    const name = passed[index]
+    if (name !== undefined && !hasOwn(switches, name)) {
+      throw new InvalidDurableStringError(`${where}.${name} is not an option the port takes`)
+    }
+  }
+  const read = createObject(null) as Record<string, boolean>
   const names = objectKeys(switches)
   for (let index = 0; index < names.length; index++) {
     const name = names[index]
@@ -351,7 +374,9 @@ function requireSwitches(
     if (member !== undefined && typeof member !== 'boolean') {
       throw new InvalidDurableStringError(`${where}.${name} must be a boolean`)
     }
+    if (member !== undefined) read[name] = member
   }
+  return freeze(read)
 }
 
 /** Hold a call's arguments to the names one row of a table gives them, in order. */
@@ -493,8 +518,9 @@ export abstract class HeldPort {
         )
       }
       const checked = (...args: unknown[]): unknown => {
+        let held: readonly unknown[]
         try {
-          requirePortStrings(method, args)
+          held = heldArguments(method, args)
         } catch (error) {
           return rejected(error)
         }
@@ -505,7 +531,7 @@ export abstract class HeldPort {
         if (typeof called !== 'function') {
           return rejected(new TrustedTypeError(`the store no longer defines ${method}`))
         }
-        return apply(called as (...entryArgs: unknown[]) => unknown, this, args)
+        return apply(called as (...entryArgs: unknown[]) => unknown, this, held)
       }
       // An accessor with a getter and no setter, which cannot be defined again. A class
       // field that would replace an entry, an assignment, and a redefinition each throw,

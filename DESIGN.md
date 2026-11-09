@@ -2958,6 +2958,12 @@ are load-bearing):
      caller asked it to spare (§3.10). The table of strings names no string in these
      options, so core holds them in a table of their own, whose type names every member
      of `CancelOptions`: an option that type gains stops the build until it is held.
+     A member that table does not name is refused, because a switch that is misspelt
+     would read as the switch left off in the same way. The check reads each switch once
+     and hands the store's entry the switches it read, in an object of its own, so an
+     accessor cannot answer the check one value and the entry another. This holds for
+     these switches only: a string inside any other options object is read by the check
+     and again by the entry.
    - The refusal is `InvalidDurableStringError`. It names what the caller passed, it
      happens before an id is minted or anything is sent, and it is a rejected promise and
      never a throw.

@@ -694,6 +694,8 @@ export function sagaConformance(dialect: string, makeFixture: StoreFixtureFactor
         },
         'mutation-verdict:behavior:port-cancel-options-hold-only-what-the-port-names',
       ).toEqual({ refusal: 'InvalidDurableStringError', wroteNothing: true, task: 'running' })
+      // The cancel with no options halts it, which ends the pass before the next task's.
+      expect(await f.store.cancelTask(Q, misspelt.taskId)).toBe(true)
       // The store acts on the switch the check read. An accessor that answers true to the
       // check and another value to a second read asked for the saga to be spared.
       const shifting = await rollingBack(f)
