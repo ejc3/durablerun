@@ -466,6 +466,21 @@ describe('redaction', () => {
     }
   })
 
+  it('refuses a MySQL URL whose query holds a name the store does not take, with exit 2, and prints nothing of the name', async () => {
+    // A password pasted after a second separator reads as the name of a query member.
+    const url = `mysql://root@127.0.0.1:1/app?password=abc&${CREDENTIAL}TAIL`
+    for (const extra of [[], ['--json'], ['--reveal']]) {
+      const { value: run, printed: driver } = await capturingConsole(() =>
+        runCli(['doctor', '--queue', QUEUE, ...extra], { DURABLERUN_STORE_URL: url }),
+      )
+      expect({
+        extra,
+        exit: run.exit,
+        printed: `${run.stdout}${run.stderr}${driver}`.includes(CREDENTIAL),
+      }).toEqual({ extra, exit: 2, printed: false })
+    }
+  })
+
   it("the bin's last catch prints an unexpected error's name and nothing of its message or fields", async () => {
     let printed = ''
     const io: Io = {
