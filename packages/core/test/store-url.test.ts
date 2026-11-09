@@ -70,6 +70,7 @@ describe('the one reader of a server URL', () => {
 
   it('refuses a URL it does not read, by a sentence that holds nothing of the URL', () => {
     const START = 'must start with db:// or dbs:// and then name a host'
+    const SLASHES = 'must write // after its scheme and then name a host'
     const AT = 'has an @ outside its user name and password'
     const DECODE = 'does not percent-decode'
     const HOST = 'must name a host after its //'
@@ -85,8 +86,8 @@ describe('the one reader of a server URL', () => {
       ],
       [
         'mutation-verdict:behavior:store-url-needs-its-slashes',
-        START,
-        ['db:me:pw%40db.example.io/app', 'db:/db.example.io/app'],
+        SLASHES,
+        ['db:me:pw%40db.example.io/app', 'db:/db.example.io/app', 'DBS:db.example.io', 'db:'],
       ],
       // An unencoded / ? or # in a password ends the host early, and the @ lands after it.
       [

@@ -104,6 +104,9 @@ describe('the PostgreSQL reading of a store URL', () => {
     }
     // A URL with no // after its scheme, and one with no host, are not read at all.
     expect(configOf('postgres:me:secret%40db.example.io/app')).toBe(
+      'must write // after its scheme and then name a host',
+    )
+    expect(configOf('mysql://db.example.io/app')).toBe(
       'must start with postgres:// or postgresql:// and then name a host',
     )
     expect(configOf('postgres:///app')).toContain('must name a host after its //')

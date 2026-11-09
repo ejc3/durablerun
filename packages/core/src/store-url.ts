@@ -106,8 +106,14 @@ export function readServerUrl(
   const shape = SHAPE.exec(url)
   const scheme = shape?.[1]?.toLowerCase()
   if (shape === null || scheme === undefined || !schemes.includes(scheme)) {
+    // A URL under one of the schemes lacks only its //, and is told so. The schemes are listed
+    // only for a URL under none of them, which a caller that picked this reader by the URL's
+    // scheme never sends: such a caller's own list of schemes is the only one it prints.
+    const start = url.toLowerCase()
     return {
-      refused: `must start with ${schemes.map((each) => `${each}//`).join(' or ')} and then name a host`,
+      refused: schemes.some((each) => start.startsWith(each))
+        ? 'must write // after its scheme and then name a host'
+        : `must start with ${schemes.map((each) => `${each}//`).join(' or ')} and then name a host`,
     }
   }
   const [, , authority = '', rawPath = '', rawQuery = '', fragment] = shape

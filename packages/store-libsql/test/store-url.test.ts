@@ -176,7 +176,10 @@ describe('the libSQL reading of a store URL', () => {
       expect(readOf(url)).toContain('holds a space, a line end or another control character')
     }
     // A server's URL with no // after its scheme is refused by the reader every store shares.
-    expect(readOf('libsql:db.example.io')).toContain('must start with libsql://')
+    // It is told its // is missing, and is not offered the schemes of other servers.
+    expect(readOf('libsql:db.example.io')).toBe(
+      'must write // after its scheme and then name a host',
+    )
     // A token in the query and one beside the URL: two answers to one question.
     expect(
       readOf('libsql://db.example.io?authToken=one', 'two'),

@@ -195,6 +195,47 @@ describe('the store opener', () => {
     }
   })
 
+  it('offers, in every refusal it prints, only schemes it opens', async () => {
+    // What follows each scheme: forms a store's reader refuses, each by another sentence.
+    const FORMS = [
+      '',
+      'db.example.io',
+      '/db.example.io',
+      '//',
+      '//db.example.io:port/app',
+      '//db.example.io/app?zz=1',
+      '//db.example.io/app#frag',
+      '//db.example.io/a%zz',
+      '//db.example.io/app?tls=2',
+      '//db.example.io/app\n',
+      '//u:pw@db.example.io/app?sslmode=prefer&ssl-mode=required',
+    ]
+    const SCHEME = /(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*:)\/\//g
+    const urls = [
+      ...STORE_SCHEMES.flatMap((scheme) => FORMS.map((form) => `${scheme}${form}`)),
+      // A scheme a store package reads and the CLI does not open, and one nothing reads.
+      'http://db.example.io:8080',
+      'ws://db.example.io',
+      'other://db.example.io',
+    ]
+    const refusedUnder = new Set<string>()
+    for (const url of urls) {
+      const refusal = await refusalOf(url)
+      if (refusal === 'accepted') continue
+      refusedUnder.add(STORE_SCHEMES.find((scheme) => url.startsWith(scheme)) ?? 'none')
+      const offered = [...refusal.matchAll(SCHEME)].map((match) => match[1])
+      expect({
+        url,
+        outside: offered.filter((scheme) => !STORE_SCHEMES.includes(scheme ?? '')),
+      }).toEqual({
+        url,
+        outside: [],
+      })
+    }
+    // Every scheme had a URL refused, so no scheme's refusals went unread.
+    expect([...refusedUnder].sort()).toEqual([...STORE_SCHEMES, 'none'].sort())
+  })
+
   it("reads a file: URL's path as the libSQL client decodes it, for the read guard and for --target", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'durablerun-cli-file-url-'))
     try {
