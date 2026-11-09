@@ -307,6 +307,11 @@ const wakePasses = (run: Driven) =>
     .filter((pass) => pass.wake !== undefined)
     .map(({ atSeconds, wake, wakeMemoAfter }) => ({ atSeconds, wake, wakeMemoAfter }))
 
+/** Promise turns a flow takes before its next call. */
+const turns = async (count: number) => {
+  for (let turn = 0; turn < count; turn++) await Promise.resolve()
+}
+
 const TIMED_OUT = { event: 'go', step: '$await:go', timedOut: true }
 const STORED_TIMEOUT = '{"timedOut":true}'
 const waits = (ctx: TaskContext) => started(answered(ctx.awaitEvent('go', { timeoutSeconds: 30 })))
@@ -740,10 +745,6 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
    * after it.
    */
   describe(`flows that share a step name, one behind a sleep and one behind an await that times out [${dialect}]`, () => {
-    /** Promise turns a flow takes between its wait and its step. */
-    const turns = async (count: number) => {
-      for (let turn = 0; turn < count; turn++) await Promise.resolve()
-    }
     const awaitingFlow = async (ctx: TaskContext, turnsBeforeItsStep = 0) => {
       const waited = await answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))
       await turns(turnsBeforeItsStep)
@@ -907,10 +908,6 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
    * hold its claim for it.
    */
   describe(`a result a pass produces before it reaches the await its wake answered [${dialect}]`, () => {
-    /** Promise turns a flow takes before its first call. */
-    const turns = async (count: number) => {
-      for (let turn = 0; turn < count; turn++) await Promise.resolve()
-    }
     /** A turn of the event loop, after every promise callback that is queued now. */
     const macrotask = () => new Promise<void>((resolve) => setImmediate(resolve))
     /** The passes of a run, and the seconds each held its claim for the clock. */
