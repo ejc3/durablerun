@@ -857,12 +857,13 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
         const recorder = new RecordingExecutor(f.raw)
         const retention = f.retentionOver(recorder)
         // Objects a caller can hand where a number or a string stands: a plain one, a boxed
-        // number, a date, an object with a member, and one with no prototype.
+        // number, one that converts to a number, an object with a member, and one with no
+        // prototype.
         const objects: Readonly<Record<string, () => unknown>> = {
           'an empty object': () => ({}),
           'a boxed 5': () => new Number(5),
           'a boxed 3600': () => new Number(3_600),
-          'a date': () => new Date(0),
+          'an object that converts to 0': () => ({ valueOf: () => 0 }),
           'an object with a member': () => ({ seconds: 7_200 }),
           'an object with no prototype': () => Object.create(null),
         }
