@@ -591,7 +591,10 @@ One invocation executes one claimed run to its next suspension point:
   from the activation's answer the watch knows the wake a claim was handed,
   and it fails the test when that claim makes any other call that carries its
   token before the wake's answer is stored, or stores another answer, or when
-  a wait is registered again for an answer that is stored. Every call that
+  a wait is registered again for an answer that is stored. It fails the test
+  too when the answer is stored with no order marker before it that names the
+  wake's step, or when that marker is stored under another number than one
+  more than the highest among the checkpoints the pass read. Every call that
   stores something of a task or ends a pass carries the claim's token, so the
   watch names the few calls that may come first and no ending. The
   replay-equivalence harness draws a sleep and an await that times out
@@ -599,10 +602,15 @@ One invocation executes one claimed run to its next suspension point:
   an await that times out beside a flow that parks the run, which it did not
   draw before: its timed-out awaits were made one call after another, and no
   group or flow held one. It does not draw an await of a child that times out
-  beside a sleep, which the written case holds. The watch's false negative is
-  a pass that stores the answer and a later pass that waits again under
-  another step, which the watch cannot tie to the first: `wake-answer.test.ts`
-  writes that pass and shows the watch pass it.
+  beside a sleep, which the written case holds. The watch has two false
+  negatives. One is a pass that stores the answer and a later pass that waits
+  again under another step, which the watch cannot tie to the first:
+  `wake-answer.test.ts` writes that pass and shows the watch pass it. The
+  other is a pass whose task function runs before the answer is stored and
+  makes no call under the claim in that time. The watch reads the calls of the
+  port and nothing else, so it cannot tell that the task function ran. The
+  case that reads the list of calls of one pass holds that: the marker and the
+  answer are stored before the task function runs.
 - Runs the registered task handler with `ctx`: `step(name, fn)` (memoize→execute→
   `set_checkpoint` upsert which also extends the lease), `sleepFor/sleepUntil`
   (throw Suspend CARRYING the sleep marker; the runtime lands marker + park in

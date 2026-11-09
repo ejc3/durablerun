@@ -27,6 +27,20 @@ interface OwedAnswer {
   readonly step: string
   /** What the await's memo holds for this wake. */
   readonly memo: unknown
+  /** The number the marker of the answer takes: one more than the highest the pass read. */
+  next: number | undefined
+  /** Whether the pass has stored the marker. */
+  marked: boolean
+}
+
+/** The highest number an order marker among `names` carries, and 0 when there is none. */
+function highestOrderNumber(names: Iterable<string>): number {
+  let highest = 0
+  for (const name of names) {
+    const digits = /^\$order:([1-9][0-9]{0,14})$/.exec(name)?.[1]
+    if (digits !== undefined && +digits > highest) highest = +digits
+  }
+  return highest
 }
 
 /** What an await memoizes for a wake: the payload, when the wake has one of its own, or that it timed out. */
@@ -66,6 +80,13 @@ function claimOf(
  * back, which stores nothing. A wait registered again for an answer that is stored is the
  * same loss a pass later, so that is refused too.
  *
+ * The answer is stored as a recorded result, so the watch asks for its order marker too: the
+ * marker that names the wake's step comes before the answer, under one more than the highest
+ * number among the checkpoints the pass read.
+ *
+ * It sees calls of the port and nothing else. A pass whose task function ran before the
+ * answer was stored, and made no call under the claim in that time, passes it.
+ *
  * `violations` holds one line for each breach. A fixture fails its test on any.
  */
 export function watchingWakes<S extends SchedulerStore>(
@@ -90,6 +111,8 @@ export function watchingWakes<S extends SchedulerStore>(
           taskId: run.taskId,
           step: run.wake.step,
           memo: memoOf(run.wake),
+          next: undefined,
+          marked: false,
         })
       }),
     getCheckpoints: (args, call) =>
@@ -101,6 +124,7 @@ export function watchingWakes<S extends SchedulerStore>(
           const stored = names.has(wake.step)
           if (stored) answered.add(answer(wake.taskId, wake.step))
           if (stored || names.has(SAGA_PHASE_CHECKPOINT)) owed.delete(token)
+          else wake.next = highestOrderNumber(names) + 1
         }
       }),
   }
@@ -124,9 +148,23 @@ export function watchingWakes<S extends SchedulerStore>(
         if (token === undefined || wake === undefined) return call()
         if (prop === 'setCheckpoint') {
           const [name, stateJson] = [String(args[4]), String(args[5])]
-          // The marker that names the answer comes first, and is no answer.
-          if (name.startsWith('$order:') && stateJson === JSON.stringify(wake.step)) return call()
+          // The marker that names the answer comes first, under the next number, and is no answer.
+          if (name.startsWith('$order:') && stateJson === JSON.stringify(wake.step)) {
+            if (name !== `$order:${wake.next}`) {
+              violations.push(
+                `the pass that was handed a wake for '${wake.step}' stored its marker under ${name}, and the next number is ${wake.next ?? 'unknown: the pass read no checkpoints'}`,
+              )
+            }
+            return observed(call() as Promise<unknown>, () => {
+              wake.marked = true
+            })
+          }
           if (name === wake.step) {
+            if (!wake.marked) {
+              violations.push(
+                `the pass that was handed a wake for '${wake.step}' stored its answer with no marker before it`,
+              )
+            }
             return observed(call() as Promise<unknown>, () => {
               owed.delete(token)
               answered.add(answer(wake.taskId, wake.step))

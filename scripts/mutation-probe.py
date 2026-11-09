@@ -23162,6 +23162,40 @@ VERDICTS["the-watch-fails-a-wait-registered-again-for-a-stored-answer"] = Expect
 MUTATION_SPECS.extend(
     (
         (
+            "the-watch-fails-an-answer-of-a-wake-stored-with-no-marker",
+            "packages/sdk/test/worker-harness.ts",
+            "            if (!wake.marked) {\n",
+            "            if (false) {\n",
+            "the watch says nothing of an answer of a wake that is stored with no order marker before it, so a loader that stores the answer with no number passes every test of the SDK that reads only the watch",
+        ),
+    )
+)
+VERDICTS["the-watch-fails-an-answer-of-a-wake-stored-with-no-marker"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "the watch on every store a test of the SDK builds fails a pass that stores the answer of its wake with no marker before it, and one that stores the marker under another number than the next",
+    "mutation-verdict:behavior:the-watch-fails-an-answer-of-a-wake-stored-with-no-marker",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "the-watch-fails-a-marker-under-another-number-than-the-next",
+            "packages/sdk/test/worker-harness.ts",
+            "            if (name !== `$order:${wake.next}`) {\n",
+            "            if (false) {\n",
+            "the watch takes the marker of the answer of a wake under any number, so a loader that stores it over a recorded number passes the watch",
+        ),
+    )
+)
+VERDICTS["the-watch-fails-a-marker-under-another-number-than-the-next"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "the watch on every store a test of the SDK builds fails a pass that stores the answer of its wake with no marker before it, and one that stores the marker under another number than the next",
+    "mutation-verdict:behavior:the-watch-fails-a-marker-under-another-number-than-the-next",
+)
+MUTATION_SPECS.extend(
+    (
+        (
             "a-sleep-takes-a-number-while-a-recorded-result-is-unhanded",
             "packages/sdk/src/context.ts",
             "    if (this.#overlapped(span) || this.#order.owesRecorded) {\n",
@@ -27216,7 +27250,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
                     TREE_CONDITIONS_WITHOUT_A_MUTATION.get(tree_rule_file, {}),
                 )
             )
-        if len(MUTATIONS) != 1545:
+        if len(MUTATIONS) != 1547:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18

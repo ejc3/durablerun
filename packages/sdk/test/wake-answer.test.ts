@@ -1254,14 +1254,17 @@ describe('the watch on every store a test of the SDK builds', () => {
     const MARKER = '"$await:go"'
     const ANSWER: [string, string] = ['$await:go', STORED_TIMEOUT]
     expect
-      .soft(await stores('watch no marker', [], [ANSWER]), 'no marker')
+      .soft(
+        await stores('watch no marker', [], [ANSWER]),
+        'mutation-verdict:behavior:the-watch-fails-an-answer-of-a-wake-stored-with-no-marker',
+      )
       .toEqual([
         "the pass that was handed a wake for '$await:go' stored its answer with no marker before it",
       ])
     expect
       .soft(
         await stores('watch marker 1 of 3', ['$order:2'], [['$order:1', MARKER], ANSWER]),
-        'another number',
+        'mutation-verdict:behavior:the-watch-fails-a-marker-under-another-number-than-the-next',
       )
       .toEqual([
         "the pass that was handed a wake for '$await:go' stored its marker under $order:1, and the next number is 3",
