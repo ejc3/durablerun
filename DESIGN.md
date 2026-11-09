@@ -6632,7 +6632,11 @@ Thirteen conjuncts give nine causes, and a task that is not there is the tenth.
 | saga-began | sagaNotBegun | the task's saga began, and a task whose steps were rolled back is not revived (section 3.10) |
 
 The answer prints every conjunct that is false under `conjunctsNotHeld` and every cause
-they give, and it names the first, in the guard's order, as the cause. A conjunct that was
+they give, and it names the first, in the guard's order, as the cause. Two conjuncts speak
+of a failed task, `hasAFailureReason` and `hasNoCompletedPayload`, and each gives its cause
+only to a task that is failed. A completed task holds a payload and no failure reason, as
+it should: both are false of it and print under `conjunctsNotHeld`, and its one cause is
+`not-failed`, with that one sentence. A conjunct that was
 not asked, because a counter it computes with is out of range, prints under
 `conjunctsNotAsked` and gives no cause: the counter's own conjunct is the false one. The CLI's map from a
 conjunct to its cause is keyed by core's list of the conjuncts, so a conjunct the guard

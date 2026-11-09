@@ -210,10 +210,20 @@ const CAUSE_SAYS: Readonly<Record<RetryCause, string>> = {
     'the saga of the task began, and a task whose steps were rolled back is not revived (DESIGN.md section 3.10)',
 }
 
+/**
+ * The conjuncts that speak of a failed task. A task in another state holds no failure
+ * reason, and a completed one holds a payload, as each should. So where the task is not
+ * failed these are false and name no defect, and they give no cause: `not-failed` does.
+ */
+const OF_A_FAILED_TASK: ReadonlySet<RetryGuardConjunct> = new Set([
+  'hasAFailureReason',
+  'hasNoCompletedPayload',
+])
+
 export interface RetryRefusal {
   /** The first cause, in the order the guard holds its conjuncts, or what the read found when every conjunct holds. */
   readonly cause: RetryCause | 'none-as-of-this-read'
-  /** Every cause, each once, in that order. */
+  /** Every cause, each once, in that order. A conjunct of a failed task gives one only to a failed task. */
   readonly causes: readonly RetryCause[]
   /** Every conjunct of the guard that is false, by core's name for it. */
   readonly conjunctsNotHeld: readonly RetryGuardConjunct[]
@@ -231,7 +241,9 @@ export interface RetryRefusal {
 export function retryRefusal(taskId: string, admission: TaskAdmission): RetryRefusal {
   const conjunctsNotHeld = RETRY_GUARD.filter((name) => admission.retry[name] === false)
   const conjunctsNotAsked = RETRY_GUARD.filter((name) => admission.retry[name] === 'not-asked')
-  const causes = [...new Set(conjunctsNotHeld.map((name) => CAUSE_OF_CONJUNCT[name]))]
+  const notFailed = admission.retry.failed === false
+  const givingACause = conjunctsNotHeld.filter((name) => !(notFailed && OF_A_FAILED_TASK.has(name)))
+  const causes = [...new Set(givingACause.map((name) => CAUSE_OF_CONJUNCT[name]))]
   const [cause] = causes
   if (cause === undefined) {
     return {
