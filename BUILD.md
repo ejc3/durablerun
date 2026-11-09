@@ -7912,11 +7912,39 @@ these three things; nothing else in the system does I/O, time, or randomness.
     of `selftest` and of the opener, twenty-two by cases of the week receipt's checker,
     and seven by cases of the week's workflow.
 
-- **PR5.5b the reads of last folds**: TODO. Outside the exit test of the live week
+- **PR5.5b the reads of last folds**: DONE. Outside the exit test of the live week
   milestone. Each of the twelve pull requests of the operable alpha merged with a last fold
-  that no review followed. One review reads each of those folds but PR5.0's, the last
-  three on 2026-11-08. This pull request fixes what the reads find, adds the postmortem
-  that records them, and corrects the sentences that say nobody read those folds.
+  that no review followed. One review read each of those folds on 2026-11-08, all but
+  PR5.0's, which changed only the record of a plan. This pull request answers ten of the
+  eleven reads, and another pull request answers the read of PR5.3a's fold. The ten found
+  124 things, none HIGH and 15 MEDIUM. This pull request fixes or corrects 96 of them,
+  lists 17 that it does not change, counts 9 that need no change and names 2 that other
+  pull requests own. `postmortems/pr5.5b-last-fold-reads.md` has a section a read and a row
+  a finding. The entries below and the ten postmortems that said nobody read those folds
+  now say that one read followed.
+  - Eight fixes have a red commit before them. A first `purge --execute` left behind a
+    child whose parent it had listed as gone, and the walk now counts a unit as having
+    left however it left. The retention port refused an object, where it reads a number or
+    a string, with an error of no kind it names. `explain` called a task stuck that its own
+    timeout moves. `enqueue` and `emit` stored a large number with a fraction as another
+    number. `cancel` exited as a failure after the store had cancelled the task. A cancel
+    whose switch to spare a saga was misspelt halted the rollback. `retry` told a completed
+    task it holds a row that no engine path writes. The eighth is the fault matrix, below.
+  - The fault matrix ran a purge again after a crash in 660 cells. The actor the crash
+    had killed sent that second purge, the simulation rejects every later call of a
+    crashed actor, and each of the 660 failed at its first listing having examined
+    nothing. A new actor sends it now, as an operator's second command is a new process.
+    All 660 are answered: 404 examine at least one candidate and purge 2,272 units between
+    them, and 256 find nothing left to examine. The cell's judge requires both.
+  - An answer of the CLI that does not exit done says in its type whether it is a snapshot
+    or a refusal, and the mark a handler set by hand is gone. One function writes every
+    line of a text report. A window's statement of `stuck` reads one row past the window.
+    Two clauses of the retention model that no property holds have an executable twin each
+    outside the model.
+  - The registry holds 1602 mutations where main held 1528: 74 registered on the guards
+    this pull request adds or found unheld, and 26 aimed again.
+  - Owed: two comments of `specs/Scheduler.tla` still describe the purge as not built.
+    PR5.7 changes that file first, and the two are reworded when it is on main.
 - **PR5.6 a store's refusal of a credential, typed**: TODO. Exit test line 45 of the live
   week milestone. Core gains one error type for a store that refuses the credential it was
   given or what that credential may do, and one definition of the kinds of failure an
