@@ -1506,8 +1506,8 @@ async function everyFaultPointKeepsEachFlowsResult(
   ops: ProgramOp[],
   answers: string[],
   tamper: (store: SchedulerStore) => SchedulerStore = (store) => store,
-  /** What a fault point that ends otherwise says besides, for a case a registered mutation names. */
-  says = '',
+  /** What a fault point that ends otherwise says first, for a case a registered mutation names. */
+  marker?: string,
 ): Promise<number> {
   const reference = await runProgram(ops, `flows-${label}`, 0, { tamper })
   expect(JSON.parse(reference.result ?? 'null'), `${label}: the run with no fault`).toEqual(answers)
@@ -1524,7 +1524,7 @@ async function everyFaultPointKeepsEachFlowsResult(
       )
       expect(
         [run.state, JSON.parse(run.result ?? 'null')],
-        `${label}: ${fault} at call ${call} ${says}`,
+        `${marker === undefined ? '' : `${marker}: `}${label}: ${fault} at call ${call}`,
       ).toEqual(['completed', answers])
       runs++
     }
