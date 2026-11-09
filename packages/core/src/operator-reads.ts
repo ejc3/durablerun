@@ -239,8 +239,7 @@ const WRITTEN_WITH_EVERY_ROW: PersistedIntegerBounds = PERSISTED_INTEGER_NEVER_N
  * dialect's catalog. It is built once. A persisted integer of one of those tables that no
  * statement builder names stops this module loading. The integers of `drivers` are not
  * here, because no statement builder names that table, and a read of one would be refused
- * where it asks below. The second half of the check in the loop is for the type checker: a
- * key of `fields` always has a value.
+ * where it asks below.
  */
 const SCHEMA_STORES_NULL = ((): Readonly<Record<string, boolean>> => {
   const stores = createObject(null) as Record<string, boolean>
@@ -250,10 +249,9 @@ const SCHEMA_STORES_NULL = ((): Readonly<Record<string, boolean>> => {
       STORE_TABLE_COLUMNS[table]
     const fields: Readonly<Record<string, { readonly field: string }>> =
       PERSISTED_INTEGER_BOUNDS[table]
-    for (const column of objectKeys(fields)) {
+    for (const [column, bounds] of Object.entries(fields)) {
       const spec = columns[column]
-      const bounds = fields[column]
-      if (spec === undefined || bounds === undefined) {
+      if (spec === undefined) {
         throw new TypeError(`no statement builder names the column ${table}.${column}`)
       }
       stores[bounds.field] = spec.nullable

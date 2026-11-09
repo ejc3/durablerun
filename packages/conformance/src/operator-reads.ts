@@ -1140,7 +1140,9 @@ export function operatorReadsConformance(dialect: string, makeFixture: StoreFixt
           const { planted, facts } = await factsWhile(async () => {
             // Only a column whose schema refuses NULL may refuse this, and only the NULL may
             // be what it refused: the same statement then sets the column to the value it
-            // holds, which must succeed, so the statement and the row are shown to be right.
+            // holds, which must succeed. That shows the statement to be right: its table,
+            // its column and its text. It does not show that the statement reached the row,
+            // because `set` does not read how many rows it changed.
             try {
               await set('fixture:null', null)
             } catch (error) {

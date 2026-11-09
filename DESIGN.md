@@ -5879,7 +5879,10 @@ because a driver must not arm a timer on it. An inspect tool that hides a corrup
 defeats its purpose, so it reports the row. `inspect` prints every fact it read, on stdout,
 and exits 10 when the outcome is unreadable, when the list is not empty, or when a run's
 state or a wait's status is not one of the engine's own, so a script does not take a
-corrupt row for a clean answer.
+corrupt row for a clean answer. It says which: `notReadable` in its answer names each of
+those things by its field and the ids of its row, and is empty when the command exits 0.
+A rogue state or status is in no other list, so without this one an exit of 10 could come
+with `corrupt` empty and nothing to say which row it was.
 
 A stored NULL is a value where the column's schema stores one, as the lease expiry of a run
 that holds no lease is. The operator's reads take a column's schema from
@@ -5957,7 +5960,7 @@ one, and a test parses both and requires them equal.
 
 | Cause | Verdict | Next | Meaning |
 | --- | --- | --- | --- |
-| unreadable | inconsistent | inspect | a stored row the decoders refuse, a stored integer outside its bounds, or a stored state that is not the engine's own |
+| unreadable | inconsistent | inspect | a stored row the decoders refuse, a stored integer outside its bounds, or a stored state or wait status that is not the engine's own |
 | terminal-task-with-a-live-run | inconsistent | inspect | the task has ended and one of its runs is still live, which no engine path writes |
 | completed | ok | result | the task completed |
 | cancelled | ok | result | the task was cancelled |
@@ -7146,7 +7149,8 @@ each corrupt integer by its field and the ids of its row, and the task and each 
 whose state or status is not the engine's own by the same. It quotes no stored value. One
 function builds that list from a task's own facts, and those facts are readable when it is
 empty, so `inspect` exits 10 exactly when `explain` would name something of the task's own
-rows. `explain` answers `unreadable` for two things `inspect` does not read: a wait of
+rows. `inspect` prints the same list under the same name. `explain` answers `unreadable`
+for two things `inspect` does not read: a wait of
 another task on the event the task awaits whose timeout is outside its bounds, named in
 the same list, and a checkpoint row the decoders refuse, which prints as `checkpoints:
 unreadable` and no list. `stuck`, `stats` and `sizes` print
@@ -7222,7 +7226,7 @@ same table, which a test holds equal to this one.
 | 7 | permanent | the store answered with a permanent error, or the deployment answered tick with what the command takes for no outage: a status no tick route gives, a 500 of a hosted route itself, or a 200 that is no JSON object or is too long to read |
 | 8 | not-found | no such task in the queue |
 | 9 | found | stuck --fail-if-any listed at least one row |
-| 10 | unreadable | a stored row the store's decoders refuse, a stored integer outside its bounds, or a stored state that is not the engine's own; what refused a row prints only with --reveal, because it can quote the row |
+| 10 | unreadable | a stored row the store's decoders refuse, a stored integer outside its bounds, or a stored state or wait status that is not the engine's own; what refused a row prints only with --reveal, because it can quote the row |
 | 11 | failed | selftest made a call whose answer is not the one the engine gives; its report names the call |
 
 Exit 6 is safe to repeat for every command. For a read that holds because a read changes

@@ -675,7 +675,8 @@ async function namedTask({ invocation, store }: Context): Promise<NamedTask | An
  * The facts print whole whatever they hold, on stdout. A row the decoders refuse, an
  * integer outside its bounds, or a state or status that is not the engine's own is printed
  * where it stands and the command exits `unreadable`, so a script does not read a corrupt
- * row as a clean answer.
+ * row as a clean answer. `notReadable` names each such thing by its field and the ids of
+ * its row, as `explain` does, and the exit is read from that list.
  */
 const inspect: Handler = async (context) => {
   const named = await namedTask(context)
@@ -689,10 +690,11 @@ const inspect: Handler = async (context) => {
     'result' in facts.outcome
       ? resultView(facts.outcome.result, reveal)
       : unreadable({ state: 'unreadable' }, facts.outcome.refused, reveal).view
+  const notReadable = whatIsNotReadable(facts)
   return {
-    exit: whatIsNotReadable(facts).length === 0 ? 'done' : 'unreadable',
+    exit: notReadable.length === 0 ? 'done' : 'unreadable',
     holds: 'snapshot',
-    view: { queue, taskId, ...factsView(facts, outcome, reveal) },
+    view: { queue, taskId, ...factsView(facts, outcome, reveal), notReadable },
   }
 }
 

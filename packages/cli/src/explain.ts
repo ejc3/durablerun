@@ -73,7 +73,7 @@ export const CAUSES = Object.freeze({
     verdict: 'inconsistent',
     next: 'inspect',
     meaning:
-      "a stored row the decoders refuse, a stored integer outside its bounds, or a stored state that is not the engine's own",
+      "a stored row the decoders refuse, a stored integer outside its bounds, or a stored state or wait status that is not the engine's own",
   },
   'terminal-task-with-a-live-run': {
     verdict: 'inconsistent',

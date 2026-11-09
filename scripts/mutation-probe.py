@@ -18211,7 +18211,7 @@ MUTATION_SPECS.extend(
             "packages/conformance/src/invariants.ts",
             "    if (value === null && field.nullable && field.bounds !== PERSISTED_INTEGER_NEVER_NULL) return\n",
             "    if (value === null && field.nullable) return // MUTATION: an event's instant may be NULL, as its column's schema says\n",
-            "the invariant library passes an event that exists with no instant, which no engine path writes, so every conformance case, simulation and fuzz walk passes a row that inspect exits 10 on",
+            "the invariant library passes an event that exists with no instant, which no engine path writes, so the conformance cases and simulations that run the library, and every fuzz walk, pass a row that inspect exits 10 on",
         ),
     )
 )

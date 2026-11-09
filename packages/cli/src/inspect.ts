@@ -152,8 +152,9 @@ export const rowNamed = ({ field, runId, stepName, eventName }: CorruptInteger):
  * its row: an outcome the decoders refuse, every corrupt integer, and the task and each run
  * or wait whose stored state or status is not one of the engine's own. The stored text is
  * left out: nothing vouches for it. A task's facts are readable when this list is empty.
- * It is the one definition for a task's own rows: `inspect` exits `unreadable` on a list
- * that is not empty, and `explain` answers the cause `unreadable` and prints the list.
+ * It is the one definition for a task's own rows: `inspect` prints the list and exits
+ * `unreadable` when it is not empty, and `explain` answers the cause `unreadable` and
+ * prints the list.
  * `explain` answers `unreadable` for two things more, which `inspect` does not read and
  * this function does not find: a wait of another task on the event the task awaits whose
  * timeout is outside its bounds, which `explain` adds to the list it prints, and a
