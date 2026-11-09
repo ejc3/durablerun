@@ -908,8 +908,6 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
    * hold its claim for it.
    */
   describe(`a result a pass produces before it reaches the await its wake answered [${dialect}]`, () => {
-    /** A turn of the event loop, after every promise callback that is queued now. */
-    const macrotask = () => new Promise<void>((resolve) => setImmediate(resolve))
     /** The passes of a run, and the seconds each held its claim for the clock. */
     const held = (run: Driven) =>
       run.passes.map(({ atSeconds, wake, outcome, heldSeconds }) => ({
@@ -1023,15 +1021,15 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
               }
             })()
             const awaiting = (async () => {
-              await macrotask()
+              await f.clock.yieldTurn()
               try {
                 await ctx.step('ask', async () => {
                   // The question is open until the store has answered what the note's flow asks of it.
                   for (let round = 0; round < 3; round++) {
-                    await macrotask()
+                    await f.clock.yieldTurn()
                     await settled()
                   }
-                  await macrotask()
+                  await f.clock.yieldTurn()
                   throw new Error('no answer')
                 })
               } catch {
