@@ -23,9 +23,8 @@ const FILE = /^file:(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?(#.*)?$/is
 const SERVER_SCHEMES = ['libsql:', 'https:', 'http:', 'wss:', 'ws:']
 const CACHE = /^cache=(?:shared|private)$/
 
-function readFileUrl([, host = '', rawPath = '', query, fragment]: RegExpExecArray):
-  | LibsqlUrl
-  | StoreUrlRefusal {
+function readFileUrl(parts: RegExpExecArray): LibsqlUrl | StoreUrlRefusal {
+  const [host = '', rawPath = '', query, fragment] = parts.slice(1)
   if (fragment !== undefined) {
     return { refused: 'must hold no #; a # in a file name is written %23' }
   }
