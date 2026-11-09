@@ -20,6 +20,8 @@ describe('the libSQL reading of a store URL', () => {
       ['FILE:/data/a%20b%23c%3Fd.sqlite', '/data/a b#c?d.sqlite'],
       ['file:data/app.sqlite', 'data/app.sqlite'],
       ['file:./app.sqlite', './app.sqlite'],
+      // A file's path may hold a space as it is written: the rule for a server's URL is not its.
+      ['file:/data/my app.sqlite', '/data/my app.sqlite'],
     ] as const) {
       const file = resolve(path)
       expect(
@@ -167,6 +169,11 @@ describe('the libSQL reading of a store URL', () => {
           says: true,
         })
       }
+    }
+    // A server's URL with a line end or a space in it is refused by the reader every store
+    // shares, before anything else is read.
+    for (const url of ['libsql://db.example.io\n', 'https://db.example.io/a b']) {
+      expect(readOf(url)).toContain('holds a space, a line end or another control character')
     }
     // A server's URL with no // after its scheme is refused by the reader every store shares.
     expect(readOf('libsql:db.example.io')).toContain('must start with libsql://')

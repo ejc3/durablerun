@@ -61,6 +61,18 @@ const PORT = /^[0-9]{1,5}$/
 const DOES_NOT_DECODE =
   'holds a user name, a password, a path or a query that does not percent-decode; a % that is not part of an escape is written %25'
 
+const HOLDS_A_SPACE =
+  'holds a space, a line end or another control character, and nothing is trimmed; a space in a value is written %20'
+
+/** True when `text` holds a space or a control character: U+0000 to U+0020, or U+007F. */
+function holdsASpace(text: string): boolean {
+  for (let at = 0; at < text.length; at += 1) {
+    const code = text.charCodeAt(at)
+    if (code <= 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
 function decoded(text: string): string | undefined {
   try {
     return decodeURIComponent(text)
@@ -71,6 +83,10 @@ function decoded(text: string): string | undefined {
 
 /**
  * Reads `scheme://[user[:password]@]host[:port][/path][?name=value&...]`.
+ *
+ * A URL that holds a space or a control character anywhere is refused before anything else,
+ * and nothing is trimmed: a line end after the path would otherwise be part of the name the
+ * path gives. A space that is percent-encoded is a space of the value it is in.
  *
  * The part between the `//` and the first `/`, `?` or `#` names the server. Its last `@` ends
  * the user name and the password, which the first colon before that divides. An `@` after
@@ -86,6 +102,7 @@ export function readServerUrl(
   schemes: readonly string[],
   members: readonly string[],
 ): ServerUrl | StoreUrlRefusal {
+  if (holdsASpace(url)) return { refused: HOLDS_A_SPACE }
   const shape = SHAPE.exec(url)
   const scheme = shape?.[1]?.toLowerCase()
   if (shape === null || scheme === undefined || !schemes.includes(scheme)) {

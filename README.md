@@ -147,7 +147,9 @@ members its store takes: `sslmode` and `options` for PostgreSQL
 MySQL (`mysql://user:password@<host>/app?ssl-mode=VERIFY_IDENTITY`), and `tls`
 and `authToken` for a libSQL server (`libsql://<host>`). A libSQL file is
 `file:` and a path, with no query. Percent-encode every `#`, `/`, `?`, `@`, `%`
-and space in a user name or a password. A URL with anything else in it is
+and space in a user name or a password. A server's URL that holds a space, a
+tab or a line end anywhere is refused, a line end after its last character
+included, and nothing is trimmed. A URL with anything else in it is
 refused with exit 2, by a message that prints nothing of the URL. DESIGN.md
 section 3.11 lists what each member means.
 

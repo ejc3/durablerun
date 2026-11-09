@@ -5746,6 +5746,13 @@ too, in a query as well. An unencoded `#`, `/` or `?` in a password ends that pa
 early, and then what reads as the host is a piece of the password, which a name lookup
 would send. So an `@` outside the user name and password is written `%40`.
 
+A server's URL that holds a space, a line end or any other control character (U+0000 to
+U+0020, and U+007F) is refused before anything else is read, wherever the character is,
+and nothing is trimmed. A URL read from a file often ends with a line end, and a line end
+after the path would otherwise be part of the database's name. A space that is
+percent-encoded is a space of the value it is in. A `file:` URL is not a server's URL,
+and its path may hold a space as it is written.
+
 **Safety defaults.** Each store package exports `READABLE_SCHEMA_WINDOW`, the schema
 versions its reads accept: 5 to the current version for libSQL, because the release
 alpha.1 migrated its databases to version 5 and no later version adds a column a read

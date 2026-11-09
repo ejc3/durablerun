@@ -337,7 +337,7 @@ const CUTS = [
   '%2F',
 ]
 /** The cuts that end the host before the @, or that do not percent-decode: a refused password. */
-const REFUSED_CUTS: ReadonlySet<string> = new Set(['#', '/', '?', '%', '%zz'])
+const REFUSED_CUTS: ReadonlySet<string> = new Set(['#', '/', '?', '%', '%zz', ' ', '\n', '\t'])
 
 /** Every case of one scheme of a server's store: the secret once in each position. */
 function serverCases(dialect: ServerDialect, scheme: string, port: number): SweepCase[] {
