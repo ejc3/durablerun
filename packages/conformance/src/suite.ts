@@ -26,6 +26,7 @@ import {
 } from './fixture.js'
 import { engineInvariantViolations } from './invariants.js'
 import {
+  activateClaimed,
   awaitOwned,
   checkpointOwned,
   claimActivated,
@@ -3645,7 +3646,8 @@ export function schedulerConformance(dialect: string, makeFixture: StoreFixtureF
       // The twin of specs/Scheduler.tla's WakeConsumedByItsPass and of the channels its
       // PayloadAuthority names. A claim hands a worker the wake its run holds. The
       // transition that ends that worker's pass without failing consumes the wake, so no
-      // later claim presents it again. A launch deferral ends no pass, and keeps it.
+      // later claim presents it again. A launch deferral and the reopen of a lost launch end
+      // no pass, and keep it.
       describe('a wake is consumed by the transition that ends the pass it was handed to', () => {
         const PAYLOAD_WAKE = { event: 'go', step: 'step', payloadJson: '{"n":1}' }
         const WAKES = {
@@ -3680,7 +3682,7 @@ export function schedulerConformance(dialect: string, makeFixture: StoreFixtureF
           const woken = await claimOne(f.store, queue, `wake-${queue}`)
           expect(woken.wake, `${queue}: the claim hands the wake`).toEqual(WAKES[kind])
           if (kind !== 'a payload a successor carried') return woken
-          const failing = await activated(queue, woken)
+          const failing = await activateClaimed(f.store, queue, woken)
           await f.store.fail(queue, failing.runId, failing.claimToken, '{"name":"Boom"}', {
             delaySeconds: 0,
           })
@@ -3688,12 +3690,6 @@ export function schedulerConformance(dialect: string, makeFixture: StoreFixtureF
           expect(successor.runId, `${queue}: a successor is claimed`).not.toBe(woken.runId)
           expect(successor.wake, `${queue}: the successor carries the wake`).toEqual(WAKES[kind])
           return successor
-        }
-
-        async function activated(queue: string, run: ClaimedRun): Promise<ClaimedRun> {
-          const live = await f.store.activate(queue, run.runId, run.claimToken, run.claimGen)
-          if (!live) throw new Error(`${queue}: expected to activate the woken run`)
-          return live
         }
 
         const wakeHeld = (runId: string) =>
@@ -3756,7 +3752,7 @@ export function schedulerConformance(dialect: string, makeFixture: StoreFixtureF
           for (const kind of Object.keys(WAKES) as WakeKind[]) {
             for (const [name, { waitMs, suspend }] of Object.entries(SUSPENSIONS)) {
               const queue = `${Q}-suspended-${cell++}`
-              const run = await activated(queue, await claimedWithWake(queue, kind))
+              const run = await activateClaimed(f.store, queue, await claimedWithWake(queue, kind))
               await suspend(queue, run)
               const held = await wakeHeld(run.runId)
               seen[`${kind} / ${name}`] = {
@@ -3776,7 +3772,7 @@ export function schedulerConformance(dialect: string, makeFixture: StoreFixtureF
           let cell = 0
           for (const kind of Object.keys(WAKES) as WakeKind[]) {
             const queue = `${Q}-completed-${cell++}`
-            const run = await activated(queue, await claimedWithWake(queue, kind))
+            const run = await activateClaimed(f.store, queue, await claimedWithWake(queue, kind))
             await f.store.complete(queue, run.runId, run.claimToken, '1')
             seen[kind] = await wakeHeld(run.runId)
             expected[kind] = NO_WAKE
@@ -3802,6 +3798,37 @@ export function schedulerConformance(dialect: string, makeFixture: StoreFixtureF
             expect(before?.wake_event, `${kind}: the run held a wake to keep`).toBe('go')
           }
           expect(seen, 'mutation-verdict:behavior:launch-deferral-keeps-the-wake').toEqual(expected)
+          expect(await engineHistoryViolations(f.raw)).toEqual([])
+        })
+
+        // The claim's launch never activated, so no worker was handed the wake. The sweep
+        // reopens the same run (the model's SweepLostLaunch), and the reopen keeps the wake.
+        it('a lost launch ends no pass: the reopen keeps the wake, and the next claim hands it again', async () => {
+          const seen: Record<string, unknown> = {}
+          const expected: Record<string, unknown> = {}
+          let cell = 0
+          for (const kind of Object.keys(WAKES) as WakeKind[]) {
+            const queue = `${Q}-reopened-${cell++}`
+            const run = await claimedWithWake(queue, kind)
+            const before = await wakeHeld(run.runId)
+            await advance(61_000) // past the claim's lease of 60 seconds
+            seen[kind] = {
+              swept: await f.store.sweep(queue, 10),
+              kept: await wakeHeld(run.runId),
+              nextClaim: await nextClaimWake(queue, run.runId, 61_000), // past any backoff
+            }
+            expected[kind] = {
+              swept: [
+                { kind: 'lost-launch', runId: run.runId, taskId: run.taskId, relaunchCount: 1 },
+              ],
+              kept: before,
+              nextClaim: WAKES[kind],
+            }
+            expect(before?.wake_event, `${kind}: the run held a wake to keep`).toBe('go')
+          }
+          expect(seen, 'mutation-verdict:behavior:lost-launch-reopen-keeps-the-wake').toEqual(
+            expected,
+          )
           expect(await engineHistoryViolations(f.raw)).toEqual([])
         })
       })

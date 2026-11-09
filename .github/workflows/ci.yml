@@ -360,14 +360,15 @@ jobs:
               )
               return repaired.replace(table, table + entries)
           if digest == '3b33b17acde617303a2e5bdd881fcb821243d9ad3cbad8411f252fb8dbdc2c3f':
-              # Three mutations of what a transition leaves of the wake a run holds: a
+              # Four mutations of what a transition leaves of the wake a run holds: a
               # suspension that keeps it, a completion that keeps it, and a launch deferral
-              # that clears it. Each is caught by a case of the conformance suite under its
-              # own verdict marker. Each marker is newer than the base registry, so each is
-              # exempted there. No base entry is re-aimed.
+              # and a reopen of a lost launch that clear it. Each is caught by a case of the
+              # conformance suite under its own verdict marker. Each marker is newer than
+              # the base registry, so each is exempted there. No base entry is re-aimed.
               repaired = exempt(previous, candidate, (
                   "mutation-verdict:behavior:completion-consumes-the-wake",
                   "mutation-verdict:behavior:launch-deferral-keeps-the-wake",
+                  "mutation-verdict:behavior:lost-launch-reopen-keeps-the-wake",
                   "mutation-verdict:behavior:suspension-consumes-the-wake",
               ))
           else:
