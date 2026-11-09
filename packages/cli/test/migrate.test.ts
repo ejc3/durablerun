@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CURRENT_SCHEMA_VERSION } from '@durablerun/store-libsql'
@@ -91,6 +91,29 @@ describe('migrate on libSQL', () => {
       'mutation-verdict:behavior:cli-write-refuses-an-empty-target',
     ).toEqual({ exit: 2, sent: 0 })
     expect(JSON.parse(run.stdout)).toMatchObject({ error: { kind: 'target-mismatch' } })
+  })
+
+  it("takes --reveal, and prints the store's own message with it and never without", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'durablerun-cli-migrate-'))
+    try {
+      // A file that is no database: the client opens it, and the first batch is refused.
+      const file = join(dir, 'db.sqlite')
+      writeFileSync(file, 'these lines are not a database\n'.repeat(64))
+      const env = { DURABLERUN_STORE_URL: `file:${file}` }
+      const argv = ['migrate', '--yes', '--target', file, '--json']
+      const hidden = await runCli(argv, env)
+      const revealed = await runCli([...argv, '--reveal'], env)
+      const error = (stdout: string): Record<string, unknown> => JSON.parse(stdout).error
+      expect(error(hidden.stdout)).not.toHaveProperty('message')
+      // With the flag the command ends as it did without it, and says what the store said.
+      expect({
+        exit: revealed.exit,
+        kind: error(revealed.stdout).kind,
+        says: String(error(revealed.stdout).message).includes('file is not a database'),
+      }).toEqual({ exit: hidden.exit, kind: error(hidden.stdout).kind, says: true })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('that fails partway says which versions it applied and the version now recorded', async () => {
