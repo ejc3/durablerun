@@ -7878,9 +7878,10 @@ these three things; nothing else in the system does I/O, time, or randomness.
     after a lost launch. `scripts/tla.sh` lists the small configurations of the
     scheduler model once, the ci scope and the full scope both run that list, and the
     structure check refuses a `Scheduler*.cfg` that no scope runs. Three cases of
-    `tla-artifact.test.ts` hold each scope that reaches a wake to the properties it
-    lists, to the constant that reaches it, and to probes that run at the scope's own
-    constants.
+    `tla-artifact.test.ts` hold each scope that reaches a wake to the four properties of
+    a wake, to the constant that reaches it, and to probes that run at the scope's own
+    constants. A fourth holds the ci scope, each small configuration and one liveness
+    group to those four properties, from one list.
   - The executable twin. Four conformance cases, on every dialect, read what the next
     claim hands after each transition: the four suspensions, a completion, a launch that
     is put off, and the reopen of a lost launch. The last two run with a wake a timeout
@@ -7891,10 +7892,12 @@ these three things; nothing else in the system does I/O, time, or randomness.
     a wake carried: a pass that was handed the timeout and suspended before saving it
     left nothing for the next pass to read. No code changed here. PR5.9 fixes it, under
     exit test line 46.
-  - The fold of the one review (`postmortems/pr5.7-model-wake-fields-review.md`). It
-    found 12 things, none a product defect: three MEDIUM and nine LOW, about what the
-    new scope and its probes held, a transition with no case, and sentences. All 12
-    count.
+  - The folds of two reviews (`postmortems/pr5.7-model-wake-fields-review.md`). The
+    first found 12 things, none a product defect: three MEDIUM and nine LOW, about what
+    the new scope and its probes held, a transition with no case, and sentences. The
+    second read the fold and found 12 more, all LOW: the fold's new property was held in
+    two of the five configurations that list it, and the rest are sentences, a name and
+    three limits of the checks. All 24 count.
   - Option, not built, with its trigger: a mutant list for `Scheduler.tla`, as the side
     models have. The mutants of this pull request were run by hand, and nothing re-runs
     them. Trigger: the next property added to the scheduler model.
@@ -7911,8 +7914,24 @@ these three things; nothing else in the system does I/O, time, or randomness.
   - Option, not built, with its trigger: holding the full scope's launches and its heap
     shares. A full scope that launches four of the five liveness groups, and a share of
     the heap that is wrong at every budget but the one the case uses, both pass
-    `tla-artifact.test.ts`. Trigger: the next change to how `scripts/tla.sh` splits its
-    memory or launches its groups.
+    `tla-artifact.test.ts`. So does a single target, which is what a nightly job runs,
+    made to run another group's file. Trigger: the next change to how `scripts/tla.sh`
+    splits its memory or launches its groups.
+  - Option, not built, with its trigger: a configuration with a second event. The
+    `AwaitMiss` arm of `WakeEventAuthority` has no mutant that it alone catches: with
+    one event an await that parks under another event than the wake it held is
+    unreachable, and `WaitIntegrity` refuses the await mutants first. Trigger: a change
+    to what an await writes over a wake its pass still holds.
+  - Option, not built, with its trigger: reading every `PROPERTY` block of a
+    configuration in `tla-artifact.test.ts`. It reads the first block, up to the first
+    comment or keyword line, so a property listed under a second block reads as not
+    listed. That refuses a correct file and passes no wrong one. Trigger: a
+    configuration with a second block, or with a comment inside one.
+  - Option, not built, with its trigger: comparing the specification a probe runs with
+    its scope's. `specs/ProbeNoWokenRunIsReopened.cfg` runs `Spec` where
+    `specs/SchedulerCI.cfg` runs `SpecFair`, and the test compares their constants
+    only. Fairness does not change what is reachable, so the probe is sound today.
+    Trigger: a change that makes the two specifications differ in `Init` or `Next`.
 - **PR5.9 a timeout handed to a pass is not lost**: TODO. Exit test line 46 of the live
   week milestone. The answer a wake carries is saved before the pass that was handed it
   can end, with a red case of the two statement orders and the rule held over every pass
