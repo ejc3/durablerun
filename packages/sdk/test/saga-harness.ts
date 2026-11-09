@@ -5,7 +5,7 @@ import { openTestDb } from '@durablerun/store-libsql/testing'
 import { PostgresSchedulerStore } from '@durablerun/store-postgres'
 import { openPostgresTestDb } from '@durablerun/store-postgres/testing'
 import { type TaskRegistry, type WorkerOutcome, runClaimedRun } from '../src/index.js'
-import { Q, invocationOf } from './worker-harness.js'
+import { Q, invocationOf, watchedStore } from './worker-harness.js'
 
 /** One store under the SDK, on any dialect. The SDK's behaviour must not depend on which. */
 export interface SagaFixture {
@@ -42,7 +42,7 @@ export const SAGA_DIALECTS: readonly {
     dialect: 'libsql',
     open: async (seed) => {
       const { raw, admin } = await openTestDb()
-      const store = new LibsqlSchedulerStore(raw, seededIdSource(new Rng(seed)))
+      const store = watchedStore(new LibsqlSchedulerStore(raw, seededIdSource(new Rng(seed))))
       return fixtureOver(raw, admin, store, async () => raw.close())
     },
   },
@@ -50,7 +50,7 @@ export const SAGA_DIALECTS: readonly {
     dialect: 'postgres',
     open: async (seed) => {
       const { raw, admin, ids, close } = await openPostgresTestDb({ idNamespace: seed })
-      return fixtureOver(raw, admin, new PostgresSchedulerStore(raw, ids), close)
+      return fixtureOver(raw, admin, watchedStore(new PostgresSchedulerStore(raw, ids)), close)
     },
   },
 ]

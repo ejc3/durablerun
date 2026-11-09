@@ -16,6 +16,7 @@ import { LibsqlExecutor, LibsqlSchedulerStore, LibsqlStoreAdmin } from '@durable
 import { describe, expect, it } from 'vitest'
 import { type ChildTask, type TaskContext, type TaskRegistry, runClaimedRun } from '../src/index.js'
 import { LONGEST_NAME_BUILT, roomOf } from './name-rooms.js'
+import { watchingWakes } from './worker-harness.js'
 
 const Q = 'q'
 
@@ -306,6 +307,31 @@ const PROGRAM_SHAPES = {
     group(
       drawn(d, { kind: 'await-external', eventName: externalEvent(d.at) }),
       drawn(d, { kind: 'step' }),
+    ),
+  ],
+  // The pass that is handed a timeout is ended by another flow of the task: by the sleep's
+  // suspension, in both orders the two calls can be written in, and by an await that parks
+  // the run. The store takes the wake off the run there, so the timeout is stored before the
+  // task function runs, and every store of this file is watched for that (`watchingWakes`).
+  'a sleep and then an await that times out': (d) => [
+    group(
+      drawn(d, { kind: 'sleep', sleepSeconds: sleepSeconds(d.rng) }),
+      drawn(d, { kind: 'await-timeout', eventName: `never${d.at}`, timeoutSeconds: 20 }),
+    ),
+  ],
+  'an await that times out and then a sleep': (d) => [
+    group(
+      drawn(d, { kind: 'await-timeout', eventName: `never${d.at}`, timeoutSeconds: 20 }),
+      drawn(d, { kind: 'sleep', sleepSeconds: sleepSeconds(d.rng) }),
+    ),
+  ],
+  'an await that times out beside a flow that parks the run on another event': (d) => [
+    flowsOf(
+      [
+        drawn(d, { kind: 'await-external', eventName: externalEvent(d.at) }),
+        drawn(d, { kind: 'await-timeout', eventName: `never${d.at}b`, timeoutSeconds: 20 }),
+      ],
+      [drawn(d, { kind: 'await-timeout', eventName: `never${d.at}`, timeoutSeconds: 20 })],
     ),
   ],
   'a step named after the attempt, on an attempt that fails and on the one after it': (d) => [
@@ -817,7 +843,8 @@ async function runProgram(
         return length === undefined ? id : id.padEnd(length, 'x')
       },
     }
-    const real = new LibsqlSchedulerStore(raw, ids)
+    const watched = watchingWakes(new LibsqlSchedulerStore(raw, ids))
+    const real = watched.store
     let calls = 0
     const store = new Proxy(tamper(real), {
       get(target, prop, receiver) {
@@ -912,6 +939,7 @@ async function runProgram(
       'read',
     )
     expect(await engineHistoryViolations(raw)).toEqual([])
+    expect(watched.violations, 'what a pass owed the wake it was handed').toEqual([])
     const [counted, measured, named] = await raw.batch(
       't',
       [
@@ -1012,7 +1040,7 @@ function inventoryOf(ops: readonly ProgramOp[]): string[] {
 
 const NAMED_AFTER_THE_ATTEMPT = 'a step named after the attempt'
 /** What a program can hold beside a kind of call and a shape. */
-const OTHER_HOLDINGS = ['group', 'fail-once', NAMED_AFTER_THE_ATTEMPT]
+const OTHER_HOLDINGS = ['group', 'flows', 'fail-once', NAMED_AFTER_THE_ATTEMPT]
 
 const flowsOf = (...flows: ProgramOp[][]): ProgramOp => ({
   kind: 'flows',
@@ -1347,6 +1375,33 @@ const ORDERED_FLOW_PROGRAMS: Record<string, { ops: ProgramOp[]; answers: string[
       ),
     ],
   },
+  // The pass that is handed the timeout hands it to the awaiting flow while the sleeping flow
+  // suspends the run, so the awaiting flow records first, on that pass and on every later one.
+  'a flow that sleeps and a flow that awaits an event that times out, each then recording in a step under one name':
+    {
+      answers: ['number:42', 'timeout:never', 'string:plain'],
+      ops: [
+        flowsOf(
+          [inAFlow({ kind: 'sleep', sleepSeconds: 5 }), inAFlow({ kind: 'step', name: 'record' })],
+          [
+            inAFlow({ kind: 'await-timeout', eventName: 'never', timeoutSeconds: 20 }),
+            inAFlow({ kind: 'step', name: 'record' }, 1),
+          ],
+        ),
+      ],
+    },
+  'the same two flows, the awaiting one written first': {
+    answers: ['timeout:never', 'string:plain', 'number:42'],
+    ops: [
+      flowsOf(
+        [
+          inAFlow({ kind: 'await-timeout', eventName: 'never', timeoutSeconds: 20 }),
+          inAFlow({ kind: 'step', name: 'record' }, 1),
+        ],
+        [inAFlow({ kind: 'sleep', sleepSeconds: 5 }), inAFlow({ kind: 'step', name: 'record' })],
+      ),
+    ],
+  },
 }
 
 /**
@@ -1643,6 +1698,9 @@ describe('context-method enrollment (the inventory gate)', () => {
         'two sleeps, which run one after the other',
         'a sleep beside a step',
         'an await beside a step',
+        'a sleep and then an await that times out',
+        'an await that times out and then a sleep',
+        'an await that times out beside a flow that parks the run on another event',
         'a step named after the attempt, on an attempt that fails and on the one after it',
         'a step and then a step, which the engine refuses',
         'a step and then a sleep, which the engine refuses',
@@ -1670,6 +1728,8 @@ describe('context-method enrollment (the inventory gate)', () => {
         'flows that each await a child, spawn another under one task name and await it, in a loop of two rounds',
         'flows that each await an event and then run steps under names of their own',
         'flows whose work between a result and the next call takes a different number of promise turns',
+        'a flow that sleeps and a flow that awaits an event that times out, each then recording in a step under one name',
+        'the same two flows, the awaiting one written first',
       ],
     })
   })
@@ -2448,7 +2508,8 @@ async function runSagaProgram(
   try {
     const admin = new LibsqlStoreAdmin(raw)
     await admin.migrate()
-    const real = new LibsqlSchedulerStore(raw, seededIdSource(new Rng(seed)))
+    const watched = watchingWakes(new LibsqlSchedulerStore(raw, seededIdSource(new Rng(seed))))
+    const real = watched.store
     let calls = 0
     const methods: string[] = []
     const store = new Proxy(tamper(real), {
@@ -2510,6 +2571,7 @@ async function runSagaProgram(
       'read',
     )
     expect(await engineHistoryViolations(raw)).toEqual([])
+    expect(watched.violations, 'what a pass owed the wake it was handed').toEqual([])
     const undos = effects.log.filter((line) => line.startsWith('undo:'))
     return {
       calls,
