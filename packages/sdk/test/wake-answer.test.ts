@@ -53,6 +53,8 @@ interface PassRecord {
   readonly atSeconds: number
   readonly wake: EventWake | undefined
   readonly outcome: WorkerOutcome['kind']
+  /** The seconds the clock had to move before the pass ended: a pass that waits for nothing has none. */
+  readonly heldSeconds: number
   /** What the task had stored under the wake's step when the pass had ended. */
   readonly wakeMemoAfter: string | undefined
 }
@@ -121,7 +123,7 @@ function storeOfAPass(
   options: DriveOptions,
   firstPass: boolean,
   beforeTheHandler: () => Promise<void>,
-): { readonly store: SchedulerStore; idle(): Promise<void> } {
+): { readonly store: SchedulerStore; idle(): Promise<void>; quiet(): boolean } {
   let tail: Promise<unknown> = Promise.resolve()
   const inTurn = (call: () => Promise<unknown>): Promise<unknown> => {
     const mine = tail.then(call, call)
@@ -183,6 +185,30 @@ function storeOfAPass(
     idle: async () => {
       while (unanswered.size > 0) await Promise.all(unanswered)
     },
+    quiet: () => unanswered.size === 0,
+  }
+}
+
+/**
+ * How many seconds the clock has to move before `pass` ends. A pass that has no call of the
+ * store unanswered, and does not end while the event loop turns fifty times, waits for the
+ * clock and nothing else: the beat of its heartbeat. The clock then moves five seconds at a
+ * time until the pass ends. A store over a network is given the time its answers take.
+ */
+async function secondsHeld(f: Fixture, pass: Promise<unknown>, quiet: () => boolean) {
+  let ended = false
+  const end = () => {
+    ended = true
+  }
+  void pass.then(end, end)
+  for (let held = 0; ; held += 5) {
+    for (let quietTurns = 0; quietTurns < 50 && !ended; ) {
+      await f.clock.yieldTurn()
+      quietTurns = quiet() ? quietTurns + 1 : 0
+    }
+    if (ended) return held
+    if (held >= 120) throw new Error('the pass did not end in 120 seconds of its clock')
+    await f.advance(5_000)
   }
 }
 
@@ -213,13 +239,12 @@ async function drive(f: Fixture, main: TaskHandler, options: DriveOptions = {}):
     }
     if (run !== undefined) {
       const pass = passes.length
-      const { store, idle } = storeOfAPass(f, options, pass === 0, async () => {
+      const { store, idle, quiet } = storeOfAPass(f, options, pass === 0, async () => {
         await options.duringPass?.(pass, run)
       })
-      const outcome = await runClaimedRun(
-        { store, clock: f.clock, registry: reg },
-        invocationOf(run),
-      )
+      const running = runClaimedRun({ store, clock: f.clock, registry: reg }, invocationOf(run))
+      const heldSeconds = await secondsHeld(f, running, quiet)
+      const outcome = await running
       // A call the pass left in flight is refused, or lands, before the next look at the store.
       await idle()
       const wakeStep = run.wake?.step
@@ -228,9 +253,11 @@ async function drive(f: Fixture, main: TaskHandler, options: DriveOptions = {}):
         atSeconds,
         wake: run.wake,
         outcome: outcome.kind,
+        heldSeconds,
         wakeMemoAfter: stored.find((checkpoint) => checkpoint.checkpointName === wakeStep)
           ?.stateJson,
       })
+      atSeconds += heldSeconds
       continue
     }
     if (atSeconds > 700) throw new Error('the task did not end in 700 seconds')
@@ -783,6 +810,102 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
           .soft(run.result, 'what each flow was handed: right is its own, in both places')
           .toEqual(['the stepping flow', 'the stepping flow'])
         expect.soft(run.endedAtSeconds, 'when the task ended').toBe(150)
+      } finally {
+        await f.close()
+      }
+    })
+  })
+
+  /**
+   * The answer of a wake is stored with a number before the task function runs, and a result
+   * the pass produces waits behind every number an earlier pass recorded. A task function
+   * may make another call before it reaches the await the wake answers: a step that failed
+   * on the pass before, or a step named after the attempt. Nothing else is pending beside
+   * that call, so its result has nothing to be handed over after, and the pass does not
+   * hold its claim for it.
+   */
+  describe(`a result a pass produces before it reaches the await its wake answered [${dialect}]`, () => {
+    it('a step that failed and was caught on the first pass, made again on the pass an event wakes: the pass ends with no second of its clock and the await is handed the event', async () => {
+      const f = await open(makeFixture, 'wake-answer a step that failed before the await')
+      let down = true
+      try {
+        const run = await drive(
+          f,
+          async (ctx) => {
+            let note = 'skipped'
+            try {
+              note = await ctx.step('notify', async () => {
+                if (down) throw new Error('down')
+                return 'sent'
+              })
+            } catch {
+              // The note is best effort.
+            }
+            return [note, await ctx.awaitEvent('go')]
+          },
+          {
+            actions: [
+              {
+                atSeconds: 20,
+                act: () => {
+                  down = false
+                  return f.store.emitEvent(Q, 'go', '{"sent":1}')
+                },
+              },
+            ],
+          },
+        )
+        expect
+          .soft(
+            run.passes.map(({ atSeconds, wake, outcome, heldSeconds }) => ({
+              atSeconds,
+              wake: wake?.step,
+              outcome,
+              heldSeconds,
+            })),
+            'the passes, and the seconds each held its claim for the clock',
+          )
+          .toEqual([
+            { atSeconds: 0, wake: undefined, outcome: 'suspended', heldSeconds: 0 },
+            { atSeconds: 20, wake: '$await:go', outcome: 'completed', heldSeconds: 0 },
+          ])
+        expect.soft(run.result, 'what the task completed with').toEqual(['sent', '{"sent":1}'])
+        expect.soft(run.endedAtSeconds, 'when the task ended').toBe(20)
+      } finally {
+        await f.close()
+      }
+    })
+
+    it('a step named after the attempt, then an await that times out at 30 seconds, and one failure of the first attempt: the second attempt ends with no second of its clock and the await is handed the timeout', async () => {
+      const f = await open(makeFixture, 'wake-answer a step named after the attempt')
+      try {
+        const run = await drive(
+          f,
+          async (ctx) => {
+            await ctx.step(`try-${ctx.attempt}`, () => ctx.attempt)
+            const waited = await answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))
+            if (ctx.attempt === 1) throw new Error('once')
+            return waited
+          },
+          { spawn: { maxAttempts: 3, retryStrategy: { kind: 'fixed', baseSeconds: 10 } } },
+        )
+        expect
+          .soft(
+            run.passes.map(({ atSeconds, wake, outcome, heldSeconds }) => ({
+              atSeconds,
+              wake: wake?.step,
+              outcome,
+              heldSeconds,
+            })),
+            'the passes, and the seconds each held its claim for the clock',
+          )
+          .toEqual([
+            { atSeconds: 0, wake: undefined, outcome: 'suspended', heldSeconds: 0 },
+            { atSeconds: 30, wake: '$await:go', outcome: 'retry-scheduled', heldSeconds: 0 },
+            { atSeconds: 40, wake: '$await:go', outcome: 'completed', heldSeconds: 0 },
+          ])
+        expect.soft(run.result, 'what the task completed with').toBe('timeout')
+        expect.soft(run.endedAtSeconds, 'when the task ended').toBe(40)
       } finally {
         await f.close()
       }
