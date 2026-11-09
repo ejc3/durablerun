@@ -680,8 +680,12 @@ line 44's checker accepts it.
     completion event. The model's actions are ledgered in the no-batch form
     (`Purge -- the purge batch lands in PR5.2c2`), because the spec ledger
     refuses a quoted label that no store sends. PR5.2c2 turns them into
-    mappings, as it since has, and each invariant names its executable twin. Red: deleting any
-    conjunct of Purge's guard while TLC stays green fails the mutant check. This
+    mappings, as it since has, and each invariant names its executable twin. Red: deleting a
+    conjunct of Purge's guard that states one of B1 to B5 while TLC stays green
+    fails the mutant check, and each of those conjuncts has a mutant. The one
+    other conjunct, `~purging`, is the whole-unit probe's own switch: it is
+    false in every pass configuration, it states no part of the barrier, and no
+    mutant names it. This
     is met. The maintainer approved the two contract changes of DESIGN.md
     section 3.12 on 2026-10-03, which that pull request waited for. `pnpm verify:tla` finds no error on four
     configurations: the parent in the child's queue, in another queue, no parent
@@ -1118,10 +1122,11 @@ and the assurance machinery. Of the five pieces of that machinery one was
 built after all: exit test line 37 holds the gauges of `stats` to a count of
 the dump on every state its fuzz walks leave. The other four are not built.
 The rest are the options below, each with the event that brings it back. The
-last five options are not non-goals: a move PR5.4 did not make, a check
+last six options are not non-goals: a move PR5.4 did not make, a check
 that PR5.5's read of DESIGN.md sections 3.11 and 3.12 found narrower than the
 sentences it stands behind, the words of two refusals that PR5.5 left as
-they are, a case PR5.5 added that reads less than the property it holds, and a
+they are, a case PR5.5 added that reads less than the property it holds, a
+unit the purge keeps for a run that nothing reads, and a
 difference between a model and the code that PR5.5 found and did not change.
 
 - An audit trail of who cancelled, retried or emitted. The engine records no
@@ -1216,6 +1221,20 @@ difference between a model and the code that PR5.5 found and did not change.
 - `specs/Scheduler.tla` and what a sleep's suspension leaves on a run. The
   model's `SleepSuspend` leaves `wakeEvent` and `runPayload` unchanged, and
   its comments say the implementation clears neither. The code clears them:
+- A unit the purge keeps for a run that nothing reads. The purge keeps a
+  child's unit while a run holds the child's outcome in its wake columns (B3
+  of `specs/Retention.tla`, the condition `noRunHoldsTheOutcome`, which
+  `purge` reports as `outcome-held`). A run that has ended holds them for as
+  long as its own unit stays. So a task that awaited another task's child,
+  was woken with the child's outcome and then failed keeps the child's unit
+  for ever under the default policy, which keeps failed tasks, and no replay
+  reads the child through that run. The read of PR5.2a's last fold found it
+  on 2026-11-08, and PR5.5b changed nothing for it. Letting such a unit go is
+  a change to the purge's barrier: the model first, where TLC holds the other
+  eight properties with B3 deleted and `CarrierKeepsEvent` unchecked, then
+  the row checker's rule that a payload on a run has its event
+  (`payload/event-missing`). Trigger: a `purge` on a deployed queue that
+  keeps units as `outcome-held` whose holders have all ended.
   `reschedule` and `suspend` share one statement
   (`packages/core/src/statements/suspend.ts`) that sets the wake columns to
   NULL, and a regression case holds it, "a consumed event wake is cleared by

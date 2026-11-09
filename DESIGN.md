@@ -1209,8 +1209,8 @@ One invocation executes one claimed run to its next suspension point:
   - The completion event outlives every await of it. Event cleanup must not
     remove one while its task can still be awaited, or a late await would
     register a wait that nothing will ever wake. Retention (§3.12) relaxes
-    this, which the maintainer approved on 2026-10-03: once a purge exists, a
-    completion event goes only with its task's whole unit, and an await after
+    this, which the maintainer approved on 2026-10-03: a purge takes a
+    completion event only with its task's whole unit, and an await after
     that is refused and registers nothing.
   - A timed await that comes due consumes its wait row and returns no
     outcome, and a later emit finds no row to wake.
