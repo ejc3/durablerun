@@ -6,7 +6,7 @@ import {
   REASON_RELAUNCH_CAP,
 } from '@durablerun/core'
 import { describe, expect, it } from 'vitest'
-import { VERBS, type Verb } from '../src/commands.js'
+import { COMMANDS, VERBS, type Verb } from '../src/commands.js'
 import { type Io, lastCatch } from '../src/main.js'
 import { readStore } from '../src/open-store.js'
 import { failureReason, resultView } from '../src/render.js'
@@ -476,6 +476,15 @@ describe('redaction', () => {
     expect(Object.keys(CASES).sort()).toEqual([...VERBS].sort())
     for (const verb of VERBS) await runCase(verb, 'a command printed a value a user wrote')
   }, 60_000)
+
+  it('walks the command table: every command that opens a store takes --reveal', () => {
+    // A store's own message prints only with --reveal, so a command that opens a store and
+    // does not take the flag can never show why its store refused it.
+    const without = VERBS.filter(
+      (verb) => COMMANDS[verb].opensStore && COMMANDS[verb].flags.reveal?.type !== 'boolean',
+    )
+    expect(without).toEqual([])
+  })
 
   it('result prints no value a user wrote without --reveal', async () => {
     await runCase('result', 'mutation-verdict:behavior:cli-redacts-result')
