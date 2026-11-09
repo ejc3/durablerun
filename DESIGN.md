@@ -5642,9 +5642,15 @@ never user-triggered (no Temporal-style explicit `compensate()` call):
     With the lock left out of `cancel-task` by hand, that case fails on
     PostgreSQL: the cancel answers true, and the task and its rollback pass
     are cancelled. With the same plant on MySQL the case still passes, so it
-    does not show the lock to be what holds the outcome there. Every fuzz
-    walk also sends the sparing cancel, as half of its cancels, and fails if
-    one that the store answered true left a task that holds the marker. That is
+    does not show the lock to be what holds the outcome there. The fuzz
+    walks also send the sparing cancel, and a walk fails if one that the
+    store answered true left a task that holds the marker. Half of the
+    cancels a walk draws while it holds a run are sparing, and one in six of
+    those it draws while it holds none, and a walk need not send one: of 60
+    walks of 100 steps on libSQL nine sent none, and 39 of the 178 cancels
+    that cancelled a task were sparing. What is held is a floor over a
+    shard of walks, that at least one sparing cancel cancelled a task. The
+    sparing cancel is
     the model's Cancel under `CancelMidRollback = "refused"`, which
     `SagasCancelRefused.cfg` checks. The label is `cancel-task` still, and
     the corpus holds the conjunct as the label's second variant. Left out,
@@ -6518,12 +6524,17 @@ under how many of each outcome the walks reach.
   name this call passed (`taskNameMatches`). The name and the parameters beside them are
   this call's. The stored parameters are not compared, and the answer says so
   (`storedParams: not-compared`), because no read of the CLI selects a task's parameters.
-  The spawn has answered before that read, so the read fails nothing. When the task cannot
-  be read back, the command still exits 0 with `created: false` and the task's id.
-  `taskNameMatches` is then `unknown`, which is no mismatch, and `storedTaskNotRead` says
-  why: `store-unavailable`, `permanent-store-error`, `unreadable` for a row a read refuses,
-  or `not-found` for a task that is gone. The command table declares it: a fault at that
-  read ends in exit 0, and the fault surface holds that on every dialect.
+  The spawn has answered before that read, so four failures of the read fail nothing. When
+  the task cannot be read back for one of the four, the command still exits 0 with
+  `created: false` and the task's id. `taskNameMatches` is then `null`, which says neither
+  a match nor a mismatch, and `storedTaskNotRead` says which of the four:
+  `store-unavailable`, `permanent-store-error`, `unreadable` for a row a read refuses, or
+  `not-found` for a task that is gone. Any other error of that read fails the command
+  after the spawn, with the exit a failure of its kind has anywhere: 5 for a schema the
+  command does not read, and 1 for an error no rule names. That answer does not say what
+  the spawn did, and the same command run again finds the task. The command table declares
+  the outage: a fault at that read ends in exit 0, and the fault surface holds that on
+  every dialect.
   An empty task name is a usage error: the hosted enqueue route refuses one. The parameters
   are one JSON value, parsed and written again by the two functions the hosted routes hand
   a store its JSON through, so a task enqueued here holds the bytes it holds when it is
@@ -6566,12 +6577,21 @@ under how many of each outcome the walks reach.
   cancelled: `sagaBegan: true` there means the cancellation halted a rollback where it
   stood, and `result` then says whether a step was left uncompensated. With
   `--halt-rollback`, a saga that began between the first read and the call shows there.
-  When the port answered true the cancellation stands, so the read after it fails nothing.
-  When the task cannot be read back then, the command still exits 0 with the outcome
-  `cancelled`, `sagaBegan` is `null`, and `taskNotRead` says why: `store-unavailable`,
-  `permanent-store-error`, `unreadable` for a row a read refuses, or `not-found` for a task
-  that is gone. The command table declares it: a fault at the read that follows the
-  cancellation ends in exit 0, a fault at the read before it exits as any read's does, and
+  A rollback the call halted is not live at the read after it, so `rollback` beside
+  `cancelled` holds the facts of the read before the call: the attempts, the budget and
+  every run. It is printed when that first read found the task rolling back. A saga that
+  began between the first read and the call prints `sagaBegan: true` and no `rollback`.
+  When the port answered true the cancellation stands, so four failures of the read after
+  it fail nothing. When the task cannot be read back then for one of the four, the command
+  still exits 0 with the outcome `cancelled`, `sagaBegan` is `null`, and `taskNotRead` says
+  which of the four: `store-unavailable`, `permanent-store-error`, `unreadable` for a row a
+  read refuses, or `not-found` for a task that is gone. The `rollback` of a halted
+  rollback is printed then as well. Any other error of that read fails the command after
+  the cancellation, with the exit a failure of its kind has anywhere (5 for a schema the
+  command does not read, 1 for an error no rule names) and with no outcome. The same
+  command run again answers `already-cancelled`. The command table declares the outage: a
+  fault at the read that follows the cancellation ends in exit 0, a fault at the read
+  before it exits as any read's does, and
   the fault surface holds both on every dialect. When the port answers false it wrote
   nothing, and a failure of the read after it exits as any read's does. The task as it
   stands after says why the port answered false: gone (exit 8), cancelled already (exit 0, `already-cancelled`), rolling
@@ -7085,13 +7105,18 @@ answer is never held whole. The command exits 4 when the deployment refuses the 
 or 403). It exits 6 when the deployment could not be reached, did not answer in time, or
 answered that it cannot now: 408, 425, 429 and any 5xx, a gateway's 502 or 504 among them,
 because a tick is safe to send again. One 5xx is not an outage: a 500 that carries a
-hosted route's error body, `{ "error": "<code>" }`, whatever its code. A route answers 503
+hosted route's error body, `{ "error": "<code>" }`, with one of the two codes a route
+gives a 500. A route answers 503
 for what it knows a retry cures, so its own 500 is a failure it does not class as an
 outage: `internal_error` for every error it cannot name, a schema it does not read and a
 permanent store error among them, and `authorization_invalid` for an authorization answer
 it cannot use (section 3.5). The code promises no more than that. The command exits 7 as
-`deployment-error` and prints the code. A 500 with no such body is a platform's or a
-gateway's, and exits 6. It exits 7 as well for any other status, for a 200 whose
+`deployment-error` and prints the code. The CLI does not load the driver, so it holds the
+two codes in a list of its own, and a case of `tick` asks the driver's router for each. A
+500 with any other code, or with no such body, is not known to be the route's: a platform
+or a gateway answered, and it exits 6. A code that a later build of the route gives a 500
+therefore exits 6 until the CLI's list names it. It exits 7 as well for any other status,
+for a 200 whose
 body is not one JSON object (`unexpected-answer`), and for a 200 whose body is past the cap
 (`answer-too-large`): no tick route is known to have answered, and if one did the pass ran.
 An answer that does not come in time leaves the outcome unknown: the pass may have run, and

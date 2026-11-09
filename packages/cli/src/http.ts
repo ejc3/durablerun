@@ -194,17 +194,29 @@ function jsonObject(text: string): Record<string, unknown> | undefined {
 }
 
 /**
+ * The codes a hosted route answers a 500 with. The route's codes are a closed list in the
+ * driver package's hosted router, and it gives a 500 these two: `internal_error` for every
+ * error it cannot name, a schema it does not read and a permanent store error among them,
+ * and `authorization_invalid` for an authorization answer it cannot use (DESIGN.md section
+ * 3.5). The CLI does not load the driver, so the two are named here, and a case of `tick`
+ * asks the driver's own router for each.
+ */
+export const ROUTES_OWN_500_CODES: ReadonlySet<string> = new Set([
+  'authorization_invalid',
+  'internal_error',
+])
+
+/**
  * Whether an answer is a hosted route's own 500: one that carries the route's error body,
- * `{ "error": "<code>" }`, whatever the code. A route answers 503 for what it knows a
- * retry cures, an outage of its store or of its authorization. So its 500 is a failure it
- * does not class as an outage: `internal_error` for every error it cannot name, a schema
- * it does not read and a permanent store error among them, and `authorization_invalid`
- * for an authorization answer it cannot use (DESIGN.md section 3.5). The code promises no
- * more than that, and it does not say that a repeat would be answered the same way. A 500
- * with no such body is not the route's: a platform or a gateway in front of it failed.
+ * `{ "error": "<code>" }`, with a code the route gives a 500. A route answers 503 for what
+ * it knows a retry cures, an outage of its store or of its authorization. So its 500 is a
+ * failure it does not class as an outage. The code promises no more than that, and it does
+ * not say that a repeat would be answered the same way. Any other 500 is not known to be
+ * the route's: a platform or a gateway in front of it failed, and a gateway can answer in
+ * the same shape with a code of its own.
  */
 export function isRoutesOwn500(status: number, code: string | undefined): boolean {
-  return status === 500 && code !== undefined
+  return status === 500 && code !== undefined && ROUTES_OWN_500_CODES.has(code)
 }
 
 /**

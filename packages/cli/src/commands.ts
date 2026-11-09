@@ -501,8 +501,8 @@ export const COMMANDS: Readonly<Record<Verb, CommandSpec>> = Object.freeze({
     ports: [SCHEMA_VERSION, SPAWN, TASK_FACTS],
     exits: DRIVE_EXITS,
     faults: DRIVE_FAULTS,
-    // That read follows a spawn the store has answered, so a fault at it fails nothing: the
-    // command answers the task the key found, and says its stored name was not read.
+    // That read follows a spawn the store has answered, so an outage at it fails nothing:
+    // the command answers the task the key found, and says its stored name was not read.
     faultsAt: {
       'task-facts': { 'crash-before': 'done', 'crash-after': 'done' },
       'fake-clock': { 'crash-before': 'done', 'crash-after': 'done' },
@@ -550,8 +550,9 @@ export const COMMANDS: Readonly<Record<Verb, CommandSpec>> = Object.freeze({
     ports: [SCHEMA_VERSION, TASK_FACTS, CANCEL_TASK],
     exits: [...DRIVE_EXITS, 'not-found'],
     faults: DRIVE_FAULTS,
-    // The read after a cancellation the store has answered fails nothing: the command
-    // answers `cancelled`, and says the task was not read. The read before it is a read.
+    // An outage at the read after a cancellation the store has answered fails nothing: the
+    // command answers `cancelled`, and says the task was not read. The read before it is a
+    // read.
     faultsAfter: {
       'cancel-task': {
         'task-facts': { 'crash-before': 'done', 'crash-after': 'done' },

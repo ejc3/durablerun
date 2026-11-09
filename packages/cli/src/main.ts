@@ -517,10 +517,13 @@ async function decoded<T>(
 /**
  * A read that follows a write the store has answered: what it read, or why it read nothing.
  * The write stands whatever the read meets. So an outage, a permanent error of the store, a
- * row the decoders refuse and a row that is gone are each an answer here, and none fails
- * the command: its caller is told what the write did, and that the read did not happen.
- * Nothing of the error is kept, because a store's message can quote a stored value. Every
- * other error is thrown.
+ * row the decoders refuse and a row that is gone are each an answer here, and none of the
+ * four fails the command: its caller is told what the write did, and that the read did not
+ * happen. Nothing of the error is kept, because a store's message can quote a stored value.
+ * Every other error is thrown, and it fails the command after the write with the exit a
+ * failure of its kind has anywhere: `schema` for a schema the command does not read, and
+ * `internal` for an error no rule names. That answer does not say what the write did. The
+ * same command run again finds the write made.
  */
 async function readBack<T>(read: () => Promise<T | null>): Promise<
   | { readonly value: T }
@@ -856,11 +859,12 @@ const notConfirmed = (view: Record<string, unknown>, message: string): Answer =>
  * run made and makes no second one, and says so with `created: false`. The task it found
  * is then read for the name it is stored under, which prints beside whether it is the name
  * this call passed. Its stored parameters are not compared, and the answer says so: no
- * read selects a task's parameters. The spawn has answered by then, so that read fails
- * nothing. When the task cannot be read back, the answer is still `created: false` with
- * the task's id, `taskNameMatches` is `unknown`, which is no mismatch, and
- * `storedTaskNotRead` says why: the store was unavailable, the row is one a read refuses,
- * or the task is gone.
+ * read selects a task's parameters. The spawn has answered by then, so that read goes
+ * through `readBack`. When the store is unavailable or answers a permanent error, the row is
+ * one a read refuses, or the task is gone, the answer is still `created: false` with the
+ * task's id: `taskNameMatches` is `null`, which says neither a match nor a mismatch, and
+ * `storedTaskNotRead` says why. Any other error of that read fails the command, as
+ * `readBack` says.
  */
 const enqueue: Handler = async (context) => {
   const { invocation, store, reveal } = context
@@ -918,7 +922,7 @@ const enqueue: Handler = async (context) => {
       view: {
         ...view,
         storedTaskName: null,
-        taskNameMatches: 'unknown',
+        taskNameMatches: null,
         storedTaskNotRead: stored.notRead,
         storedParams: 'not-compared',
       },
@@ -1023,9 +1027,13 @@ const emitEvent: Handler = async (context) => {
  * rollback where it stood. A saga that began between the first read and the call shows
  * there, where the first read would have said no saga began. When the port answered true,
  * that read follows a write the store answered, so it goes through `readBack`: a task that
- * cannot be read then is still answered `cancelled` with exit 0, with `sagaBegan: null`
- * and why it was not read in `taskNotRead`. When the port answered false nothing was
- * written, and a failure of the read that would say why exits as any read's does.
+ * cannot be read then, for one of the four reasons `readBack` answers, is still answered
+ * `cancelled` with exit 0, with `sagaBegan: null` and why it was not read in `taskNotRead`.
+ * Any other error of that read fails the command, as `readBack` says. A rollback the call
+ * halted is not live at the read after it, so beside `cancelled` the `rollback` facts are
+ * those of the read before the call, and they print when that read found the task rolling
+ * back. When the port answered false nothing was written, and a failure of the read that
+ * would say why exits as any read's does.
  */
 const cancel: Handler = async (context) => {
   const { invocation, store, reveal } = context
@@ -1070,7 +1078,11 @@ const cancel: Handler = async (context) => {
       'value' in after
         ? namedAt(after.value)
         : { ...namedAt(null), sagaBegan: null, taskNotRead: after.notRead }
-    return { exit: 'done', view: { ...read, outcome: 'cancelled' } }
+    // The task is cancelled at the read after, so a rollback this call halted is of the
+    // read before.
+    const halted =
+      before !== null && rollingBack(before) ? { rollback: rollbackFacts(before, reveal) } : {}
+    return { exit: 'done', view: { ...read, ...halted, outcome: 'cancelled' } }
   }
   const after = await store.operator.taskFacts(queue, taskId)
   if (after === null) return noSuchTask(queue, taskId)

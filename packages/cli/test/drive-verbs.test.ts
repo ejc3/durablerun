@@ -6,6 +6,7 @@ import {
   PortRefusalError,
   RETRY_GUARD,
   type RetryGuardConjunct,
+  SchemaMismatchError,
   StoreUnavailableError,
 } from '@durablerun/core'
 import { testIdSource } from '@durablerun/core/testing'
@@ -749,6 +750,11 @@ describe('enqueue on libSQL', () => {
             'an-outage',
             readingFactsAs(() => Promise.reject(new StoreUnavailableError(`lost ${SENTINEL}`))),
           ),
+          // The store answers a permanent error at that read.
+          permanent: await repeated(
+            'a-permanent-error',
+            readingFactsAs(() => Promise.reject(new PermanentStoreError(`refused ${SENTINEL}`))),
+          ),
           // A stored row the store's decoders refuse.
           refusedRow: await repeated(
             'a-refused-row',
@@ -769,13 +775,44 @@ describe('enqueue on libSQL', () => {
         },
         'mutation-verdict:behavior:cli-enqueue-answers-a-repeat-it-cannot-read-back',
       ).toEqual({
-        outage: { sameTask: true, said: [0, false, null, 'unknown', 'store-unavailable', false] },
-        refusedRow: { sameTask: true, said: [0, false, null, 'unknown', 'unreadable', false] },
-        gone: { sameTask: true, said: [0, false, null, 'unknown', 'not-found', false] },
+        // `taskNameMatches` is null: the stored name was not read, so it says neither a
+        // match nor a mismatch, and it is not a truthy value a caller could take for a match.
+        outage: { sameTask: true, said: [0, false, null, null, 'store-unavailable', false] },
+        permanent: { sameTask: true, said: [0, false, null, null, 'permanent-store-error', false] },
+        refusedRow: { sameTask: true, said: [0, false, null, null, 'unreadable', false] },
+        gone: { sameTask: true, said: [0, false, null, null, 'not-found', false] },
         pastANumber: {
           sameTask: true,
-          said: [0, false, null, 'unknown', 'store-unavailable', false],
+          said: [0, false, null, null, 'store-unavailable', false],
         },
+      })
+      // Any other error of that read fails the command after the spawn answered, with the
+      // exit a failure of its kind has anywhere. The answer names no task, and the task the
+      // key found is there.
+      const failing = async (key: string, error: Error) => {
+        const first = await enqueued(key)
+        const run = await runCli(
+          line(key),
+          db.env,
+          readingFactsAs(() => Promise.reject(error)),
+          testIdSource(`unread-${runs++}`),
+        )
+        const answer = JSON.parse(run.stdout === '' ? run.stderr : run.stdout) as JsonAnswer
+        const stored = await drive(db, ['result', first.taskId, '--queue', QUEUE])
+        return [
+          run.exit,
+          answer.error?.kind,
+          'created' in answer,
+          stored.answer.state,
+          `${run.stdout}${run.stderr}`.includes(SENTINEL),
+        ]
+      }
+      expect({
+        schema: await failing('a-schema', new SchemaMismatchError(`at ${SENTINEL}`)),
+        unnamed: await failing('unnamed', new TypeError(`of ${SENTINEL}`)),
+      }).toEqual({
+        schema: [exitCode('schema'), 'schema', false, 'pending', false],
+        unnamed: [exitCode('internal'), 'internal', false, 'pending', false],
       })
     }))
 })
@@ -1043,6 +1080,12 @@ describe('cancel on libSQL', () => {
       ]).toEqual([2, true, true])
       const halted = await drive(db, [...line, '--halt-rollback'])
       expect([halted.exit, halted.answer.outcome]).toEqual([0, 'cancelled'])
+      // The rollback it halted is not live at the read after the call, so its facts are
+      // those of the read before: what the refusal above printed, which changed nothing.
+      expect(
+        halted.answer.rollback,
+        'mutation-verdict:behavior:cli-cancel-prints-the-rollback-it-halted',
+      ).toEqual(refused.out.answer.rollback)
       // A task whose saga has not begun takes the flag and needs none.
       const plain = await db.store.spawn(QUEUE, 'plain', '{}')
       const withFlag = await drive(db, [
@@ -1052,7 +1095,11 @@ describe('cancel on libSQL', () => {
         '--halt-rollback',
         ...writeFlags(db),
       ])
-      expect([withFlag.exit, withFlag.answer.outcome]).toEqual([0, 'cancelled'])
+      expect([withFlag.exit, withFlag.answer.outcome, 'rollback' in withFlag.answer]).toEqual([
+        0,
+        'cancelled',
+        false,
+      ])
     }))
 
   it('leaves a task uncancelled when its saga begins between the read and the write, and prints the rollback facts', () =>
@@ -1188,6 +1235,51 @@ describe('cancel on libSQL', () => {
         'completed',
         false,
       ])
+      // Any other error of the read after the cancellation fails the command, with the exit
+      // a failure of its kind has anywhere. The answer names no outcome, and the task is
+      // cancelled.
+      expect({
+        schema: await cancelling(null, () =>
+          Promise.reject(new SchemaMismatchError(`at ${SENTINEL}`)),
+        ),
+        unnamed: await cancelling(null, () => Promise.reject(new TypeError(`of ${SENTINEL}`))),
+      }).toEqual({
+        schema: [exitCode('schema'), null, null, 'not printed', null, 'schema', 'cancelled', false],
+        unnamed: [
+          exitCode('internal'),
+          null,
+          null,
+          'not printed',
+          null,
+          'internal',
+          'cancelled',
+          false,
+        ],
+      })
+      // A rollback the call halted prints from the read before the call, so it prints
+      // when the task cannot be read back too.
+      const rolling = await rollingBack(db)
+      const unread = await runCli(
+        ['cancel', rolling.taskId, '--yes', '--halt-rollback', ...writeFlags(db), '--json'],
+        db.env,
+        readingFactsAgainAs(outage),
+        testIdSource('cancel-unread-halted'),
+      )
+      const said = JSON.parse(unread.stdout) as JsonAnswer
+      expect([unread.exit, said.outcome, said.sagaBegan, said.taskNotRead, said.rollback]).toEqual([
+        0,
+        'cancelled',
+        null,
+        'store-unavailable',
+        {
+          attempts: 1,
+          maxAttempts: 2,
+          runs: [
+            { runId: rolling.forward.runId, attempt: 1, state: 'failed' },
+            { runId: expect.any(String), attempt: 2, state: 'pending' },
+          ],
+        },
+      ])
     }))
 
   it('says of the task it cancelled whether its saga had begun, from a read after the write, so a rollback that was halted shows in the answer', () =>
@@ -1200,7 +1292,13 @@ describe('cancel on libSQL', () => {
           testIdSource(`says-halted-${taskId}`),
         )
         const answer = JSON.parse(run.stdout) as JsonAnswer
-        return [run.exit, answer.outcome, answer.stateBefore, answer.sagaBegan]
+        return [
+          run.exit,
+          answer.outcome,
+          answer.stateBefore,
+          answer.sagaBegan,
+          'rollback' in answer,
+        ]
       }
       // The saga begins once the command has read the task, and the operator said to halt.
       const beside = await sagaStepStarted(db)
@@ -1221,11 +1319,12 @@ describe('cancel on libSQL', () => {
         { besideTheCommand, knownBefore, noSaga, spared },
         'mutation-verdict:behavior:cli-cancel-says-whether-it-halted-a-rollback',
       ).toEqual({
-        // `stateBefore` is of the read before the call, when the task was still running.
-        besideTheCommand: [0, 'cancelled', 'running', true],
-        knownBefore: [0, 'cancelled', 'pending', true],
-        noSaga: [0, 'cancelled', 'pending', false],
-        spared: [0, 'cancelled', 'pending', false],
+        // `stateBefore` is of the read before the call, when the task was still running. The
+        // rollback facts are of that read too, and it found no rollback: none print.
+        besideTheCommand: [0, 'cancelled', 'running', true, false],
+        knownBefore: [0, 'cancelled', 'pending', true, true],
+        noSaga: [0, 'cancelled', 'pending', false, false],
+        spared: [0, 'cancelled', 'pending', false, false],
       })
     }))
 

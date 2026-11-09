@@ -63,9 +63,11 @@ export interface CancellationPolicy {
 export interface CancelOptions {
   /**
    * Cancel the task only while its saga has not begun. The store's compare-and-set carries
-   * that conjunct, so the check and the cancellation are one statement: a task that is
-   * rolling back is left as it is, and the call answers false. Left out or false, a
-   * cancellation halts a saga where it stands (DESIGN.md section 3.10).
+   * that conjunct, so no read of the caller's decides it: a task that is rolling back is
+   * left as it is, and the call answers false. One statement is not what keeps a saga that
+   * begins beside the call from being halted. How the store orders the cancel and the
+   * batch that begins the saga is, and DESIGN.md section 3.10 says how each store does.
+   * Left out or false, a cancellation halts a saga where it stands.
    */
   unlessSagaBegan?: boolean
 }

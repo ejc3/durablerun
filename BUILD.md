@@ -7139,7 +7139,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
     DESIGN.md section 3.10 says what makes the sparing cancel safe on each dialect, and a
     race case holds the outcome on three: with the completion-event lock left out of the
     cancel by hand it fails on PostgreSQL and passes on MySQL, and the section says both.
-    Half of every fuzz walk's cancels now spare a saga, with a check and a floor. The
+    The fuzz walks now send a cancel that spares a saga, about one cancel in five, with a
+    check after each one the store answered true and a floor over a shard that one
+    cancelled a task. The
     registry holds six more mutations.
   - Option for the retry guard's computing conjuncts, not built, with its trigger: a
     conjunct that computes with counters repeats its range conjuncts inside its own CASE,
