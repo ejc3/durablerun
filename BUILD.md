@@ -1407,16 +1407,19 @@ difference between a model and the code that PR5.5 found and did not change.
   none that reads the variable through a bracket. Trigger: a test file that
   runs once for each dialect found outside the MySQL job while the case
   passes.
-- `specs/Scheduler.tla` and what a sleep's suspension leaves on a run. The
-  model's `SleepSuspend` leaves `wakeEvent` and `runPayload` unchanged, and
-  its comments say the implementation clears neither. The code clears them:
-  `reschedule` and `suspend` share one statement
-  (`packages/core/src/statements/suspend.ts`) that sets the wake columns to
-  NULL, and a regression case holds it, "a consumed event wake is cleared by
-  reschedule". The difference is older than this milestone, and PR5.5
-  changed nothing for it. Trigger: the next change to a suspension or to
-  `specs/Scheduler.tla`, or the maintainer's word. The word came on
-  2026-11-08, and PR5.7 of the milestone above is the change.
+- `specs/Scheduler.tla` and what a sleep's suspension leaves on a run. Done
+  by PR5.7 of the milestone above, on the maintainer's word of 2026-11-08.
+  The model's `SleepSuspend`, `VoluntaryChain` and `CompleteRun` left
+  `wakeEvent` and `runPayload` unchanged, and its comments said the
+  implementation clears neither. The code clears them: `reschedule` and
+  `suspend` share one statement (`packages/core/src/statements/suspend.ts`)
+  that sets the wake columns to NULL, and `complete` sets them to NULL too.
+  The three actions of the model clear them now, and its property
+  `WakeConsumedByItsPass` holds that they do. The regression case this entry
+  named, "a consumed event wake is cleared by reschedule", ran on libSQL
+  alone. It is retired: the cases under "a wake is consumed by the transition
+  that ends the pass it was handed to" in the conformance suite hold the same
+  on every dialect.
 
 **Held for the maintainer:** each of these is a supply or a decision that only
 the maintainer has, and no PR of this milestone made it. Supply: a Turso
