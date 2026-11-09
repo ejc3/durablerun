@@ -388,7 +388,10 @@ const CUTS = [
   '%40',
   '%2F',
 ]
-/** The cuts that end the host before the @, or that do not percent-decode: a refused password. */
+/**
+ * The cuts that make a refused password: one that ends the host before the @, one that does
+ * not percent-decode, and a space, a line end or a tab, which no server's URL may hold.
+ */
 const REFUSED_CUTS: ReadonlySet<string> = new Set(['#', '/', '?', '%', '%zz', ' ', '\n', '\t'])
 /** What a URL copied from a file or a terminal may end in. Nothing is trimmed, so each is refused. */
 const SPACES = [' ', '\t', '\n', '\r\n']

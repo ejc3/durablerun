@@ -147,9 +147,12 @@ members its store takes: `sslmode` and `options` for PostgreSQL
 MySQL (`mysql://user:password@<host>/app?ssl-mode=VERIFY_IDENTITY`), and `tls`
 and `authToken` for a libSQL server (`libsql://<host>`). A libSQL file is
 `file:` and a path, with no query. Percent-encode every `#`, `/`, `?`, `@`, `%`
-and space in a user name or a password. A server's URL that holds a space, a
-tab or a line end anywhere is refused, a line end after its last character
-included, and nothing is trimmed. PostgreSQL's `PGHOST` and `PGPORT` variables
+and space in a user name or a password. A server's URL that holds a character
+from U+0000 to U+0020, or U+007F, is refused. That is a space, a tab, a line
+end or any other control character anywhere, a line end after its last
+character included, and nothing is trimmed. Other Unicode spaces and line ends
+are characters of the value they are in, and so is a percent-encoded character.
+PostgreSQL's `PGHOST` and `PGPORT` variables
 do not apply to a store opened by URL: the host the URL names is dialed, at the
 port the URL writes or at 5432, so a server reached on another port has that
 port written in the URL. `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE` and

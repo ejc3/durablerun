@@ -247,6 +247,19 @@ describe('the one reader of a server URL', () => {
         ['options', '-c k'],
       ]),
     })
+    // No other character is refused by the rule: another Unicode space or line end, written
+    // as it is or percent-encoded, is a character of the value it is in.
+    expect(
+      read('db://m\u00a0e:p\u2028w@db.example.io/a\u0085b?mode=x\u2029y\ufeff&options=%0A%7F'),
+    ).toMatchObject({
+      user: 'm\u00a0e',
+      password: 'p\u2028w',
+      path: '/a\u0085b',
+      members: new Map([
+        ['mode', 'x\u2029y\ufeff'],
+        ['options', '\n\u007f'],
+      ]),
+    })
   })
 
   it('refuses a value that is not a string, and prints nothing of it', () => {

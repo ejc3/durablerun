@@ -5721,7 +5721,7 @@ hyphens and underscores, or as an IPv6 address in brackets, and nothing in it is
 decoded. The port is a number from 1 to 65535. The target is the host as the URL writes
 it, and the port as the number read when the URL writes one: `db.example.io:0443` is
 named `db.example.io:443`, the port a driver dials. The user name, the password, the path
-and the query are percent-decoded. The
+and the query are percent-decoded, and a `+` in the query is a space. The
 members a URL's query may carry are a closed set per dialect, and each may appear once:
 
 - PostgreSQL, under `postgres:` and `postgresql:`, takes `sslmode` and `options`.
@@ -5787,12 +5787,15 @@ an `ssl` object checks the chain and the name unless it writes
 route. So the CLI cannot open, with certificate checks on, a server whose certificate
 is signed by a private CA.
 
-A server's URL that holds a space, a line end or any other control character (U+0000 to
-U+0020, and U+007F) is refused before anything else is read, wherever the character is,
-and nothing is trimmed. A URL read from a file often ends with a line end, and a line end
-after the path would otherwise be part of the database's name. A space that is
-percent-encoded is a space of the value it is in. A `file:` URL is not a server's URL,
-and its path may hold a space as it is written.
+A server's URL that holds a character from U+0000 to U+0020, or U+007F, is refused. That
+is a space, a tab, a line end or any other control character, wherever it is, and it is
+refused before anything else is read. Nothing is trimmed. A URL read from a file often
+ends with a line end, and a line end after the path would otherwise be part of the
+database's name. No other character is refused by this rule. Other Unicode spaces and
+line ends (U+0085, U+00A0, U+2028, U+2029, U+FEFF) are characters of the value they are
+in, a user name, a password, a path or a query, and so is a percent-encoded character, a
+percent-encoded space included. A `file:` URL is not a server's URL, and its path may
+hold a space as it is written.
 
 **Safety defaults.** Each store package exports `READABLE_SCHEMA_WINDOW`, the schema
 versions its reads accept: 5 to the current version for libSQL, because the release
