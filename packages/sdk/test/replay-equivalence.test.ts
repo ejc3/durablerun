@@ -1158,19 +1158,6 @@ const FLOW_PROGRAMS: Record<string, { ops: ProgramOp[]; gap: KnownGap }> = {
 }
 
 /**
- * Flows that make calls under a name they share. A repeated name is numbered in the order
- * the calls arrive (`record`, then `record#2`), and two flows reach their calls in an order
- * that the results they awaited decide. A first pass answers those awaits in the order they
- * settle, and a replay answers them from memos, so a replay that did not follow the first pass
- * would number the two calls the other way and hand each flow the other's result (DESIGN.md
- * section 3.2). Each program below is run with an outage at EVERY store call, under every kind
- * of fault, and a task that completes must complete with exactly its `answers`: what each flow
- * observed, flow after flow. Each flow's values are its own (flow 0 carries value 0, flow 1
- * value 1), so a swap shows in the answers. Every run must also complete: none is refused.
- * The answers of one program are written out and never derived from a run, so a program that
- * ends the same wrong way at every fault point fails too.
- */
-/**
  * Promise turns that two flows take between a wait and a step, the awaiting flow's and then
  * the sleeping flow's: none, the same, and more on either side.
  */
@@ -1183,6 +1170,19 @@ const TURNS_BEFORE_A_STEP: (readonly [number, number])[] = [
   [6, 1],
 ]
 
+/**
+ * Flows that make calls under a name they share. A repeated name is numbered in the order
+ * the calls arrive (`record`, then `record#2`), and two flows reach their calls in an order
+ * that the results they awaited decide. A first pass answers those awaits in the order they
+ * settle, and a replay answers them from memos, so a replay that did not follow the first pass
+ * would number the two calls the other way and hand each flow the other's result (DESIGN.md
+ * section 3.2). Each program below is run with an outage at EVERY store call, under every kind
+ * of fault, and a task that completes must complete with exactly its `answers`: what each flow
+ * observed, flow after flow. Each flow's values are its own (flow 0 carries value 0, flow 1
+ * value 1), so a swap shows in the answers. Every run must also complete: none is refused.
+ * The answers of one program are written out and never derived from a run, so a program that
+ * ends the same wrong way at every fault point fails too.
+ */
 const ORDERED_FLOW_PROGRAMS: Record<string, { ops: ProgramOp[]; answers: string[] }> = {
   'flows that each await a child and then record it in a step under its own name, and then a sleep':
     {
