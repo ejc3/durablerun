@@ -164,6 +164,18 @@ export class DeliveryOrder {
     this.#turn = turn
   }
 
+  /**
+   * Hand nothing over before the event loop has turned once. The pass that is handed a wake
+   * holds its answer from the start, where the await used to store it first, and the flows
+   * beside that await had the time of a store call before its flow went on.
+   */
+  turnFirst(): void {
+    const turn = this.#turn
+    if (turn === undefined) return
+    this.#settling = true
+    void this.settleAfter(turn)
+  }
+
   /** The turn the order takes between two results, when it takes one. */
   get turn(): (() => Promise<void>) | undefined {
     return this.#turn
@@ -308,6 +320,11 @@ export function endedBy(owner: object): object | undefined {
 /** The worker says how a real turn of the event loop is taken: the clock's `yieldTurn`. */
 export function bindTurn(owner: object, turn: () => Promise<void>): void {
   orders.get(owner)?.useTurn(turn)
+}
+
+/** The pass of `owner` was handed a wake: its order hands nothing over before a turn of the event loop. */
+export function turnFirst(owner: object): void {
+  orders.get(owner)?.turnFirst()
 }
 
 /** One beat of the heartbeat, for the order of `owner`, when it has one. */

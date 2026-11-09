@@ -16,7 +16,14 @@ import {
   type TaskContext,
   replayCheckpoints,
 } from './context.js'
-import { beatOrder, bindTurn, endedBy, openOrder, replaySettled } from './delivery-order.js'
+import {
+  beatOrder,
+  bindTurn,
+  endedBy,
+  openOrder,
+  replaySettled,
+  turnFirst,
+} from './delivery-order.js'
 import {
   TaskAbortController,
   abortControllerAbort,
@@ -266,6 +273,10 @@ export async function runClaimedRun(
 
     passContext = ctx
     bindTurn(ctx, () => clock.yieldTurn())
+    // The answer of a wake is a recorded result from the start of its pass. The await that
+    // owns it used to store it first, so the flows beside it had a store call's time before
+    // its flow went on, and a step one of them was running had ended. One turn stands for it.
+    if (run.wake !== undefined) turnFirst(ctx)
 
     /**
      * A rollback pass (DESIGN.md §3.10, specs/Sagas.tla). The task function runs again so
