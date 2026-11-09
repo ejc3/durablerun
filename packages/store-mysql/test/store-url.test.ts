@@ -132,4 +132,23 @@ describe('the MySQL reading of a store URL', () => {
       connectionLimit: 2,
     })
   })
+
+  it('refuses a URL with a line end, a tab or a space in it, and names no database with one after it', () => {
+    const SPACE =
+      'holds a space, a line end or another control character, and nothing is trimmed; a space in a value is written %20'
+    for (const url of [
+      'mysql://root:secret@db.example.io/app\n',
+      'mysql://root:secret@db.example.io/app\t',
+      'mysql://root:secret@db.example.io/app ',
+      'mysql://root:secret@db.example.io:3306\n',
+      'mysql://root:secret@db.example.io/app?ssl-mode=REQUIRED\n',
+    ]) {
+      expect({ url, refused: optionsOf(url) }).toEqual({ url, refused: SPACE })
+    }
+    expect(optionsOf('mysql://db.example.io/my%20app')).toEqual({
+      host: 'db.example.io',
+      port: 3306,
+      database: 'my app',
+    })
+  })
 })

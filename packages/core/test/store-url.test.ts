@@ -191,4 +191,37 @@ describe('the one reader of a server URL', () => {
       expect({ one, other, same: refusal(other) === refused }).toEqual({ one, other, same: true })
     }
   })
+
+  it('refuses a URL that holds a space or a control character anywhere, and reads a percent-encoded space as one', () => {
+    const SPACE = 'holds a space, a line end or another control character, and nothing is trimmed'
+    for (const url of [
+      // After the path, where a line read from a file ends: the database would be named with it.
+      'db://db.example.io/app\n',
+      'db://db.example.io/app\r\n',
+      'db://db.example.io/app\t',
+      'db://db.example.io/app ',
+      // Everywhere else, including where another refusal would have answered.
+      ' db://db.example.io/app',
+      'db://db.example.io:5432\n',
+      'db://db example.io/app',
+      'db://me:p w@db.example.io/app',
+      'db://db.example.io/a b',
+      'db://db.example.io/app?mode=x\n',
+      'db://db.example.io/app?mode=x y',
+      'db://db.example.io/app\u0000',
+      'db://db.example.io/app\u007f',
+      'other://db.example.io/app\n',
+    ]) {
+      expect({ url, says: refusal(url).includes(SPACE) }).toEqual({ url, says: true })
+    }
+    // A space that is percent-encoded, or a + in the query, is a space of the value it is in.
+    expect(read('db://me:p%20w@db.example.io/a%20b?mode=x+y&options=-c%20k')).toMatchObject({
+      password: 'p w',
+      path: '/a b',
+      members: new Map([
+        ['mode', 'x y'],
+        ['options', '-c k'],
+      ]),
+    })
+  })
 })

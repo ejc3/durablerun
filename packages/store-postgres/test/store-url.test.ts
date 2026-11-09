@@ -155,4 +155,23 @@ describe('the PostgreSQL reading of a store URL', () => {
       )
     }
   })
+
+  it('refuses a URL with a line end, a tab or a space in it, and names no database with one after it', () => {
+    const SPACE =
+      'holds a space, a line end or another control character, and nothing is trimmed; a space in a value is written %20'
+    for (const url of [
+      'postgres://me:secret@db.example.io/app\n',
+      'postgres://me:secret@db.example.io/app\t',
+      'postgres://me:secret@db.example.io/app ',
+      'postgres://me:secret@db.example.io:5432\n',
+      'postgres://me:secret@db.example.io/app?sslmode=require\n',
+    ]) {
+      expect({ url, refused: configOf(url) }).toEqual({ url, refused: SPACE })
+    }
+    expect(configOf('postgres://db.example.io/my%20app')).toEqual({
+      host: 'db.example.io',
+      port: 5432,
+      database: 'my app',
+    })
+  })
 })
