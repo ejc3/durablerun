@@ -156,6 +156,17 @@ describe('migrate on libSQL', () => {
       expect(run.exit).toBe(7)
       expect(JSON.parse(run.stdout)).toMatchObject({ error: { kind: 'permanent-store-error' } })
       expect(await db.admin.schemaVersion()).toBe(9)
+      // The migration itself failed, so the command's own catch answers. It hides the store's
+      // message, and prints it with --reveal.
+      expect(JSON.parse(run.stdout).error).not.toHaveProperty('message')
+      const revealed = await runCli(
+        ['migrate', '--yes', '--target', db.target, '--json', '--reveal'],
+        db.env,
+      )
+      expect({
+        exit: revealed.exit,
+        message: typeof JSON.parse(revealed.stdout).error.message,
+      }).toEqual({ exit: 7, message: 'string' })
     } finally {
       await db.close()
     }
