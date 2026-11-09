@@ -1,29 +1,57 @@
+import { readFileSync, readdirSync } from 'node:fs'
 import {
   EventTimeoutError,
   type EventWake,
+  SAGA_PHASE_CHECKPOINT,
   type SchedulerStore,
   type SpawnOptions,
 } from '@durablerun/core'
-import { withStoreOverrides } from '@durablerun/harness'
+import { FakeClock, Rng, seededIdSource } from '@durablerun/harness'
+import { LibsqlSchedulerStore } from '@durablerun/store-libsql'
+import { openTestDb } from '@durablerun/store-libsql/testing'
 import { describe, expect, it } from 'vitest'
+import type { StoreFixtureFactory } from '../../conformance/src/index.js'
+import { SELECTED_DIALECT_FIXTURES } from '../../conformance/test/dialect-fixtures.js'
 import {
   type ChildTask,
+  ReplayContext,
   type TaskContext,
   type TaskHandler,
   type WorkerOutcome,
+  replayCheckpoints,
   runClaimedRun,
 } from '../src/index.js'
-import { Q, fx, invocationOf, registry } from './worker-harness.js'
+import { Q, invocationOf, registry, watchedStore, watchingWakes } from './worker-harness.js'
 
-type Fixture = Awaited<ReturnType<typeof fx>>
+/** One store under the SDK, on any dialect, watched for what a pass owes its wake. */
+interface Fixture {
+  readonly store: SchedulerStore
+  readonly clock: FakeClock
+  advance(ms: number): Promise<void>
+  close(): Promise<void>
+}
+
+async function open(makeFixture: StoreFixtureFactory, seed: string): Promise<Fixture> {
+  const fixture = await makeFixture(seed)
+  const clock = new FakeClock()
+  await fixture.admin.setFakeNowEpochMs(clock.now)
+  return {
+    store: watchedStore(fixture.store),
+    clock,
+    advance: async (ms) => {
+      clock.advance(ms)
+      await fixture.admin.setFakeNowEpochMs(clock.now)
+      clock.fire()
+    },
+    close: () => fixture.close(),
+  }
+}
 
 /** One pass of a driven task: when it ran, the wake its claim was handed, and how it ended. */
 interface PassRecord {
   readonly atSeconds: number
   readonly wake: EventWake | undefined
   readonly outcome: WorkerOutcome['kind']
-  /** The step of every wait the pass asked the store to register. */
-  readonly registered: readonly string[]
   /** What the task had stored under the wake's step when the pass had ended. */
   readonly wakeMemoAfter: string | undefined
 }
@@ -35,21 +63,15 @@ interface Driven {
   readonly endedAtSeconds: number
 }
 
-/** The state stored under one checkpoint name of a task. */
-async function storedUnder(f: Fixture, taskId: string, name: string): Promise<string | undefined> {
-  const [rows] = await f.raw.batch(
-    't',
-    [
-      {
-        sql: 'SELECT state FROM checkpoints WHERE task_id = ? AND checkpoint_name = ?',
-        args: [taskId, name],
-      },
-    ],
-    'read',
-  )
-  const state = rows?.rows[0]?.state
-  return state === undefined ? undefined : String(state)
-}
+/**
+ * Which of its two suspensions the first pass of a task takes, when it makes both: the
+ * await's batch parks the run, or the sleep's suspension does. The two are separate calls of
+ * the store, and which lands first is the store's to decide: a store in one process answers
+ * the call that was made first, and a server answers the one whose round trip is shorter. So
+ * a case holds one call until the other has been answered, and says the same on every
+ * dialect.
+ */
+type FirstSuspension = 'the await registers first' | 'the sleep suspends first'
 
 /** Something a case does once, at the first instant at or after `atSeconds`, while the task lives. */
 interface TimedAction {
@@ -59,14 +81,110 @@ interface TimedAction {
 
 interface DriveOptions {
   readonly actions?: readonly TimedAction[]
+  /** Which suspension the first pass takes. Left out, its calls reach the store in the order made. */
+  readonly firstSuspension?: FirstSuspension
   /** Runs inside a pass of `main`, after its activation and before its handler: where a case takes the lease away. */
-  readonly duringPass?: (pass: number, run: { runId: string; claimToken: string }) => Promise<void>
+  readonly duringPass?: (
+    pass: number,
+    run: { taskId: string; runId: string; claimToken: string },
+  ) => Promise<void>
   /** The other tasks the program spawns. */
   readonly others?: Record<string, TaskHandler>
   /** How `main` is spawned: its attempts, when a case fails one. */
   readonly spawn?: SpawnOptions
   /** Every checkpoint write of a pass waits a turn of the event loop, as a store over a network does. */
   readonly overANetwork?: boolean
+  /** The suspension of a pass waits this many turns of the event loop before it reaches the store. */
+  readonly parkTurns?: number
+}
+
+const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+/** A promise and the function that settles it. */
+function gate(): { readonly opened: Promise<void>; open(): void } {
+  let open = (): void => {}
+  const opened = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  return { opened, open }
+}
+
+type AnyCall = (...args: unknown[]) => Promise<unknown>
+
+/**
+ * The store one pass of `main` runs over. Its calls reach the store one at a time, in the
+ * order the pass makes them, which is what a store in one process does and a server does
+ * not, and the first pass's two suspensions land in the order the case names. `idle`
+ * answers when every call the pass made has been answered, the refused ones too.
+ */
+function storeOfAPass(
+  f: Fixture,
+  options: DriveOptions,
+  firstPass: boolean,
+  beforeTheHandler: () => Promise<void>,
+): { readonly store: SchedulerStore; idle(): Promise<void> } {
+  let tail: Promise<unknown> = Promise.resolve()
+  const inTurn = (call: () => Promise<unknown>): Promise<unknown> => {
+    const mine = tail.then(call, call)
+    tail = mine.then(
+      () => {},
+      () => {},
+    )
+    return mine
+  }
+  const first = firstPass ? options.firstSuspension : undefined
+  const registered = gate()
+  const suspended = gate()
+  let hooked = false
+  /** What each call waits for before its turn, and what it opens when it has been answered. */
+  const around: Partial<Record<PropertyKey, (call: () => Promise<unknown>) => Promise<unknown>>> = {
+    getCheckpoints: async (call) => {
+      if (!hooked) {
+        hooked = true
+        await beforeTheHandler()
+      }
+      return inTurn(call)
+    },
+    setCheckpoint: async (call) => {
+      if (options.overANetwork) await turn()
+      return inTurn(call)
+    },
+    suspendRun: async (call) => {
+      if (first === 'the await registers first') await registered.opened
+      for (let turns = options.parkTurns ?? 0; turns > 0; turns--) await turn()
+      return inTurn(call).finally(suspended.open)
+    },
+  }
+  const registers = async (call: () => Promise<unknown>) => {
+    if (first === 'the sleep suspends first') await suspended.opened
+    return inTurn(call).finally(registered.open)
+  }
+  around.awaitEvent = registers
+  around.awaitTaskDone = registers
+  const unanswered = new Set<Promise<unknown>>()
+  const store = new Proxy(f.store, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver)
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        const call = () => (value as AnyCall).apply(target, args)
+        const made = (around[prop] ?? inTurn)(call)
+        const answered = made.then(
+          () => {},
+          () => {},
+        )
+        unanswered.add(answered)
+        void answered.then(() => unanswered.delete(answered))
+        return made
+      }
+    },
+  })
+  return {
+    store,
+    idle: async () => {
+      while (unanswered.size > 0) await Promise.all(unanswered)
+    },
+  }
 }
 
 /**
@@ -95,42 +213,24 @@ async function drive(f: Fixture, main: TaskHandler, options: DriveOptions = {}):
       continue
     }
     if (run !== undefined) {
-      const registered: string[] = []
-      let hooked = false
-      const during = async (): Promise<void> => {
-        if (hooked) return
-        hooked = true
-        await options.duringPass?.(passes.length, run)
-      }
-      const store = withStoreOverrides<SchedulerStore>(f.store, {
-        getCheckpoints: async (...args) => {
-          await during()
-          return f.store.getCheckpoints(...args)
-        },
-        setCheckpoint: async (...args) => {
-          if (options.overANetwork) await new Promise((resolve) => setImmediate(resolve))
-          return f.store.setCheckpoint(...args)
-        },
-        awaitEvent: (...args) => {
-          registered.push(args[4])
-          return f.store.awaitEvent(...args)
-        },
-        awaitTaskDone: (...args) => {
-          registered.push(args[4])
-          return f.store.awaitTaskDone(...args)
-        },
+      const pass = passes.length
+      const { store, idle } = storeOfAPass(f, options, pass === 0, async () => {
+        await options.duringPass?.(pass, run)
       })
       const outcome = await runClaimedRun(
         { store, clock: f.clock, registry: reg },
         invocationOf(run),
       )
+      // A call the pass left in flight is refused, or lands, before the next look at the store.
+      await idle()
+      const wakeStep = run.wake?.step
+      const stored = await f.store.getCheckpoints(Q, spawned.taskId, run.attempt)
       passes.push({
         atSeconds,
         wake: run.wake,
         outcome: outcome.kind,
-        registered,
-        wakeMemoAfter:
-          run.wake === undefined ? undefined : await storedUnder(f, spawned.taskId, run.wake.step),
+        wakeMemoAfter: stored.find((checkpoint) => checkpoint.checkpointName === wakeStep)
+          ?.stateJson,
       })
       continue
     }
@@ -155,321 +255,694 @@ const answered = <T>(awaited: Promise<T>): Promise<string> =>
     },
   )
 
+/**
+ * A call that is started here and awaited later. A call can reject with the signal that
+ * suspends the run before the task awaits it, so its rejection is taken up at once, and the
+ * task still meets it where it awaits the call.
+ */
+function started<T>(call: Promise<T>): Promise<T> {
+  call.catch(() => {})
+  return call
+}
+
 /** The passes that were handed a wake, as a case compares them. */
 const wakePasses = (run: Driven) =>
   run.passes
     .filter((pass) => pass.wake !== undefined)
     .map(({ atSeconds, wake, wakeMemoAfter }) => ({ atSeconds, wake, wakeMemoAfter }))
 
+const TIMED_OUT = { event: 'go', step: '$await:go', timedOut: true }
+const STORED_TIMEOUT = '{"timedOut":true}'
+const waits = (ctx: TaskContext) => started(answered(ctx.awaitEvent('go', { timeoutSeconds: 30 })))
+const sleeps = (ctx: TaskContext) => started(ctx.sleepFor(100).then(() => 'slept'))
+
 /**
- * A wake is handed to one pass. The store clears it when that pass suspends, and an await
- * that parks the run replaces it, so the answer the wake carries has to be stored before the
- * pass can end, whichever flow of the task ends it. A timeout is the wake that shows a loss:
- * no event row holds it, so an await that lost it registers again and waits a second time.
+ * The ways a task joins a sleep of 100 seconds and an await that times out at 30: which it
+ * starts first, and how it awaits the two. Each answers what the await answered and then
+ * `slept`. `race` says whether the first pass asks the store for both suspensions. A task
+ * that awaits its await first ends its first pass there, and never asks for the sleep's.
  */
-describe('a pass that is handed a wake stores its answer before it can end', () => {
-  const ORDERS = {
-    'the await written first': async (ctx: TaskContext) => {
-      const waited = answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))
-      const slept = ctx.sleepFor(100).then(() => 'slept')
+const JOININGS: Record<string, { readonly race: boolean; readonly task: TaskHandler }> = {
+  'the await started first, the two joined by Promise.all': {
+    race: true,
+    task: (ctx) => {
+      const waited = waits(ctx)
+      const slept = sleeps(ctx)
       return Promise.all([waited, slept])
     },
-    'the sleep written first': async (ctx: TaskContext) => {
-      const slept = ctx.sleepFor(100).then(() => 'slept')
-      const waited = answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))
+  },
+  'the sleep started first, the two joined by Promise.all': {
+    race: true,
+    task: (ctx) => {
+      const slept = sleeps(ctx)
+      const waited = waits(ctx)
       return Promise.all([waited, slept])
     },
+  },
+  'the await started first and awaited first': {
+    race: false,
+    task: async (ctx) => {
+      const waited = waits(ctx)
+      const slept = sleeps(ctx)
+      return [await waited, await slept]
+    },
+  },
+  'the sleep started first, the await awaited first': {
+    race: false,
+    task: async (ctx) => {
+      const slept = sleeps(ctx)
+      const waited = waits(ctx)
+      return [await waited, await slept]
+    },
+  },
+  'the await started first, the sleep awaited first': {
+    race: true,
+    task: async (ctx) => {
+      const waited = waits(ctx)
+      const slept = sleeps(ctx)
+      const second = await slept
+      return [await waited, second]
+    },
+  },
+  'the sleep started first and awaited first': {
+    race: true,
+    task: async (ctx) => {
+      const slept = sleeps(ctx)
+      const waited = waits(ctx)
+      const second = await slept
+      return [await waited, second]
+    },
+  },
+}
+const SLEEP_FIRST_UNDER_PROMISE_ALL =
+  JOININGS['the sleep started first, the two joined by Promise.all']?.task ??
+  (() => {
+    throw new Error('the joining is not in the table')
+  })
+
+/** When `go` is emitted, in seconds, or never. */
+const EMITS: Record<string, number | undefined> = {
+  'nothing emitted': undefined,
+  'the event emitted at 60 seconds': 60,
+  'the event emitted at 140 seconds': 140,
+}
+
+/**
+ * What a task that joins the two does, by which suspension its first pass took. An await
+ * that registered at the start has its deadline at 30 seconds, and answers the timeout
+ * whatever is emitted after. An await that the sleep's suspension kept from registering
+ * registers when the sleep is over, at 100 seconds: it is answered at once by an event that
+ * was emitted before that, and times out at 130 otherwise.
+ */
+function expected(first: FirstSuspension, emitAtSeconds: number | undefined) {
+  if (first === 'the sleep suspends first' && emitAtSeconds !== undefined && emitAtSeconds <= 100) {
+    return { wakes: [], result: ['got:{"late":1}', 'slept'], endedAtSeconds: 100 }
   }
-  const EMITS = {
-    'and nothing emitted': [],
-    'and the event emitted at 60 seconds, while the run sleeps': [60],
-    'and the event emitted at 140 seconds': [140],
+  return {
+    wakes: [
+      {
+        atSeconds: first === 'the await registers first' ? 30 : 130,
+        wake: TIMED_OUT,
+        wakeMemoAfter: STORED_TIMEOUT,
+      },
+    ],
+    result: ['timeout', 'slept'],
+    endedAtSeconds: 130,
   }
-  for (const [order, task] of Object.entries(ORDERS)) {
-    for (const [emit, emitAt] of Object.entries(EMITS)) {
-      it(`an await that times out at 30 seconds beside a sleep of 100, ${order}, ${emit}: the await answers its timeout, decided at 30 seconds`, async () => {
-        const f = await fx(`wake-answer ${order} ${emit}`)
-        try {
-          const run = await drive(f, task, {
-            actions: emitAt.map((atSeconds) => ({
-              atSeconds,
-              act: () => f.store.emitEvent(Q, 'go', '{"late":1}'),
-            })),
+}
+
+for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
+  /**
+   * A wake is handed to one pass. The store clears it when that pass suspends, and an await
+   * that parks the run replaces it, so the answer the wake carries has to be stored before
+   * the pass can end, whichever flow of the task ends it. A timeout is the wake that shows a
+   * loss: no event row holds it, so an await that lost it registers again and waits a
+   * second time.
+   */
+  describe(`a pass that is handed a wake stores its answer before it can end [${dialect}]`, () => {
+    for (const [joining, { race, task }] of Object.entries(JOININGS)) {
+      const firsts: FirstSuspension[] = race
+        ? ['the await registers first', 'the sleep suspends first']
+        : ['the await registers first']
+      for (const first of firsts) {
+        for (const [emit, emitAtSeconds] of Object.entries(EMITS)) {
+          it(`an await that times out at 30 seconds and a sleep of 100, ${joining}, where ${first}, and ${emit}: the await answers at its own deadline`, async () => {
+            const f = await open(makeFixture, `wake-answer ${joining} ${first} ${emit}`)
+            try {
+              const run = await drive(f, task, {
+                ...(race ? { firstSuspension: first } : {}),
+                actions:
+                  emitAtSeconds === undefined
+                    ? []
+                    : [
+                        {
+                          atSeconds: emitAtSeconds,
+                          act: () => f.store.emitEvent(Q, 'go', '{"late":1}'),
+                        },
+                      ],
+              })
+              const want = expected(first, emitAtSeconds)
+              expect.soft(wakePasses(run), 'the passes that were handed a wake').toEqual(want.wakes)
+              expect.soft(run.result, 'what the task completed with').toEqual(want.result)
+              expect.soft(run.endedAtSeconds, 'when the task ended').toBe(want.endedAtSeconds)
+            } finally {
+              await f.close()
+            }
           })
-          expect.soft(wakePasses(run), 'the passes that were handed a wake').toEqual([
-            {
-              atSeconds: 30,
-              wake: { event: 'go', step: '$await:go', timedOut: true },
-              wakeMemoAfter: '{"timedOut":true}',
-            },
-          ])
-          expect.soft(run.result, 'what the task completed with').toEqual(['timeout', 'slept'])
-          expect
-            .soft(run.endedAtSeconds, 'when the task ended: the sleep began at 30 seconds')
-            .toBe(130)
-        } finally {
-          f.close()
         }
-      })
-    }
-  }
-
-  it('an await of a child that times out at 30 seconds beside a sleep of 100, the sleep written first, and the child ended at 60 seconds: the await answers its timeout', async () => {
-    const f = await fx('wake-answer child')
-    let child: ChildTask | undefined
-    try {
-      const run = await drive(
-        f,
-        async (ctx) => {
-          child = await ctx.spawn('stuck', null)
-          const slept = ctx.sleepFor(100).then(() => 'slept')
-          const waited = answered(ctx.awaitTask(child, { timeoutSeconds: 30 }))
-          return Promise.all([waited, slept])
-        },
-        {
-          others: { stuck: (ctx) => ctx.sleepFor(1_000_000) },
-          actions: [
-            { atSeconds: 60, act: async () => f.store.cancelTask(Q, child?.taskId ?? 'no child') },
-          ],
-        },
-      )
-      const step = `$await-task:${child?.taskId}`
-      expect.soft(wakePasses(run), 'the passes that were handed a wake').toEqual([
-        {
-          atSeconds: 30,
-          wake: { event: `$task-done:${child?.taskId}`, step, timedOut: true },
-          wakeMemoAfter: '{"timedOut":true}',
-        },
-      ])
-      expect.soft(run.result, 'what the task completed with').toEqual(['timeout', 'slept'])
-      expect.soft(run.endedAtSeconds, 'when the task ended').toBe(130)
-    } finally {
-      f.close()
-    }
-  })
-
-  /** A task with one await of `go` that times out at 30 seconds, and what its pass of that wake does first. */
-  const afterTheWake = (onTheWakePass: () => unknown) => {
-    let passes = 0
-    return async (ctx: TaskContext) => {
-      passes++
-      // The second pass is the one that is handed the timeout.
-      if (passes === 2) {
-        const ended = await onTheWakePass()
-        if (ended !== undefined) return ended
       }
-      return answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))
     }
+
+    it('an await of a child that times out at 30 seconds beside a sleep of 100, the sleep started first, and the child ended at 60 seconds: the await answers its timeout', async () => {
+      const f = await open(makeFixture, 'wake-answer child')
+      let child: ChildTask | undefined
+      try {
+        const run = await drive(
+          f,
+          async (ctx) => {
+            const spawned = await ctx.spawn('stuck', null)
+            child = spawned
+            const slept = sleeps(ctx)
+            const waited = started(answered(ctx.awaitTask(spawned, { timeoutSeconds: 30 })))
+            return Promise.all([waited, slept])
+          },
+          {
+            firstSuspension: 'the await registers first',
+            others: { stuck: (ctx) => ctx.sleepFor(1_000_000) },
+            actions: [
+              {
+                atSeconds: 60,
+                act: async () => f.store.cancelTask(Q, child?.taskId ?? 'no child'),
+              },
+            ],
+          },
+        )
+        const step = `$await-task:${child?.taskId}`
+        expect.soft(wakePasses(run), 'the passes that were handed a wake').toEqual([
+          {
+            atSeconds: 30,
+            wake: { event: `$task-done:${child?.taskId}`, step, timedOut: true },
+            wakeMemoAfter: STORED_TIMEOUT,
+          },
+        ])
+        expect.soft(run.result, 'what the task completed with').toEqual(['timeout', 'slept'])
+        expect.soft(run.endedAtSeconds, 'when the task ended').toBe(130)
+      } finally {
+        await f.close()
+      }
+    })
+
+    it('an await that times out beside a flow that parks the run on another event: the await answers its timeout, decided when it came due', async () => {
+      const f = await open(makeFixture, 'wake-answer park')
+      try {
+        const run = await drive(
+          f,
+          async (ctx) => {
+            const first = (async () => {
+              const other = await ctx.awaitEvent('other')
+              // This await is made by the pass that is handed the timeout of `go`, and parks the run.
+              return [other, await answered(ctx.awaitEvent('third', { timeoutSeconds: 200 }))]
+            })()
+            const second = answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))
+            return Promise.all([first, second])
+          },
+          {
+            actions: [
+              { atSeconds: 10, act: () => f.store.emitEvent(Q, 'other', '"other"') },
+              { atSeconds: 100, act: () => f.store.emitEvent(Q, 'go', '{"late":1}') },
+            ],
+          },
+        )
+        expect.soft(wakePasses(run), 'the passes that were handed a wake').toEqual([
+          {
+            atSeconds: 10,
+            wake: { event: 'other', step: '$await:other', payloadJson: '"other"' },
+            wakeMemoAfter: '{"payloadJson":"\\"other\\""}',
+          },
+          { atSeconds: 40, wake: TIMED_OUT, wakeMemoAfter: STORED_TIMEOUT },
+          {
+            atSeconds: 240,
+            wake: { event: 'third', step: '$await:third', timedOut: true },
+            wakeMemoAfter: STORED_TIMEOUT,
+          },
+        ])
+        expect
+          .soft(run.result, 'what the task completed with')
+          .toEqual([['"other"', 'timeout'], 'timeout'])
+      } finally {
+        await f.close()
+      }
+    })
+
+    it('a payload beside a sleep, the sleep started first: the await answers the payload, stored by the pass that was handed it', async () => {
+      const f = await open(makeFixture, 'wake-answer payload')
+      try {
+        const run = await drive(f, SLEEP_FIRST_UNDER_PROMISE_ALL, {
+          firstSuspension: 'the await registers first',
+          actions: [{ atSeconds: 20, act: () => f.store.emitEvent(Q, 'go', '{"late":1}') }],
+        })
+        expect.soft(wakePasses(run), 'the passes that were handed a wake').toEqual([
+          {
+            atSeconds: 20,
+            wake: { event: 'go', step: '$await:go', payloadJson: '{"late":1}' },
+            wakeMemoAfter: '{"payloadJson":"{\\"late\\":1}"}',
+          },
+        ])
+        expect.soft(run.result, 'what the task completed with').toEqual(['got:{"late":1}', 'slept'])
+        expect.soft(run.endedAtSeconds, 'when the task ended').toBe(120)
+      } finally {
+        await f.close()
+      }
+    })
+
+    /** A task with one await of `go` that times out at 30 seconds, and what its pass of that wake does first. */
+    const afterTheWake = (onTheWakePass: () => unknown) => {
+      let passes = 0
+      return async (ctx: TaskContext) => {
+        passes++
+        // The second pass is the one that is handed the timeout.
+        if (passes === 2) {
+          const ended = await onTheWakePass()
+          if (ended !== undefined) return ended
+        }
+        return answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))
+      }
+    }
+
+    it('a pass that is handed a timeout and fails before its await: the timeout is stored, and the retry answers it', async () => {
+      const f = await open(makeFixture, 'wake-answer fails')
+      try {
+        const run = await drive(
+          f,
+          afterTheWake(() => {
+            throw new Error('the pass that was handed the wake fails')
+          }),
+          { spawn: { maxAttempts: 2, retryStrategy: { kind: 'fixed', baseSeconds: 0 } } },
+        )
+        expect.soft(wakePasses(run), 'the passes that were handed a wake').toEqual([
+          { atSeconds: 30, wake: TIMED_OUT, wakeMemoAfter: STORED_TIMEOUT },
+          { atSeconds: 30, wake: TIMED_OUT, wakeMemoAfter: STORED_TIMEOUT },
+        ])
+        expect
+          .soft(run.passes.map((pass) => pass.outcome))
+          .toEqual(['suspended', 'retry-scheduled', 'completed'])
+        expect.soft(run.result, 'what the task completed with').toBe('timeout')
+        expect.soft(run.endedAtSeconds, 'when the task ended').toBe(30)
+      } finally {
+        await f.close()
+      }
+    })
+
+    it('a pass that is handed a timeout and completes without its await: the task ends, and the timeout is stored', async () => {
+      const f = await open(makeFixture, 'wake-answer completes')
+      try {
+        const run = await drive(
+          f,
+          afterTheWake(() => 'done without the await'),
+        )
+        expect
+          .soft(wakePasses(run), 'the passes that were handed a wake')
+          .toEqual([{ atSeconds: 30, wake: TIMED_OUT, wakeMemoAfter: STORED_TIMEOUT }])
+        expect.soft({ state: run.state, result: run.result }).toEqual({
+          state: 'completed',
+          result: 'done without the await',
+        })
+      } finally {
+        await f.close()
+      }
+    })
+
+    it('a pass that is handed a timeout and loses its lease before it stores anything: the next pass is handed the wake again and answers the timeout', async () => {
+      const f = await open(makeFixture, 'wake-answer lease')
+      try {
+        const run = await drive(
+          f,
+          afterTheWake(() => undefined),
+          {
+            duringPass: async (pass, claimed) => {
+              if (pass !== 1) return
+              // An expired lease still writes: the sweep is what takes the run away.
+              await f.store.expireLeaseNow(Q, claimed.runId, claimed.claimToken)
+              await f.store.sweep(Q, 10)
+            },
+          },
+        )
+        expect.soft(wakePasses(run), 'the passes that were handed a wake').toEqual([
+          { atSeconds: 30, wake: TIMED_OUT, wakeMemoAfter: undefined },
+          // The run the sweep placed is claimed at the next look, ten seconds on.
+          { atSeconds: 40, wake: TIMED_OUT, wakeMemoAfter: STORED_TIMEOUT },
+        ])
+        expect
+          .soft(run.passes.map((pass) => pass.outcome))
+          .toEqual(['suspended', 'lease-lost', 'completed'])
+        expect.soft(run.result, 'what the task completed with').toBe('timeout')
+      } finally {
+        await f.close()
+      }
+    })
+
+    it('a pass that is handed a timeout while its task is cancelled: the pass stores nothing and the task stays cancelled', async () => {
+      const f = await open(makeFixture, 'wake-answer cancelled')
+      try {
+        const run = await drive(
+          f,
+          afterTheWake(() => undefined),
+          {
+            duringPass: async (pass, claimed) => {
+              if (pass === 1) await f.store.cancelTask(Q, claimed.taskId)
+            },
+          },
+        )
+        expect
+          .soft(wakePasses(run), 'the passes that were handed a wake')
+          .toEqual([{ atSeconds: 30, wake: TIMED_OUT, wakeMemoAfter: undefined }])
+        expect.soft(run.passes.map((pass) => pass.outcome)).toEqual(['suspended', 'cancelled'])
+        expect.soft(run.state).toBe('cancelled')
+      } finally {
+        await f.close()
+      }
+    })
+  })
+
+  /**
+   * Two flows that record under one step name. The name is numbered in the order the calls
+   * arrive, so the flow whose result reaches it first takes `rec`, on every pass. The pass
+   * that is handed the timeout hands it to the awaiting flow while the other flow is
+   * suspending the run, and what that flow stores before the park lands is read by the pass
+   * after it.
+   */
+  describe(`flows that share a step name, one behind a sleep and one behind an await that times out [${dialect}]`, () => {
+    const awaitingFlow = async (ctx: TaskContext) => [
+      await answered(ctx.awaitEvent('go', { timeoutSeconds: 30 })),
+      await ctx.step('rec', () => 'the awaiting flow'),
+    ]
+    const sleepingFlow = async (ctx: TaskContext) => {
+      await ctx.sleepFor(100)
+      return ['slept', await ctx.step('rec', () => 'the sleeping flow')]
+    }
+    const ORDERS: Record<string, TaskHandler> = {
+      'the awaiting flow started first': (ctx) => {
+        const waited = awaitingFlow(ctx)
+        const slept = sleepingFlow(ctx)
+        return Promise.all([waited, slept])
+      },
+      'the sleeping flow started first': (ctx) => {
+        const slept = sleepingFlow(ctx)
+        const waited = awaitingFlow(ctx)
+        return Promise.all([waited, slept])
+      },
+    }
+    const STORES: Record<string, DriveOptions> = {
+      'a store that answers at once': {},
+      'a store whose checkpoint writes take a turn': { overANetwork: true },
+      'a store whose suspension takes three turns': { parkTurns: 3 },
+    }
+    for (const [order, task] of Object.entries(ORDERS)) {
+      for (const [store, options] of Object.entries(STORES)) {
+        it(`${order}, on ${store}: each flow is handed the step it ran`, async () => {
+          const f = await open(makeFixture, `wake-answer shared ${order} ${store}`)
+          try {
+            const run = await drive(f, task, {
+              ...options,
+              firstSuspension: 'the await registers first',
+            })
+            expect.soft(run.result, 'what the task completed with').toEqual([
+              ['timeout', 'the awaiting flow'],
+              ['slept', 'the sleeping flow'],
+            ])
+            expect.soft(run.endedAtSeconds, 'when the task ended').toBe(130)
+          } finally {
+            await f.close()
+          }
+        })
+      }
+    }
+  })
+}
+
+/** A store over libSQL with the watch on it and its breaches in hand, for the cases of the watch itself. */
+async function watched(seed: string) {
+  const { raw, admin } = await openTestDb()
+  const { store, violations } = watchingWakes(
+    new LibsqlSchedulerStore(raw, seededIdSource(new Rng(seed))),
+  )
+  await admin.setFakeNowEpochMs(1_000_000)
+  /** Claim what is due and activate it, as a worker does before anything else. */
+  const claimed = async (token: string) => {
+    const [run] = await store.claim(Q, token, { leaseSeconds: 60, limit: 1 })
+    if (run === undefined) throw new Error('nothing is due')
+    const activated = await store.activate(Q, run.runId, run.claimToken, run.claimGen)
+    if (activated === null) throw new Error('the claim was not activated')
+    return activated
   }
-  const TIMED_OUT = { event: 'go', step: '$await:go', timedOut: true }
+  /**
+   * A task parked on `go` with a timeout of 30 seconds that has come due, and the claim that
+   * is handed the timeout.
+   */
+  const handedATimeout = async () => {
+    await store.spawn(Q, 'job', '{}')
+    const first = await claimed('w1')
+    await store.getCheckpoints(Q, first.taskId, first.attempt)
+    await store.awaitEvent(Q, first.taskId, first.runId, first.claimToken, '$await:go', 'go', 30)
+    await admin.setFakeNowEpochMs(1_030_000)
+    const run = await claimed('w2')
+    expect(run.wake).toEqual(TIMED_OUT)
+    return run
+  }
+  return { raw, admin, store, violations, claimed, handedATimeout }
+}
+type Watched = Awaited<ReturnType<typeof watched>>
+type Handed = Awaited<ReturnType<Watched['handedATimeout']>>
 
-  it('a payload beside a sleep, the sleep written first: the await answers the payload, stored by the pass that was handed it', async () => {
-    const f = await fx('wake-answer payload')
-    try {
-      const run = await drive(f, ORDERS['the sleep written first'], {
-        actions: [{ atSeconds: 20, act: () => f.store.emitEvent(Q, 'go', '{"late":1}') }],
-      })
-      expect.soft(wakePasses(run), 'the passes that were handed a wake').toEqual([
-        {
-          atSeconds: 20,
-          wake: { event: 'go', step: '$await:go', payloadJson: '{"late":1}' },
-          wakeMemoAfter: '{"payloadJson":"{\\"late\\":1}"}',
-        },
-      ])
-      expect.soft(run.result, 'what the task completed with').toEqual(['got:{"late":1}', 'slept'])
-      expect.soft(run.endedAtSeconds, 'when the task ended').toBe(120)
-    } finally {
-      f.close()
+/** Store the marker of the wake's answer and then the answer, as the SDK does. */
+async function storeTheAnswer(f: Watched, run: Handed, answer = STORED_TIMEOUT): Promise<void> {
+  const put = (name: string, state: string) =>
+    f.store.setCheckpoint(Q, run.taskId, run.runId, run.claimToken, name, state, 60)
+  await put('$order:1', '"$await:go"')
+  await put('$await:go', answer)
+}
+
+const A_SLEEP = { key: '$sleep', stateJson: '{"inSeconds":100}' }
+
+/**
+ * The watch reads the rule off the port (`watchingWakes`), so each case here is a pass
+ * written by hand against the store: what a worker that broke the rule would send.
+ */
+describe('the watch on every store a test of the SDK builds', () => {
+  const ahead = (call: string) =>
+    `the pass that was handed a wake for '$await:go' called ${call} before it stored the wake's answer`
+  /** The calls a pass makes under its claim that are not the wake's answer, with what the watch says of each. */
+  const CALLS: Record<
+    string,
+    { call: (f: Watched, run: Handed) => Promise<unknown>; says: string }
+  > = {
+    'suspends for a sleep': {
+      call: (f, run) =>
+        f.store.suspendRun(Q, run.runId, run.claimToken, { inSeconds: 100 }, A_SLEEP),
+      says: ahead('suspendRun'),
+    },
+    'chains to another pass': {
+      call: (f, run) => f.store.reschedule(Q, run.runId, run.claimToken, { inSeconds: 0 }),
+      says: ahead('reschedule'),
+    },
+    completes: {
+      call: (f, run) => f.store.complete(Q, run.runId, run.claimToken, '"done"'),
+      says: ahead('complete'),
+    },
+    fails: {
+      call: (f, run) => f.store.fail(Q, run.runId, run.claimToken, '{"name":"Boom"}', null),
+      says: ahead('fail'),
+    },
+    'parks the run on another event': {
+      call: (f, run) =>
+        f.store.awaitEvent(Q, run.taskId, run.runId, run.claimToken, '$await:other', 'other', null),
+      says: ahead('awaitEvent'),
+    },
+    'stores a step': {
+      call: (f, run) =>
+        f.store.setCheckpoint(Q, run.taskId, run.runId, run.claimToken, 'a-step', '1', 60),
+      says: ahead(`setCheckpoint for 'a-step'`),
+    },
+  }
+  for (const [what, { call, says }] of Object.entries(CALLS)) {
+    it(`fails a pass that is handed a wake and ${what} before it stores the wake's answer`, async () => {
+      const f = await watched(`watch ${what}`)
+      try {
+        const run = await f.handedATimeout()
+        await f.store.getCheckpoints(Q, run.taskId, run.attempt)
+        await call(f, run)
+        expect(
+          f.violations,
+          'mutation-verdict:behavior:the-watch-fails-a-pass-that-ends-before-its-wake-is-answered',
+        ).toEqual([says])
+      } finally {
+        f.raw.close()
+      }
+    })
+  }
+
+  it('passes a pass that stores the marker and the answer first, and fails one that stores another answer', async () => {
+    const stores = async (seed: string, answer: string) => {
+      const f = await watched(seed)
+      try {
+        const run = await f.handedATimeout()
+        await f.store.getCheckpoints(Q, run.taskId, run.attempt)
+        await storeTheAnswer(f, run, answer)
+        await f.store.complete(Q, run.runId, run.claimToken, '"done"')
+        return f.violations
+      } finally {
+        f.raw.close()
+      }
     }
+    expect(await stores('watch answer', STORED_TIMEOUT)).toEqual([])
+    expect(await stores('watch another answer', '{"payloadJson":"{}"}')).toEqual([
+      `the pass that was handed a wake for '$await:go' stored {"payloadJson":"{}"} for it, and the wake carried {"timedOut":true}`,
+    ])
   })
 
-  it('a pass that is handed a timeout and fails before its await: the retry is handed the wake again and answers the timeout', async () => {
-    const f = await fx('wake-answer fails')
-    try {
-      const run = await drive(
-        f,
-        afterTheWake(() => {
-          throw new Error('the pass that was handed the wake fails')
-        }),
-        { spawn: { maxAttempts: 2, retryStrategy: { kind: 'fixed', baseSeconds: 0 } } },
-      )
-      expect.soft(wakePasses(run), 'the passes that were handed a wake').toEqual([
-        { atSeconds: 30, wake: TIMED_OUT, wakeMemoAfter: '{"timedOut":true}' },
-        { atSeconds: 30, wake: TIMED_OUT, wakeMemoAfter: '{"timedOut":true}' },
-      ])
-      expect
-        .soft(run.passes.map((pass) => pass.outcome))
-        .toEqual(['suspended', 'retry-scheduled', 'completed'])
-      expect.soft(run.result, 'what the task completed with').toBe('timeout')
-      expect.soft(run.endedAtSeconds, 'when the task ended').toBe(30)
-    } finally {
-      f.close()
-    }
-  })
-
-  it('a pass that is handed a timeout and completes without its await: the task ends, and the timeout is stored', async () => {
-    const f = await fx('wake-answer completes')
-    try {
-      const run = await drive(
-        f,
-        afterTheWake(() => 'done without the await'),
-      )
-      expect
-        .soft(wakePasses(run), 'the passes that were handed a wake')
-        .toEqual([{ atSeconds: 30, wake: TIMED_OUT, wakeMemoAfter: '{"timedOut":true}' }])
-      expect.soft({ state: run.state, result: run.result }).toEqual({
-        state: 'completed',
-        result: 'done without the await',
-      })
-    } finally {
-      f.close()
-    }
-  })
-
-  it('a pass that is handed a timeout and loses its lease before it stores anything: the next pass is handed the wake again and answers the timeout', async () => {
-    const f = await fx('wake-answer lease')
-    try {
-      const run = await drive(
-        f,
-        afterTheWake(() => undefined),
-        {
-          duringPass: async (pass, claimed) => {
-            if (pass !== 1) return
-            // An expired lease still writes: the sweep is what takes the run away.
-            await f.store.expireLeaseNow(Q, claimed.runId, claimed.claimToken)
-            await f.store.sweep(Q, 10)
+  it('passes a pass of a task that is rolling back, and a pass whose checkpoints hold the answer', async () => {
+    for (const held of [SAGA_PHASE_CHECKPOINT, '$await:go']) {
+      const f = await watched(`watch excused ${held}`)
+      try {
+        const run = await f.handedATimeout()
+        await f.raw.batch('t', [
+          {
+            sql: `INSERT INTO checkpoints (task_id, checkpoint_name, queue, state, owner_run_id, owner_attempt, updated_at_ms)
+                  VALUES (?, ?, ?, ?, ?, 1, 1000000)`,
+            args: [run.taskId, held, Q, STORED_TIMEOUT, run.runId],
           },
-        },
-      )
-      expect.soft(wakePasses(run), 'the passes that were handed a wake').toEqual([
-        { atSeconds: 30, wake: TIMED_OUT, wakeMemoAfter: undefined },
-        // The run the sweep placed is claimed at the next look, ten seconds on.
-        { atSeconds: 40, wake: TIMED_OUT, wakeMemoAfter: '{"timedOut":true}' },
-      ])
-      expect
-        .soft(run.passes.map((pass) => pass.outcome))
-        .toEqual(['suspended', 'lease-lost', 'completed'])
-      expect.soft(run.result, 'what the task completed with').toBe('timeout')
-    } finally {
-      f.close()
+        ])
+        await f.store.getCheckpoints(Q, run.taskId, run.attempt)
+        // The store refuses this call of a task that is rolling back. The watch has judged it by then.
+        await f.store
+          .suspendRun(Q, run.runId, run.claimToken, { inSeconds: 100 }, A_SLEEP)
+          .catch(() => {})
+        expect(f.violations, held).toEqual([])
+      } finally {
+        f.raw.close()
+      }
     }
   })
 
-  it('a pass that is handed a timeout while its task is cancelled: the pass stores nothing and the task stays cancelled', async () => {
-    const f = await fx('wake-answer cancelled')
+  it('fails a wait that is registered again for an answer a pass stored', async () => {
+    const f = await watched('watch again')
     try {
-      let taskId = ''
-      const run = await drive(
-        f,
-        afterTheWake(() => undefined),
-        {
-          duringPass: async (pass, claimed) => {
-            if (pass !== 1) return
-            const [rows] = await f.raw.batch(
-              't',
-              [{ sql: 'SELECT task_id FROM runs WHERE run_id = ?', args: [claimed.runId] }],
-              'read',
-            )
-            taskId = String(rows?.rows[0]?.task_id)
-            await f.store.cancelTask(Q, taskId)
-          },
-        },
-      )
-      expect
-        .soft(wakePasses(run), 'the passes that were handed a wake')
-        .toEqual([{ atSeconds: 30, wake: TIMED_OUT, wakeMemoAfter: undefined }])
-      expect.soft(run.passes.map((pass) => pass.outcome)).toEqual(['suspended', 'cancelled'])
-      expect.soft(run.state).toBe('cancelled')
+      const run = await f.handedATimeout()
+      await f.store.getCheckpoints(Q, run.taskId, run.attempt)
+      await storeTheAnswer(f, run)
+      await f.store.awaitEvent(Q, run.taskId, run.runId, run.claimToken, '$await:go', 'go', 30)
+      expect(f.violations).toEqual([
+        `awaitEvent registered a wait for '$await:go', whose answer a pass had stored`,
+      ])
     } finally {
-      f.close()
+      f.raw.close()
     }
   })
 
-  it('an await that times out beside a flow that parks the run on another event: the await answers its timeout, decided when it came due', async () => {
-    const f = await fx('wake-answer park')
+  // The false negative of the watch. It ties a wait to a stored answer by the step, so a
+  // worker that named its awaits another way on the pass after is not seen: the answer is
+  // on record, nothing reads it, and the task waits a second time.
+  it('passes a pass that stores the answer when the pass after it waits again under another step, which loses the timeout all the same', async () => {
+    const f = await watched('watch false negative')
     try {
-      const run = await drive(
-        f,
-        async (ctx) => {
-          const first = (async () => {
-            const other = await ctx.awaitEvent('other')
-            // This await is made by the pass that is handed the timeout of `go`, and parks the run.
-            return [other, await answered(ctx.awaitEvent('third', { timeoutSeconds: 200 }))]
-          })()
-          const second = answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))
-          return Promise.all([first, second])
-        },
-        {
-          actions: [
-            { atSeconds: 10, act: () => f.store.emitEvent(Q, 'other', '"other"') },
-            { atSeconds: 100, act: () => f.store.emitEvent(Q, 'go', '{"late":1}') },
-          ],
-        },
+      const run = await f.handedATimeout()
+      await f.store.getCheckpoints(Q, run.taskId, run.attempt)
+      await storeTheAnswer(f, run)
+      await f.store.suspendRun(Q, run.runId, run.claimToken, { inSeconds: 100 }, A_SLEEP)
+      await f.admin.setFakeNowEpochMs(1_130_000)
+      const next = await f.claimed('w3')
+      expect(next.wake).toBeUndefined()
+      await f.store.getCheckpoints(Q, next.taskId, next.attempt)
+      const again = await f.store.awaitEvent(
+        Q,
+        next.taskId,
+        next.runId,
+        next.claimToken,
+        '$await:go#2',
+        'go',
+        30,
       )
-      expect.soft(wakePasses(run), 'the passes that were handed a wake').toEqual([
-        {
-          atSeconds: 10,
-          wake: { event: 'other', step: '$await:other', payloadJson: '"other"' },
-          wakeMemoAfter: '{"payloadJson":"\\"other\\""}',
-        },
-        { atSeconds: 40, wake: TIMED_OUT, wakeMemoAfter: '{"timedOut":true}' },
-        {
-          atSeconds: 240,
-          wake: { event: 'third', step: '$await:third', timedOut: true },
-          wakeMemoAfter: '{"timedOut":true}',
-        },
-      ])
-      expect
-        .soft(run.result, 'what the task completed with')
-        .toEqual([['"other"', 'timeout'], 'timeout'])
+      // The run is parked for 30 seconds more on an await that timed out 100 seconds ago.
+      expect(again).toEqual({ emitted: false })
+      expect(f.violations).toEqual([])
     } finally {
-      f.close()
+      f.raw.close()
     }
+  })
+
+  it('is on every store a test of the SDK builds: each is made inside watchingWakes or watchedStore', () => {
+    const directory = new URL('.', import.meta.url)
+    const unwatched = readdirSync(directory)
+      .filter((file) => file.endsWith('.ts'))
+      .flatMap((file) => {
+        const source = readFileSync(new URL(file, directory), 'utf8')
+        return [...source.matchAll(/(?:(\w+)\(\s*)?new \w*SchedulerStore\(/g)]
+          .filter(([, wrapper]) => wrapper !== 'watchingWakes' && wrapper !== 'watchedStore')
+          .map(([made]) => `${file}: ${made}`)
+      })
+    expect(unwatched).toEqual([])
   })
 })
 
 /**
- * Two flows that record under one step name. The name is numbered in the order the calls
- * arrive, so the flow whose result reaches it first takes `rec`, on every pass. The pass that
- * is handed the timeout hands it to the awaiting flow while the other flow is suspending the
- * run, and what that flow stores before the park lands is read by the pass after it.
+ * The SDK's own hold on the rule: a context is made only of the checkpoints that
+ * `replayCheckpoints` loaded for its run, and that function stores the wake's answer.
  */
-describe('flows that share a step name, one behind a sleep and one behind an await that times out', () => {
-  const waits = async (ctx: TaskContext) => [
-    await answered(ctx.awaitEvent('go', { timeoutSeconds: 30 })),
-    await ctx.step('rec', () => 'the awaiting flow'),
-  ]
-  const sleeps = async (ctx: TaskContext) => {
-    await ctx.sleepFor(100)
-    return ['slept', await ctx.step('rec', () => 'the sleeping flow')]
-  }
-  const ORDERS = {
-    'the awaiting flow started first': async (ctx: TaskContext) => {
-      const waited = waits(ctx)
-      const slept = sleeps(ctx)
-      return Promise.all([waited, slept])
-    },
-    'the sleeping flow started first': async (ctx: TaskContext) => {
-      const slept = sleeps(ctx)
-      const waited = waits(ctx)
-      return Promise.all([waited, slept])
-    },
-  }
-  for (const [order, task] of Object.entries(ORDERS)) {
-    for (const overANetwork of [false, true]) {
-      it(`${order}, on a store that answers ${overANetwork ? 'a turn later' : 'at once'}: each flow is handed the step it ran`, async () => {
-        const f = await fx(`wake-answer shared ${order} ${overANetwork}`)
-        try {
-          const run = await drive(f, task, { overANetwork })
-          expect.soft(run.result, 'what the task completed with').toEqual([
-            ['timeout', 'the awaiting flow'],
-            ['slept', 'the sleeping flow'],
-          ])
-          expect.soft(run.endedAtSeconds, 'when the task ended').toBe(130)
-        } finally {
-          f.close()
-        }
+describe('a context is made only of the checkpoints that were loaded with the answer of its wake', () => {
+  it('stores the marker and then the answer before the task function runs, and stores nothing where the answer is', async () => {
+    const f = await watched('context loaded')
+    try {
+      const run = await f.handedATimeout()
+      const calls: string[] = []
+      const traced = new Proxy(f.store, {
+        get(target, prop, receiver) {
+          const value = Reflect.get(target, prop, receiver)
+          if (typeof value !== 'function') return value
+          return (...args: unknown[]) => {
+            calls.push(prop === 'setCheckpoint' ? `setCheckpoint ${String(args[4])}` : String(prop))
+            return (value as AnyCall).apply(target, args)
+          }
+        },
       })
+      const loaded = await replayCheckpoints(traced, Q, run)
+      expect(
+        calls,
+        'mutation-verdict:behavior:the-answer-of-a-wake-is-stored-before-the-task-function-runs',
+      ).toContain('setCheckpoint $await:go')
+      expect(
+        calls,
+        'mutation-verdict:behavior:the-answer-of-a-wake-is-stored-as-a-recorded-result',
+      ).toEqual(['getCheckpoints', 'setCheckpoint $order:1', 'setCheckpoint $await:go'])
+      expect(loaded.map((checkpoint) => [checkpoint.checkpointName, checkpoint.stateJson])).toEqual(
+        [
+          ['$order:1', '"$await:go"'],
+          ['$await:go', STORED_TIMEOUT],
+        ],
+      )
+      calls.length = 0
+      await replayCheckpoints(traced, Q, run)
+      expect(calls).toEqual(['getCheckpoints'])
+      expect(f.violations).toEqual([])
+    } finally {
+      f.raw.close()
     }
-  }
+  })
+
+  it('refuses checkpoints that were read from the store without the loader, and ones loaded for another run', async () => {
+    const f = await watched('context refused')
+    try {
+      const run = await f.handedATimeout()
+      const read = await f.store.getCheckpoints(Q, run.taskId, run.attempt)
+      const refusal = 'a pass replays from the checkpoints replayCheckpoints loaded for its run'
+      expect(
+        () => new ReplayContext(f.store, Q, run, read as never),
+        'mutation-verdict:behavior:a-context-is-made-only-of-loaded-checkpoints',
+      ).toThrow(refusal)
+      const loaded = await replayCheckpoints(f.store, Q, run)
+      expect(() => new ReplayContext(f.store, Q, { ...run }, loaded)).toThrow(refusal)
+      expect(new ReplayContext(f.store, Q, run, loaded).taskName).toBe('job')
+    } finally {
+      f.raw.close()
+    }
+  })
 })

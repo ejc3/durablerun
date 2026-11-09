@@ -75,8 +75,8 @@ DURABLERUN_MYSQL_URL=mysql://root:durablerun@127.0.0.1:3306/durablerun \
 ```
 
 `packages/conformance/bin/dialect-conformance.sh` runs one dialect's conformance, its store's
-own tests and the six test files of the CLI that run on each selected dialect, and fails a
-run that exercised nothing. `pnpm verify` runs every
+own tests, the six test files of the CLI and the one of the SDK that run on each selected
+dialect, and fails a run that exercised nothing. `pnpm verify` runs every
 enrolled dialect, so it needs all three servers unless
 `DURABLERUN_CONFORMANCE_DIALECTS` names the ones it has, as a comma list such
 as `libsql,postgres`. CI runs MySQL in its own job, `conformance-mysql`, beside
