@@ -43,6 +43,14 @@ describe('the one reader of a server URL', () => {
     expect(read('db://me:@h/app')).toMatchObject({ user: 'me', password: '' })
   })
 
+  it('names the port in the target as the number a driver is handed, whatever zeros the URL writes before it', () => {
+    expect(read('db://db.example.io:0443/app')).toMatchObject({
+      port: 443,
+      target: 'db.example.io:443',
+    })
+    expect(read('db://[::1]:05433/app')).toMatchObject({ port: 5433, target: '[::1]:5433' })
+  })
+
   it('ends the user name and password at the last @ before the first / ? or #, and divides them at the first colon', () => {
     expect(
       read('db://me@corp.io:p@ss:word@db.example.io/app'),

@@ -365,6 +365,12 @@ function serverCases(dialect: ServerDialect, scheme: string, port: number): Swee
   add('the host', `${scheme}//${credentials}${SECRET}:${port}/app`, 'taken')
   if (dialect.credentials) add('the host', `${scheme}//${SECRET}:${port}/app`, 'taken')
   add('the host', `${scheme}//${credentials}127.0.0.1\\${SECRET}:${port}/app`, 'refused')
+  // A port with a zero before it is the same port, and --target names it as the driver dials it.
+  add(
+    'a port written with a zero before it',
+    `${scheme}//${credentials}${SECRET}:0443/app`,
+    'taken',
+  )
   add('the port', `${scheme}//${credentials}127.0.0.1:${SECRET}/app`, 'refused')
   add('the port', `${scheme}//${credentials}127.0.0.1:1${SECRET}/app`, 'refused')
   add('the port', `${scheme}//${credentials}127.0.0.1:${DIGITS}${SECRET}/app`, 'refused')
