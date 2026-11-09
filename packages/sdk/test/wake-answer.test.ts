@@ -1447,6 +1447,60 @@ describe('a context is made only of the checkpoints that were loaded with the an
     }
   })
 
+  it('refuses a list that has made a context', async () => {
+    const f = await watched('context made once')
+    try {
+      const run = await f.handedATimeout()
+      const loaded = await replayCheckpoints(f.store, Q, run)
+      expect(new ReplayContext(f.store, Q, run, loaded).taskName).toBe('job')
+      expect(() => new ReplayContext(f.store, Q, run, loaded), 'a second context').toThrow(
+        'a pass replays from the checkpoints replayCheckpoints loaded for its run',
+      )
+    } finally {
+      f.raw.close()
+    }
+  })
+
+  // What the refusal does not hold. It knows the list the loader returned for a run, and
+  // nothing of what the list holds or of the store it was loaded from. Both passes here are
+  // taken, and the watch fails each at the call that shows the loss.
+  it('takes a list that was emptied after it was loaded, and a list loaded through another store for the same run, and the watch fails both passes', async () => {
+    const emptied = await watched('context emptied list')
+    try {
+      const run = await emptied.handedATimeout()
+      const loaded = await replayCheckpoints(emptied.store, Q, run)
+      ;(loaded as unknown as unknown[]).length = 0
+      const ctx = new ReplayContext(emptied.store, Q, run, loaded)
+      const waited = await ctx.awaitEvent('go', { timeoutSeconds: 30 }).then(
+        () => 'answered',
+        (error: unknown) => String(error),
+      )
+      // The answer is stored, the context does not hold it, and the await waits a second time.
+      expect(waited).toBe('SuspendSignal: run suspended: await-event')
+      expect(emptied.violations).toEqual([
+        "awaitEvent registered a wait for '$await:go', whose answer a pass had stored",
+      ])
+    } finally {
+      emptied.raw.close()
+    }
+    const f = await watched('context another store')
+    try {
+      const run = await f.handedATimeout()
+      const elsewhere = { getCheckpoints: async () => [], setCheckpoint: async () => {} }
+      const loaded = await replayCheckpoints(elsewhere as never, Q, run)
+      const ctx = new ReplayContext(f.store, Q, run, loaded)
+      // The task is handed the timeout, and the store of the pass holds no answer.
+      expect(await answered(ctx.awaitEvent('go', { timeoutSeconds: 30 }))).toBe('timeout')
+      expect(await f.store.getCheckpoints(Q, run.taskId, run.attempt)).toEqual([])
+      await f.store.complete(Q, run.runId, run.claimToken, '"done"')
+      expect(f.violations).toEqual([
+        "the pass that was handed a wake for '$await:go' called complete before it stored the wake's answer",
+      ])
+    } finally {
+      f.raw.close()
+    }
+  })
+
   // The false negative of the structure. The loader stores the answer of the wake that the
   // run it is given carries. A worker that decoded its claim without the wake loads a list
   // the context takes, with nothing stored. The watch reads the wake off the store's own
