@@ -456,6 +456,114 @@ One invocation executes one claimed run to its next suspension point:
   a database was created with. The SDK reads the list into a map and depends
   on no order. The order is still the port's contract, because a worker in
   another language reads the same list.
+- **The answer a wake carries is stored before the task function runs.** A
+  claim that an emitted event or the timeout of an await made due hands its
+  pass a wake (§3.3), and that pass is the only one that is handed it: the
+  transition that ends the pass takes the wake off the run (`suspendRun`,
+  `reschedule`, `complete`), and an await that parks the run puts its own in
+  its place. A task of several flows can end a pass by any of them. An answer
+  that is stored only when the await that registered the wait is called, and
+  its write lands, can therefore be lost: a sleep started beside the await
+  suspends the run first, or another flow's await parks it. A payload survives
+  that, because the await registers again and reads the event's row. A timeout
+  does not, because no row holds it: the await waited a second time, and it
+  answered an event that was emitted after it had timed out. Measured before
+  the rule, on a task that joins `ctx.sleepFor(100)` and
+  `ctx.awaitEvent('go', { timeoutSeconds: 30 })` under one `Promise.all`, the
+  sleep started first, and whose first pass registered the await: the await
+  was answered by an event emitted at 140 seconds, and with no event it timed
+  out at 160 seconds and not at 30. The same two calls with the sleep awaited
+  first lost the timeout too. With the await started first it timed out at 30.
+
+  Which suspension that first pass takes is a race between two calls of the
+  store, and it is no part of the loss. The pass sends both, and the store
+  takes one. A store in the worker's process answers the await's batch first,
+  which parks the run, and refuses the sleep's `suspendRun`. A store that is a
+  round trip away can take the sleep's first. A first pass that the sleep
+  suspends never registered the await. The await registers when the sleep is
+  over, at 100 seconds, and times out at 130 with no wake lost: that is the
+  rule of two suspensions started together (below), where the first ends the
+  pass and the other counts from the pass that reaches it.
+
+  The rule: the answer a wake carries is durable before the pass that was
+  handed it can suspend, complete, fail or park. The worker meets it in one
+  place and not beside each ending. It loads a pass's checkpoints through
+  `replayCheckpoints`, which stores the answer of a wake the claim carried: an
+  order marker `$order:<n>` with the next number, and then the await's memo
+  under the wake's step, each a lease-fenced checkpoint write. The task
+  function runs after both, so no way a pass ends comes first, and a way added
+  later is covered without being named. The context reads no wake. The await
+  finds its memo, as a replay does, and is handed it in its turn: after every
+  result recorded before it and ahead of everything the pass produces, on this
+  pass and on every later one. A pass that is handed a wake hands nothing over
+  before one turn of the event loop. The await that owns the answer used to
+  store it first, so the flows beside it had a store call's time before its
+  flow went on, and a step one of them was running had ended. Without the
+  turn, after an outage, the awaiting flow's next call can land while that
+  step's body still runs, and the task fails on the refusal of a call made
+  inside a step (the known gap below). The replay-equivalence harness holds
+  the turn with an outage at every store call of two such flows. The memo
+  sits under the step of the await that registered the wait, which no other
+  await has, so one await never answers
+  with another's wake. Two passes store nothing. One is a pass whose
+  checkpoints already hold the step: a run that follows a failed one is handed
+  the same wake again (§3.4, the event-wake disposition). The other is a pass
+  of a task that is rolling back, whose forward phase is frozen (§3.10), and
+  whose runs carry the wake on. The store refuses a step of such a task as it
+  refuses a lost lease, so a rollback pass that tried to store the answer
+  would end there. A write that is refused or that fails ends the
+  pass as any store call of the pass does, before the task function runs, and
+  the run still carries the wake for the pass after it. The cost is one more
+  checkpoint for each wake, the marker, also in a task that makes one call at
+  a time: whether the await will be beside another call is not known before
+  the task function runs, and a memo with no marker would be handed over as
+  soon as its call is made, ahead of results that a pass which ended early had
+  already handed to other flows. A task function that no longer makes the
+  await a wake answers has a recorded number nobody asks for, and its pass
+  waits one beat of the heartbeat before it goes on (below).
+
+  The SDK holds its own worker to the one place. A `ReplayContext` is made
+  only of a `ReplayCheckpoints` list. Only `replayCheckpoints` makes one, for
+  the run it loaded it for, and the constructor throws a `TypeError` for a
+  list that was read any other way or loaded for another run. So a worker
+  built on the context cannot replay from checkpoints that were read without
+  the answer of its wake. The false negative of that structure is a worker
+  that decoded its claim without the wake: the loader stores nothing for it,
+  and the context takes the list. `wake-answer.test.ts` writes that worker,
+  and shows that the watch below fails its pass.
+
+  What holds it. `wake-answer.test.ts` joins the sleep and the await six ways:
+  either call started first, and the two joined by `Promise.all`, awaited in
+  the order started, or awaited last first. Where the first pass asks the
+  store for both suspensions the case fixes which one lands, by holding one
+  call until the other has been answered, so it says the same on every
+  dialect, and it runs on each selected dialect. Each joining runs with no
+  event, with one emitted while the run sleeps and with one emitted after.
+  Where the await registered first it must answer its timeout at 30 seconds,
+  stored by the pass that was handed it. Where the sleep suspended first it
+  must time out at 130, or be answered at 100 by an event emitted before
+  that. The file also runs an await of a child beside the sleep, an await
+  beside a flow that parks the run on another event, and flows that share a
+  step name behind the sleep and behind the await. It runs what does not lose
+  a wake, and says so: a payload, a pass that fails, a pass that completes
+  without its await, a pass that loses its lease, and a pass whose task is
+  cancelled. Every store a test of the SDK builds is watched (`watchingWakes`,
+  in `worker-harness.ts`, and one case reads the test files to hold that):
+  from the activation's answer the watch knows the wake a claim was handed,
+  and it fails the test when that claim makes any other call that carries its
+  token before the wake's answer is stored, or stores another answer, or when
+  a wait is registered again for an answer that is stored. Every call that
+  stores something of a task or ends a pass carries the claim's token, so the
+  watch names the few calls that may come first and no ending. The
+  replay-equivalence harness draws a sleep and an await that times out
+  started together, in both orders and under each of the three joinings, and
+  an await that times out beside a flow that parks the run, which it did not
+  draw before: its timed-out awaits were made one call after another, and no
+  group or flow held one. It does not draw an await of a child that times out
+  beside a sleep, which the written case holds. The watch's false negative is
+  a pass that stores the answer and a later pass that waits again under
+  another step, which the watch cannot tie to the first: `wake-answer.test.ts`
+  writes that pass and shows the watch pass it.
 - Runs the registered task handler with `ctx`: `step(name, fn)` (memoize→execute→
   `set_checkpoint` upsert which also extends the lease), `sleepFor/sleepUntil`
   (throw Suspend CARRYING the sleep marker; the runtime lands marker + park in
@@ -918,7 +1026,9 @@ One invocation executes one claimed run to its next suspension point:
       the key of the result it names. Numbers are taken in the order results
       become ready, and results reach the task in number order. A call that was
       alone stores nothing, so a task that makes one call at a time stores no
-      marker and makes the store calls it made.
+      marker and makes the store calls it made, with one exception: the answer
+      of a wake is stored with a marker before the task function runs (above),
+      whether or not its await turns out to be alone.
     - **The write order.** A marker is stored before the result it names. A
       marker whose result never landed names nothing, is ignored, and its number
       is not used again. A call that began alone and was joined while its result
@@ -934,7 +1044,13 @@ One invocation executes one claimed run to its next suspension point:
       the task does with a result, up to its next durable call, finishes before
       the next result arrives, as it did in a first pass when a store call
       separated them. A sleep made beside another call has its number stored
-      ahead of the park.
+      ahead of the park. So has a sleep made while a result that an earlier
+      pass recorded has yet to reach the task, whether or not that result's
+      call has been made: the flow that is handed it goes on while the pass
+      suspends, and what it stores before the park lands is read by the next
+      pass after the sleep. Without the number, a flow that slept first, beside
+      a flow whose await had timed out, was handed the step row that flow had
+      stored under a name they share.
     - **A wait that cannot end.** A result waits only for calls that the first
       pass made and answered earlier, and a task function that is a function of
       its parameters, its attempt and its results makes them again in that
@@ -989,7 +1105,8 @@ One invocation executes one claimed run to its next suspension point:
       a deploy is needed.
     - **Cost.** A call that overlapped another stores one more checkpoint,
       before its result: two awaits started together store two markers, and a
-      flow that makes three calls beside another stores three.
+      flow that makes three calls beside another stores three. A wake stores
+      one, whatever its await is beside.
     - **What it does not close.** The order fixes which result reaches the task
       first. It does not fix the order of two calls that a timer or other I/O of
       the task's own decides: two flows that each wait on a timer before calling
@@ -1001,7 +1118,10 @@ One invocation executes one claimed run to its next suspension point:
     `sleepFor(7)` sleeps 5 seconds and then 7, not 7. A sleep suspends the whole
     run, the first suspension ends the pass, and the second sleep's seconds
     count from the pass that reaches it. A task that wants the longer of two
-    waits sleeps once, for the longer.
+    waits sleeps once, for the longer. A sleep beside an await is the same:
+    `sleepFor(100)` joined with an await that times out at 30 ends, with no
+    event, at 130 seconds, whichever of the two suspended the first pass
+    (`wake-answer.test.ts` holds both).
   - The members of a group must not depend on one another. A task that awaits,
     in a group, the event the same group emits can park before its emit lands,
     and then nothing wakes it.
@@ -1074,12 +1194,14 @@ One invocation executes one claimed run to its next suspension point:
     that answers at once and on one that answers a turn later. A permanent
     answer is not injected into them: it is held by `permanent-answer.test.ts`,
     three programs that catch one at every store call, whose table is the same
-    on a build without the order. `ORDERED_FLOW_PROGRAMS` has nine, written out with their
+    on a build without the order. `ORDERED_FLOW_PROGRAMS` has 14, written out with their
     answers: flows over a shared step name, over a shared task name (each flow
     awaits the child it spawned, so a flow handed another's child says so),
     flows that catch what their step throws, flows gathered with
-    `Promise.allSettled`, and flows whose own work between a result and the next
-    call takes a different number of promise turns. `drawSharedNameFlows` draws
+    `Promise.allSettled`, flows whose own work between a result and the next
+    call takes a different number of promise turns, and a flow that sleeps
+    beside a flow whose await times out, each then recording under one step
+    name, in both orders. `drawSharedNameFlows` draws
     twelve more, over emitted and external events, sleeps, and a first attempt
     that fails after the flows. Each flow carries values of its own, so a run
     that hands a flow another flow's result fails, and every run must complete
@@ -1981,12 +2103,13 @@ Every code path that makes work runnable **commits first, then pings**:
   run row and wait rows flip to `delivered` for materialize-on-resume (§3.8.3)
   → ping. The parked run carries `wake_step` — the replay key of the await that
   registered the wait — alongside `wake_event`/`event_payload`, so a delivered
-  wake binds to the exact await that requested it. The SDK matches a carried
-  wake by `wake_step` (unique per await), never by the event name (shared across
-  a task's awaits of the same event), so one await can never consume another's
-  wake. `wake_step` travels with the wake through every transition
-  (suspend/reschedule consume or preserve it as a unit; failure and
-  claim-timeout successors carry it forward).
+  wake binds to the exact await that requested it. The SDK stores a carried
+  wake's answer under `wake_step` (unique per await), never by the event name
+  (shared across a task's awaits of the same event), so one await can never
+  answer with another's wake, and it stores it before the task function runs
+  (§3.2). `wake_step` travels with the wake through every transition: a
+  suspension, a chain and a completion clear the wake as a unit, a deferred
+  launch keeps it, and failure and claim-timeout successors carry it forward.
 - Hook/webhook arrivals (HTTP routes) → same.
 - Worker suspending or finishing with any future work created (its own sleep, a
   scheduled retry, remaining backlog) → ping, unconditionally (§3.2).
@@ -3620,7 +3743,10 @@ CONSUMED by the transition that ends the attempt that processed it
 (`complete` and `reschedule`); it is CARRIED to
 failure successors (`fail` retry, sweep claim-timeout — §3.8.2, the attempt
 never processed it); it is PRESERVED by the rolling-deploy deferral (`deferLaunch`, §3.2: a worker
-that cannot dispatch the task consumes nothing).
+that cannot dispatch the task consumes nothing). A store cannot tell whether
+the pass processed the wake, so the worker owes it that: the wake's answer is
+a checkpoint before the task function runs (§3.2), and every transition that
+consumes the wake comes after.
 
 **Structural enforcement (the mechanisms behind the rules).** The contract
 rules above started as review checklist items; each now has a mechanism

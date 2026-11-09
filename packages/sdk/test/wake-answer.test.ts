@@ -990,4 +990,27 @@ describe('a context is made only of the checkpoints that were loaded with the an
       f.raw.close()
     }
   })
+
+  // The false negative of the structure. The loader stores the answer of the wake that the
+  // run it is given carries. A worker that decoded its claim without the wake loads a list
+  // the context takes, with nothing stored. The watch reads the wake off the store's own
+  // answer to the activation, so it fails that pass at its next call.
+  it('takes checkpoints loaded for a run that was decoded without its wake, which stores nothing, and the watch fails that pass', async () => {
+    const f = await watched('context false negative')
+    try {
+      const { wake, ...withoutItsWake } = await f.handedATimeout()
+      expect(wake).toEqual(TIMED_OUT)
+      const { store, calls } = traced(f)
+      const loaded = await replayCheckpoints(store, Q, withoutItsWake)
+      expect(new ReplayContext(store, Q, withoutItsWake, loaded).taskName).toBe('job')
+      expect(calls).toEqual(['getCheckpoints'])
+      const { runId, claimToken } = withoutItsWake
+      await store.suspendRun(Q, runId, claimToken, { inSeconds: 100 }, A_SLEEP)
+      expect(f.violations).toEqual([
+        "the pass that was handed a wake for '$await:go' called suspendRun before it stored the wake's answer",
+      ])
+    } finally {
+      f.raw.close()
+    }
+  })
 })
