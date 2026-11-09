@@ -14721,8 +14721,8 @@ MUTATION_SPECS.extend(
         (
             "order-numbers-are-never-reused",
             "packages/sdk/src/context.ts",
-            "    return new DeliveryOrder(recorded, numbers[numbers.length - 1] ?? 0)\n",
-            "    return new DeliveryOrder(recorded, (numbers[numbers.length - 1] ?? 0) * 0) // MUTATION: numbering starts again from one\n",
+            "    return new DeliveryOrder(recorded, numbers[numbers.length - 1] ?? 0, wakeAnswer)\n",
+            "    return new DeliveryOrder(recorded, (numbers[numbers.length - 1] ?? 0) * 0, wakeAnswer) // MUTATION: numbering starts again from one\n",
             "a pass numbers its results from one again, so a result takes the number of a marker that a dead pass left, and a replay reads two results under one number",
         ),
         (
@@ -14756,7 +14756,7 @@ MUTATION_SPECS.extend(
         (
             "a-result-the-pass-produces-waits-for-the-recorded-ones",
             "packages/sdk/src/context.ts",
-            "      const turn = this.#order.wait(seq)\n      if (turn !== undefined) await turn\n      if (!recorded && this.#overlapped(span)) {\n",
+            "      const turn = this.#order.wait(seq, () => !this.#overlapped(span))\n      if (turn !== undefined) await turn\n      if (!recorded && this.#overlapped(span)) {\n",
             "      if (!recorded && this.#overlapped(span)) {\n",
             "a result that is new to a replay is handed to its flow ahead of results the first pass had already answered, so its flow makes a call that the first pass never made before flows that the first pass had answered",
         ),
@@ -23176,6 +23176,49 @@ VERDICTS["a-pass-that-is-handed-no-wake-owes-its-first-turn-too"] = ExpectedVerd
     "flows that share a step name, one behind a sleep and one behind an await that times out [libsql] the sleep suspends first, the sleeping flow started first, on a store that answers at once, the awaiting flow 0 turns and the sleeping flow 6 turns before its step, and then a sleep: the pass after the sleep hands each flow the step it ran",
     "mutation-verdict:behavior:a-pass-that-is-handed-no-wake-owes-its-first-turn-too",
 )
+MUTATION_SPECS.extend(
+    (
+        (
+            "a-result-made-alone-does-not-wait-for-the-answer-of-the-wake",
+            "packages/sdk/src/context.ts",
+            "    return new DeliveryOrder(recorded, numbers[numbers.length - 1] ?? 0, wakeAnswer)\n",
+            "    return new DeliveryOrder(recorded, numbers[numbers.length - 1] ?? 0) // MUTATION: the order is not told the number of the answer of the wake\n",
+            "a task function that makes one call at a time, and makes a step before the await its wake answered, holds its claim behind the number of the answer until a beat of the heartbeat, half of the lease, on the pass that was handed the wake",
+        ),
+        (
+            "only-the-number-of-the-answer-of-the-wake-is-given-up-without-a-beat",
+            "packages/sdk/src/delivery-order.ts",
+            "      if (seq === this.#wakeAnswer && this.#alone?.() === true) {\n",
+            "      if (this.#alone?.() === true) { // MUTATION: a result that waits alone gives up every number of an earlier pass\n",
+            "a result that is new to a pass that was handed a wake is handed to its flow ahead of results an earlier pass recorded and had handed to other flows, so its flow makes its next call before the flows the earlier pass had answered first",
+        ),
+        (
+            "a-result-made-beside-another-call-waits-for-the-answer-of-the-wake",
+            "packages/sdk/src/context.ts",
+            "      const turn = this.#order.wait(seq, () => !this.#overlapped(span))\n",
+            "      const turn = this.#order.wait(seq, () => true) // MUTATION: a result beside another call gives up the answer of the wake too\n",
+            "a result stored while another flow's call is pending is handed over ahead of the answer of the wake on the pass that was handed it, and its marker puts it after that answer, so the pass after hands the two over the other way round",
+        ),
+    )
+)
+VERDICTS["a-result-made-alone-does-not-wait-for-the-answer-of-the-wake"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "a result a pass produces before it reaches the await its wake answered [libsql] a step that failed and was caught on the first pass, made again on the pass an event wakes: the pass ends with no second of its clock and the await is handed the event",
+    "mutation-verdict:behavior:a-result-made-alone-does-not-wait-for-the-answer-of-the-wake",
+)
+VERDICTS["only-the-number-of-the-answer-of-the-wake-is-given-up-without-a-beat"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/delivery-order.test.ts",
+    "the order results reach the task in (DeliveryOrder) gives up the number of the answer of the wake for a result that waits alone, and no other number of an earlier pass",
+    "mutation-verdict:behavior:only-the-number-of-the-answer-of-the-wake-is-given-up-without-a-beat",
+)
+VERDICTS["a-result-made-beside-another-call-waits-for-the-answer-of-the-wake"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "a result a pass produces before it reaches the await its wake answered [libsql] a step stored while another flow runs a step that fails and then makes the await: the pass an event wakes and the pass after it hand the answer over first",
+    "mutation-verdict:behavior:a-result-made-beside-another-call-waits-for-the-answer-of-the-wake",
+)
 
 MUTATIONS = [
     Mutation(
@@ -24521,6 +24564,12 @@ DYNAMIC_BEHAVIOR_VERDICT_TITLE_REASONS = {
     ),
     "a-pass-that-is-handed-no-wake-owes-its-first-turn-too": (
         "the suite runs once for each selected dialect, and its describe title carries the dialect; the case runs once for each first suspension, order, store and pair of turn counts, and its title carries them"
+    ),
+    "a-result-made-alone-does-not-wait-for-the-answer-of-the-wake": (
+        "the suite runs once for each selected dialect, and its describe title carries the dialect"
+    ),
+    "a-result-made-beside-another-call-waits-for-the-answer-of-the-wake": (
+        "the suite runs once for each selected dialect, and its describe title carries the dialect"
     ),
     "cli-purge-keeps-no-unit-its-run-freed": (
         "the case runs once for each selected dialect, and its title carries the dialect"
@@ -27133,7 +27182,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
                     TREE_CONDITIONS_WITHOUT_A_MUTATION.get(tree_rule_file, {}),
                 )
             )
-        if len(MUTATIONS) != 1540:
+        if len(MUTATIONS) != 1543:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18

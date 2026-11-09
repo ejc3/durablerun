@@ -482,7 +482,9 @@ export class ReplayContext implements TaskContext {
       const seq = highestFirst[at]
       if (seq !== undefined) recorded[recorded.length] = seq
     }
-    return new DeliveryOrder(recorded, numbers[numbers.length - 1] ?? 0)
+    const wake = this.#run.wake
+    const wakeAnswer = wake === undefined ? undefined : taskMapGet(this.#orderNumbers, wake.step)
+    return new DeliveryOrder(recorded, numbers[numbers.length - 1] ?? 0, wakeAnswer)
   }
 
   /**
@@ -546,7 +548,10 @@ export class ReplayContext implements TaskContext {
    * marker without a result names nothing, and a result without a marker would be handed
    * over first in a replay. A call that began alone and was joined while it stored is
    * recorded after it stored, and still before it is handed over, so what a replay has of
-   * it is what the task saw of it.
+   * it is what the task saw of it. A call that was beside no other does not wait for the
+   * number of the answer of the wake this pass was handed, when no call has asked for that
+   * answer: a task function that makes a step before the await the wake answered does not
+   * hold its claim for the answer's number (`DeliveryOrder.wait`).
    */
   async #commitOrdered(span: CallSpan, key: string, label: string, raw: unknown): Promise<unknown> {
     const seq = this.#order.assign()
@@ -557,7 +562,7 @@ export class ReplayContext implements TaskContext {
         recorded = true
       }
       const value = await this.commitCheckpoint(key, label, raw)
-      const turn = this.#order.wait(seq)
+      const turn = this.#order.wait(seq, () => !this.#overlapped(span))
       if (turn !== undefined) await turn
       if (!recorded && this.#overlapped(span)) {
         await this.#recordOrder(seq, key)

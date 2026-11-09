@@ -99,6 +99,8 @@ interface DriveOptions {
   readonly overANetwork?: boolean
   /** The suspension of a pass waits this many turns of the event loop before it reaches the store. */
   readonly parkTurns?: number
+  /** Runs as a pass of `main` starts, with what answers when the store has answered every call the pass has made. */
+  readonly asAPassStarts?: (settled: () => Promise<void>) => void
 }
 
 /** A promise and the function that settles it. */
@@ -242,6 +244,7 @@ async function drive(f: Fixture, main: TaskHandler, options: DriveOptions = {}):
       const { store, idle, quiet } = storeOfAPass(f, options, pass === 0, async () => {
         await options.duringPass?.(pass, run)
       })
+      options.asAPassStarts?.(idle)
       const running = runClaimedRun({ store, clock: f.clock, registry: reg }, invocationOf(run))
       const heldSeconds = await secondsHeld(f, running, quiet)
       const outcome = await running
@@ -825,6 +828,21 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
    * hold its claim for it.
    */
   describe(`a result a pass produces before it reaches the await its wake answered [${dialect}]`, () => {
+    /** Promise turns a flow takes before its first call. */
+    const turns = async (count: number) => {
+      for (let turn = 0; turn < count; turn++) await Promise.resolve()
+    }
+    /** A turn of the event loop, after every promise callback that is queued now. */
+    const macrotask = () => new Promise<void>((resolve) => setImmediate(resolve))
+    /** The passes of a run, and the seconds each held its claim for the clock. */
+    const held = (run: Driven) =>
+      run.passes.map(({ atSeconds, wake, outcome, heldSeconds }) => ({
+        atSeconds,
+        wake: wake?.step,
+        outcome,
+        heldSeconds,
+      }))
+
     it('a step that failed and was caught on the first pass, made again on the pass an event wakes: the pass ends with no second of its clock and the await is handed the event', async () => {
       const f = await open(makeFixture, 'wake-answer a step that failed before the await')
       let down = true
@@ -857,13 +875,8 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
         )
         expect
           .soft(
-            run.passes.map(({ atSeconds, wake, outcome, heldSeconds }) => ({
-              atSeconds,
-              wake: wake?.step,
-              outcome,
-              heldSeconds,
-            })),
-            'the passes, and the seconds each held its claim for the clock',
+            held(run),
+            'mutation-verdict:behavior:a-result-made-alone-does-not-wait-for-the-answer-of-the-wake',
           )
           .toEqual([
             { atSeconds: 0, wake: undefined, outcome: 'suspended', heldSeconds: 0 },
@@ -890,15 +903,7 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
           { spawn: { maxAttempts: 3, retryStrategy: { kind: 'fixed', baseSeconds: 10 } } },
         )
         expect
-          .soft(
-            run.passes.map(({ atSeconds, wake, outcome, heldSeconds }) => ({
-              atSeconds,
-              wake: wake?.step,
-              outcome,
-              heldSeconds,
-            })),
-            'the passes, and the seconds each held its claim for the clock',
-          )
+          .soft(held(run), 'the passes, and the seconds each held its claim for the clock')
           .toEqual([
             { atSeconds: 0, wake: undefined, outcome: 'suspended', heldSeconds: 0 },
             { atSeconds: 30, wake: '$await:go', outcome: 'retry-scheduled', heldSeconds: 0 },
@@ -906,6 +911,190 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
           ])
         expect.soft(run.result, 'what the task completed with').toBe('timeout')
         expect.soft(run.endedAtSeconds, 'when the task ended').toBe(40)
+      } finally {
+        await f.close()
+      }
+    })
+
+    /**
+     * Why the rule asks that the call was beside no other. The noting flow's step is new on
+     * the pass the event wakes. While it is being stored, the other flow starts a step that
+     * fails once the store has answered the first flow, and then makes the await. A call that is pending may
+     * lead to the await, so the stored result waits for it, and its marker says it came
+     * after the answer: the pass after the sleep hands the two over in the same order. Given
+     * up for that result, the answer's number would let the pass of the wake hand the step
+     * over first, where the pass after it hands the answer over first.
+     */
+    it('a step stored while another flow runs a step that fails and then makes the await: the pass an event wakes and the pass after it hand the answer over first', async () => {
+      const f = await open(makeFixture, 'wake-answer a step beside a call that leads to the await')
+      let down = true
+      const handed: string[][] = []
+      let settled = async () => {}
+      try {
+        const run = await drive(
+          f,
+          async (ctx) => {
+            const order: string[] = []
+            handed.push(order)
+            const noting = (async () => {
+              try {
+                await ctx.step('notify', async () => {
+                  if (down) throw new Error('down')
+                  return 'sent'
+                })
+                order.push('notify')
+              } catch {
+                // The note is best effort.
+              }
+            })()
+            const awaiting = (async () => {
+              await macrotask()
+              try {
+                await ctx.step('ask', async () => {
+                  // The question is open until the store has answered what the note's flow asks of it.
+                  for (let round = 0; round < 3; round++) {
+                    await macrotask()
+                    await settled()
+                  }
+                  await macrotask()
+                  throw new Error('no answer')
+                })
+              } catch {
+                // The question is best effort too.
+              }
+              await ctx.awaitEvent('go')
+              order.push('go')
+            })()
+            await Promise.all([noting, awaiting])
+            await ctx.sleepFor(10)
+          },
+          {
+            overANetwork: true,
+            asAPassStarts: (idle) => {
+              settled = idle
+            },
+            actions: [
+              {
+                atSeconds: 20,
+                act: () => {
+                  down = false
+                  return f.store.emitEvent(Q, 'go', '{"sent":1}')
+                },
+              },
+            ],
+          },
+        )
+        expect
+          .soft(
+            handed,
+            'mutation-verdict:behavior:a-result-made-beside-another-call-waits-for-the-answer-of-the-wake',
+          )
+          .toEqual([[], ['go', 'notify'], ['go', 'notify']])
+        expect
+          .soft(held(run), 'the passes, and the seconds each held its claim for the clock')
+          .toEqual([
+            { atSeconds: 0, wake: undefined, outcome: 'suspended', heldSeconds: 0 },
+            { atSeconds: 20, wake: '$await:go', outcome: 'suspended', heldSeconds: 0 },
+            { atSeconds: 30, wake: undefined, outcome: 'completed', heldSeconds: 0 },
+          ])
+        expect.soft(run.endedAtSeconds, 'when the task ended').toBe(30)
+      } finally {
+        await f.close()
+      }
+    })
+
+    /**
+     * What the rule does not reach, pinned as the engine has it today (DESIGN.md §3.2, the
+     * cost of the answer's number). The two steps are new on the pass the event wakes, and
+     * each is stored beside the other, so neither is alone and both wait behind the answer's
+     * number for a beat: half of the lease of 60 seconds. Their markers put them after the
+     * answer, and the task function makes them before the await, so the pass after the sleep
+     * waits a beat for them again.
+     */
+    it('known gap: two steps that failed on the first pass, stored beside each other on the pass an event wakes, and then the await: that pass and the pass after it each hold the claim for 30 seconds', async () => {
+      const f = await open(makeFixture, 'wake-answer two steps that failed before the await')
+      let down = true
+      try {
+        const run = await drive(
+          f,
+          async (ctx) => {
+            const note = async (name: string, turnsBefore: number) => {
+              await turns(turnsBefore)
+              try {
+                return await ctx.step(`notify-${name}`, async () => {
+                  if (down) throw new Error('down')
+                  return name
+                })
+              } catch {
+                return 'skipped'
+              }
+            }
+            const notes = await Promise.all([note('a', 0), note('b', 4)])
+            const event = await ctx.awaitEvent('go')
+            await ctx.sleepFor(10)
+            return [notes, event]
+          },
+          {
+            actions: [
+              {
+                atSeconds: 20,
+                act: () => {
+                  down = false
+                  return f.store.emitEvent(Q, 'go', '{"sent":1}')
+                },
+              },
+            ],
+          },
+        )
+        expect
+          .soft(held(run), 'the passes, and the seconds each held its claim for the clock')
+          .toEqual([
+            { atSeconds: 0, wake: undefined, outcome: 'suspended', heldSeconds: 0 },
+            { atSeconds: 20, wake: '$await:go', outcome: 'suspended', heldSeconds: 30 },
+            { atSeconds: 60, wake: undefined, outcome: 'completed', heldSeconds: 30 },
+          ])
+        expect.soft(run.result, 'what the task completed with').toEqual([['a', 'b'], '{"sent":1}'])
+        expect.soft(run.endedAtSeconds, 'when the task ended').toBe(90)
+      } finally {
+        await f.close()
+      }
+    })
+
+    /**
+     * What the rule does not reach, pinned as the engine has it today (DESIGN.md §3.2, the
+     * cost of the answer's number). The rule knows the answer's number on the pass that was
+     * handed the wake. Here the first attempt is handed the event, sleeps, and fails after
+     * the sleep, so the second attempt is handed no wake. Its step is new, the answer's
+     * number is recorded ahead of it and reads as any other number of an earlier pass, and
+     * the result waits behind it for a beat: half of the lease of 60 seconds.
+     */
+    it('known gap: a step named after the attempt, an await an event answers, a sleep, and one failure after the sleep: the second attempt is handed no wake and holds its claim for 30 seconds', async () => {
+      const f = await open(makeFixture, 'wake-answer a step named after the attempt and a sleep')
+      try {
+        const run = await drive(
+          f,
+          async (ctx) => {
+            await ctx.step(`try-${ctx.attempt}`, () => ctx.attempt)
+            const event = await ctx.awaitEvent('go')
+            await ctx.sleepFor(10)
+            if (ctx.attempt === 1) throw new Error('once')
+            return event
+          },
+          {
+            spawn: { maxAttempts: 3, retryStrategy: { kind: 'fixed', baseSeconds: 10 } },
+            actions: [{ atSeconds: 20, act: () => f.store.emitEvent(Q, 'go', '{"sent":1}') }],
+          },
+        )
+        expect
+          .soft(held(run), 'the passes, and the seconds each held its claim for the clock')
+          .toEqual([
+            { atSeconds: 0, wake: undefined, outcome: 'suspended', heldSeconds: 0 },
+            { atSeconds: 20, wake: '$await:go', outcome: 'suspended', heldSeconds: 0 },
+            { atSeconds: 30, wake: undefined, outcome: 'retry-scheduled', heldSeconds: 0 },
+            { atSeconds: 40, wake: undefined, outcome: 'completed', heldSeconds: 30 },
+          ])
+        expect.soft(run.result, 'what the task completed with').toBe('{"sent":1}')
+        expect.soft(run.endedAtSeconds, 'when the task ended').toBe(70)
       } finally {
         await f.close()
       }

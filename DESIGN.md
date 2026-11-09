@@ -530,9 +530,27 @@ One invocation executes one claimed run to its next suspension point:
   a time: whether the await will be beside another call is not known before
   the task function runs, and a memo with no marker would be handed over as
   soon as its call is made, ahead of results that a pass which ended early had
-  already handed to other flows. A task function that no longer makes the
-  await a wake answers has a recorded number nobody asks for, and its pass
-  waits one beat of the heartbeat before it goes on (below).
+  already handed to other flows. A task function may make another call before
+  it reaches the await the wake answers: a step that failed on the pass before
+  and is made again, or a step named after the attempt. A result the pass
+  produces waits behind every recorded number, and the answer's number is one
+  of them. When that call was beside no other call of the pass, the answer's
+  number is given up for it and the pass does not wait: no call is pending
+  that the result could be ordered against, the result stores no marker, and a
+  later pass hands it over at its call, ahead of the await, as this pass did.
+  So a task that makes one call at a time does not wait on the pass that is
+  handed the wake. Two programs still wait one beat of the heartbeat, half of
+  the lease, where they did not before the answer had a number, and
+  `wake-answer.test.ts` pins both as known gaps. The first makes two or more
+  such calls beside each other. Each is recorded after the answer, so the pass
+  of the wake waits a beat, and every later pass that makes them before the
+  await waits a beat again. The second makes a new call ahead of the await on
+  a pass that is handed no wake, such as a later attempt. That pass cannot
+  tell the answer's number from any other number of an earlier pass, and it
+  waits a beat once for each such call. A task function that no longer makes
+  the await a wake answers has a recorded number nobody asks for, and a pass
+  waits one beat for it before it hands over a recorded result with a higher
+  number (below).
 
   The SDK holds its own worker to the one place. A `ReplayContext` is made
   only of a `ReplayCheckpoints` list. Only `replayCheckpoints` makes one, for
@@ -1053,7 +1071,10 @@ One invocation executes one claimed run to its next suspension point:
     - **The replay.** A result with a number waits until every lower recorded
       number has reached the task. A result the pass produces takes the next
       number and waits behind every recorded one, which puts new work after what
-      the first pass had answered. After a result that was recorded, the next
+      the first pass had answered. One recorded number is given up for it
+      without a wait: the number of the answer of the wake the pass was handed,
+      for a result whose call was beside no other (below). After a result that
+      was recorded, the next
       waits for a turn of the event loop (the clock's `yieldTurn`), so that what
       the task does with a result, up to its next durable call, finishes before
       the next result arrives, as it did in a first pass when a store call
@@ -1094,6 +1115,19 @@ One invocation executes one claimed run to its next suspension point:
       when the later of the two was started first, because a result handed over
       after that wait began read as a sign of life. A beat that itself saw a
       result handed over since the beat before is not stuck either.
+      One number is given up without a beat. The answer of the wake a pass was
+      handed is stored before the task function runs (above), so its number is
+      recorded before any call has asked for it. A result that pass produces,
+      whose call has been beside no other call from the moment it was made,
+      gives that number up when the number is at the head and no call waits
+      for it. That is judged when the result comes to wait, or at the end of
+      the turn the order owes then, and it counts no turns. The await, when the
+      task makes it later, is handed its answer at its call. A result whose
+      call was beside another still waits for a beat. A call that is pending
+      may lead to the await, and the result's marker says it came after the
+      answer, so a pass that handed it over first would have one order where
+      the pass after it has the other. No other number of an earlier pass is
+      given up this way, and a pass that was handed no wake gives up none.
       Giving up hands nothing over, so it is no sign of life, and the bound
       is one beat whatever the number of calls skipped: at most 30 seconds at a
       lease of 60. That pass goes on in the order its calls arrive, which is the

@@ -100,6 +100,45 @@ describe('the order results reach the task in (DeliveryOrder)', () => {
     expect(woke, 'a beat that sees none finds the pass stuck, and 2 is given up').toBe(true)
   })
 
+  it('gives up the number of the answer of the wake for a result that waits alone, and no other number of an earlier pass', async () => {
+    // The pass was handed a wake whose answer is number 2. Nobody has asked for 1 or for 2.
+    const order = new DeliveryOrder([1, 2], 2, 2)
+    const live = order.assign()
+    let woke = false
+    void order
+      .wait(live, () => true)
+      ?.then(() => {
+        woke = true
+      })
+    await macrotask()
+    expect(
+      woke,
+      'mutation-verdict:behavior:only-the-number-of-the-answer-of-the-wake-is-given-up-without-a-beat',
+    ).toBe(false)
+    // The call for 1 comes and is handed over, and the answer's number is at the head.
+    order.release(1, false)
+    await macrotask()
+    expect(woke, 'the answer is given up once it is at the head').toBe(true)
+  })
+
+  it('keeps a result whose call was beside another waiting behind the answer of the wake, and a result of a pass that was handed no wake', async () => {
+    const beside = new DeliveryOrder([1], 1, 1)
+    let woke = false
+    void beside
+      .wait(beside.assign(), () => false)
+      ?.then(() => {
+        woke = true
+      })
+    const noWake = new DeliveryOrder([1], 1)
+    void noWake
+      .wait(noWake.assign(), () => true)
+      ?.then(() => {
+        woke = true
+      })
+    await macrotask()
+    expect(woke).toBe(false)
+  })
+
   it('never gives up on a number that has a call waiting, or when no call waits', async () => {
     const idle = new DeliveryOrder([1, 2], 2)
     idle.beat()

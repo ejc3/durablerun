@@ -385,24 +385,29 @@ jobs:
                   raise SystemExit(f'{name}: the bridge may change only file, find, replacement, and description.')
               return repaired[:start] + candidate[new_start:new_end] + repaired[end:]
           if digest == '3b33b17acde617303a2e5bdd881fcb821243d9ad3cbad8411f252fb8dbdc2c3f':
-              # The answer of a wake, stored before the task function runs, registers twelve
+              # The answer of a wake, stored before the task function runs, registers fifteen
               # mutations: four of the loader that stores it, two of the context that takes only
               # what the loader loaded, one of the number a sleep takes while a recorded result is
-              # unhanded, two of the turn every pass waits before its first numbered result, and
+              # unhanded, two of the turn every pass waits before its first numbered result, three
+              # of the number of the answer given up for a result made beside no other call, and
               # three of the watch on the stores the SDK's tests build. Each has its own verdict
               # marker, and each marker is newer than the base registry, so each is exempted there.
-              # Four base entries are re-aimed, because this tree rewrote the lines they find: the
+              # Six base entries are re-aimed, because this tree rewrote the lines they find: the
               # pass's read of its checkpoints, which is now the loader's, the line a rollback
-              # pass's await stops at, the number a sleep takes beside another call, and the line
-              # that says from where a beat judges a waiting call.
+              # pass's await stops at, the number a sleep takes beside another call, the line
+              # that says from where a beat judges a waiting call, the line a result of the
+              # pass waits for its turn at, and the line that makes the order of a pass.
               repaired = exempt(previous, candidate, (
                   "mutation-verdict:behavior:a-context-is-made-of-the-checkpoints-loaded-for-its-run",
                   "mutation-verdict:behavior:a-context-is-made-only-of-loaded-checkpoints",
                   "mutation-verdict:behavior:a-pass-hands-no-numbered-result-over-before-a-turn",
                   "mutation-verdict:behavior:a-pass-that-is-handed-no-wake-owes-its-first-turn-too",
+                  "mutation-verdict:behavior:a-result-made-alone-does-not-wait-for-the-answer-of-the-wake",
+                  "mutation-verdict:behavior:a-result-made-beside-another-call-waits-for-the-answer-of-the-wake",
                   "mutation-verdict:behavior:a-rollback-pass-stores-nothing-for-its-wake",
                   "mutation-verdict:behavior:a-sleep-takes-a-number-while-a-recorded-result-is-unhanded",
                   "mutation-verdict:behavior:a-wake-whose-answer-is-stored-is-left-alone",
+                  "mutation-verdict:behavior:only-the-number-of-the-answer-of-the-wake-is-given-up-without-a-beat",
                   "mutation-verdict:behavior:the-answer-of-a-wake-is-stored-as-a-recorded-result",
                   "mutation-verdict:behavior:the-answer-of-a-wake-is-stored-before-the-task-function-runs",
                   "mutation-verdict:behavior:the-watch-fails-a-pass-that-ends-before-its-wake-is-answered",
@@ -410,8 +415,10 @@ jobs:
                   "mutation-verdict:behavior:the-watch-fails-a-wait-registered-again-for-a-stored-answer",
               ))
               for name in (
+                  "a-result-the-pass-produces-waits-for-the-recorded-ones",
                   "a-wait-is-judged-by-the-results-handed-over-since-it-began",
                   "order-marker-is-stored-for-a-sleep-pending-beside-a-call",
+                  "order-numbers-are-never-reused",
                   "saga-sdk-await-is-frozen",
                   "sdk-malformed-checkpoint-stops-pump",
               ):
