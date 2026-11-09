@@ -89,6 +89,27 @@ async function ask(db: CliDb, taskId: string) {
   return { answer, reads }
 }
 
+/** Claims the run of a task as `worker`, and parks that run on an await of `awaited`. */
+async function claimedAndParked(
+  db: CliDb,
+  worker: string,
+  taskId: string,
+  stepName: string,
+  awaited: string,
+  timeoutSeconds: number | null,
+) {
+  const run = await claimActivated(db, worker, taskId)
+  await db.store.awaitTaskDone(
+    QUEUE,
+    taskId,
+    run.runId,
+    run.claimToken,
+    stepName,
+    awaited,
+    timeoutSeconds,
+  )
+}
+
 /** Everything `explain` can be given to fill a suggestion from: a queue, a store's target and a deployment. */
 const EVERYTHING_GIVEN: Given = {
   queue: QUEUE,
@@ -796,16 +817,7 @@ describe('explain on libSQL', () => {
     const alone = await openCliDb('libsql', 'explain-ring-of-one')
     try {
       const task = await alone.store.spawn(QUEUE, 'job', '{}')
-      const run = await claimActivated(alone, 'w-self', task.taskId)
-      await alone.store.awaitTaskDone(
-        QUEUE,
-        task.taskId,
-        run.runId,
-        run.claimToken,
-        'await-self',
-        task.taskId,
-        null,
-      )
+      await claimedAndParked(alone, 'w-self', task.taskId, 'await-self', task.taskId, null)
       expect(
         await reads(alone, task.taskId),
         'mutation-verdict:behavior:cli-explain-reads-a-ring-of-awaits-once',
@@ -821,16 +833,7 @@ describe('explain on libSQL', () => {
     const pair = await openCliDb('libsql', 'explain-ring-of-two')
     try {
       const [first, second] = await chainOfAwaits(pair, 2)
-      const run = await claimActivated(pair, 'w-second', second ?? '')
-      await pair.store.awaitTaskDone(
-        QUEUE,
-        second ?? '',
-        run.runId,
-        run.claimToken,
-        'await-first',
-        first ?? '',
-        null,
-      )
+      await claimedAndParked(pair, 'w-second', second ?? '', 'await-first', first ?? '', null)
       expect(await reads(pair, first ?? '')).toEqual({
         cause: 'awaiting-a-child',
         verdict: 'stuck',
@@ -851,16 +854,7 @@ describe('explain on libSQL', () => {
       options: SpawnOptions,
     ) => {
       const task = await db.store.spawn(QUEUE, 'job', '{}', options)
-      const run = await claimActivated(db, 'w-self', task.taskId)
-      await db.store.awaitTaskDone(
-        QUEUE,
-        task.taskId,
-        run.runId,
-        run.claimToken,
-        'await-self',
-        task.taskId,
-        timeoutSeconds,
-      )
+      await claimedAndParked(db, 'w-self', task.taskId, 'await-self', task.taskId, timeoutSeconds)
       return task.taskId
     }
     const read = async (db: CliDb, taskId: string) => {
@@ -926,16 +920,7 @@ describe('explain on libSQL', () => {
         delaySeconds: 30,
       })
       await retried.admin.setFakeNowEpochMs(NOW_MS + HUNG_RUN_MS)
-      const second = await claimActivated(retried, 'w-second', task.taskId)
-      await retried.store.awaitTaskDone(
-        QUEUE,
-        task.taskId,
-        second.runId,
-        second.claimToken,
-        'await-self',
-        task.taskId,
-        null,
-      )
+      await claimedAndParked(retried, 'w-second', task.taskId, 'await-self', task.taskId, null)
       expect(
         await read(retried, task.taskId),
         'mutation-verdict:behavior:cli-explain-an-ended-run-is-no-clock-of-a-ring',
@@ -955,16 +940,7 @@ describe('explain on libSQL', () => {
     const pair = await openCliDb('libsql', 'explain-ring-one-clock')
     try {
       const [first, second] = await chainOfAwaits(pair, 2)
-      const run = await claimActivated(pair, 'w-second', second ?? '')
-      await pair.store.awaitTaskDone(
-        QUEUE,
-        second ?? '',
-        run.runId,
-        run.claimToken,
-        'await-first',
-        first ?? '',
-        60,
-      )
+      await claimedAndParked(pair, 'w-second', second ?? '', 'await-first', first ?? '', 60)
       expect({
         first: await read(pair, first ?? ''),
         second: await read(pair, second ?? ''),
@@ -1001,16 +977,7 @@ describe('explain on libSQL', () => {
         member.taskId,
         timeoutSeconds,
       )
-      const memberRun = await claimActivated(db, 'w-member', member.taskId)
-      await db.store.awaitTaskDone(
-        QUEUE,
-        member.taskId,
-        memberRun.runId,
-        memberRun.claimToken,
-        'await-self',
-        member.taskId,
-        null,
-      )
+      await claimedAndParked(db, 'w-member', member.taskId, 'await-self', member.taskId, null)
       return { outer: outer.taskId, member: member.taskId }
     }
     /** What the engine moves at an instant: what the sweep cancels and what a claim takes. */

@@ -797,7 +797,7 @@ describe('enqueue on libSQL', () => {
           readingFactsAs(() => Promise.reject(error)),
           testIdSource(`unread-${runs++}`),
         )
-        const answer = JSON.parse(run.stdout === '' ? run.stderr : run.stdout) as JsonAnswer
+        const answer = printedJson(run)
         const stored = await drive(db, ['result', first.taskId, '--queue', QUEUE])
         return [
           run.exit,
@@ -971,24 +971,22 @@ function beginsAfterTheRead(fail: () => Promise<void>) {
 
 /**
  * The store as a command opens it, but for the read of a task's facts, which answers what
- * the test says: a rejection, or no task.
+ * the test says: a rejection, or no task. The first `ownReads` of those reads are the
+ * store's own, and each later one is the test's.
  */
-function readingFactsAs(read: () => Promise<null>): StoreOpener {
-  return async (url, token, ids, options) => {
-    const opened = await openStore(url, token, ids, options)
-    return { ...opened, operator: { ...opened.operator, taskFacts: read } }
-  }
-}
-
-/** A store whose first read of a task's facts is the store's own, and each later one is this. */
-function readingFactsAgainAs(read: () => Promise<null>): StoreOpener {
+function readingFactsAs(read: () => Promise<null>, ownReads = 0): StoreOpener {
   return async (url, token, ids, options) => {
     const opened = await openStore(url, token, ids, options)
     let reads = 0
     const taskFacts: typeof opened.operator.taskFacts = (queue, taskId) =>
-      reads++ === 0 ? opened.operator.taskFacts(queue, taskId) : read()
+      reads++ < ownReads ? opened.operator.taskFacts(queue, taskId) : read()
     return { ...opened, operator: { ...opened.operator, taskFacts } }
   }
+}
+
+/** The JSON a run printed: on stdout, or on stderr when stdout holds nothing. */
+function printedJson(run: { readonly stdout: string; readonly stderr: string }): JsonAnswer {
+  return JSON.parse(run.stdout === '' ? run.stderr : run.stdout) as JsonAnswer
 }
 
 describe('cancel on libSQL', () => {
@@ -1175,10 +1173,10 @@ describe('cancel on libSQL', () => {
         const run = await runCli(
           ['cancel', id, '--yes', ...writeFlags(db), '--json'],
           db.env,
-          readingFactsAgainAs(read),
+          readingFactsAs(read, 1),
           testIdSource(`cancel-unread-${runs++}`),
         )
-        const answer = JSON.parse(run.stdout === '' ? run.stderr : run.stdout) as JsonAnswer
+        const answer = printedJson(run)
         const stored = await drive(db, ['result', id, '--queue', QUEUE])
         return [
           run.exit,
@@ -1262,7 +1260,7 @@ describe('cancel on libSQL', () => {
       const unread = await runCli(
         ['cancel', rolling.taskId, '--yes', '--halt-rollback', ...writeFlags(db), '--json'],
         db.env,
-        readingFactsAgainAs(outage),
+        readingFactsAs(outage, 1),
         testIdSource('cancel-unread-halted'),
       )
       const said = JSON.parse(unread.stdout) as JsonAnswer

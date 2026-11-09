@@ -1487,13 +1487,11 @@ const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
           .map((batch) => batch.label),
       ),
     ]
-    let found: string | null
-    let threw: { readonly error: unknown } | null = null
+    let outcome: { readonly found: string | null } | { readonly error: unknown }
     try {
-      found = await check()
+      outcome = { found: await check() }
     } catch (error) {
-      found = null
-      threw = { error }
+      outcome = { error }
     }
     // A floor: every step sends at least the batch of its own call. A step that ran and
     // left nothing in the record ran over a store that keeps none, and a report read from
@@ -1504,14 +1502,15 @@ const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
       reports.push({ ...named, result: 'failed' })
       return
     }
-    if (threw === null) {
+    if ('found' in outcome) {
+      const { found } = outcome
       if (found === null) reports.push({ ...named, result: 'ok' })
       else {
         ended.answeredOtherwise = [...port.labels, ...answeredUnder()]
         reports.push({ ...named, result: 'unexpected', found })
       }
     } else {
-      const { error } = threw
+      const { error } = outcome
       const failed = failure(error, reveal)
       // The last batch this step sent, which need not be its own call's.
       const last = store.sent().slice(sentBefore).at(-1)

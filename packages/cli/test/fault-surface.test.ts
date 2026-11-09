@@ -530,13 +530,13 @@ describe('the CLI fault surface', () => {
         for (const verb of STORE_VERBS) {
           const spec = COMMANDS[verb]
           const sent = new Set<string>()
-          // A label a run sent after another, as `first then label`.
-          const sentAfter = new Set<string>()
+          // A label a run sent after another, as the pair of the two.
+          const sentAfter: (readonly [string, string])[] = []
           for (const scenario of SCENARIOS[verb]) {
             const labels = await cleanLabels(dialect, verb, scenario)
             for (const [sending, label] of labels.entries()) {
               sent.add(label)
-              for (const first of labels.slice(0, sending)) sentAfter.add(`${first} then ${label}`)
+              for (const first of labels.slice(0, sending)) sentAfter.push([first, label])
             }
           }
           const declared = [
@@ -552,10 +552,9 @@ describe('the CLI fault surface', () => {
           for (const [first, byLabel] of Object.entries(spec.faultsAfter ?? {})) {
             for (const declaredAfter of Object.keys(byLabel)) {
               const label = `${first} then ${declaredAfter}`
-              const met = [...sentAfter].some((pair) => {
-                const [one = '', other = ''] = pair.split(' then ')
-                return meets(spec, first, one) && meets(spec, declaredAfter, other)
-              })
+              const met = sentAfter.some(
+                ([one, other]) => meets(spec, first, one) && meets(spec, declaredAfter, other),
+              )
               expect({ verb, label, sent: met }).toEqual({ verb, label, sent: true })
             }
           }

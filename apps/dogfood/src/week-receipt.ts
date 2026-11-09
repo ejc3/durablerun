@@ -368,7 +368,6 @@ function readWeek(receipt: Json): { read: WeekRead } | { malformed: string[] } {
     return fallback
   }
   const queue = isText(receipt.queue) ? receipt.queue : missing('queue is not a name', '')
-  /** A list read item by item: each item that does not read is named, and left out. */
   /** A list read item by item. `isNot` says what an item that cannot be read is not, in words. */
   const listOf = <T>(
     name: string,

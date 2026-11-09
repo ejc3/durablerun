@@ -246,6 +246,16 @@ const READ_FAULTS = {
  */
 const DRIVE_FAULTS = READ_FAULTS
 
+/**
+ * The faults at the read of a task that follows a write the store has answered. An outage
+ * at that read fails nothing: the command answers what the write did, and says the task
+ * was not read.
+ */
+const READ_BACK_FAULTS: FaultsByLabel = {
+  'task-facts': { 'crash-before': 'done', 'crash-after': 'done' },
+  'fake-clock': { 'crash-before': 'done', 'crash-after': 'done' },
+}
+
 const STORE_EXITS = ['done', 'usage', 'schema', 'unavailable', 'permanent'] as const
 
 /** The exits of a write to a queue. A port refuses a name it cannot take. */
@@ -503,10 +513,7 @@ export const COMMANDS: Readonly<Record<Verb, CommandSpec>> = Object.freeze({
     faults: DRIVE_FAULTS,
     // That read follows a spawn the store has answered, so an outage at it fails nothing:
     // the command answers the task the key found, and says its stored name was not read.
-    faultsAt: {
-      'task-facts': { 'crash-before': 'done', 'crash-after': 'done' },
-      'fake-clock': { 'crash-before': 'done', 'crash-after': 'done' },
-    },
+    faultsAt: READ_BACK_FAULTS,
   },
   emit: {
     verb: 'emit',
@@ -553,12 +560,7 @@ export const COMMANDS: Readonly<Record<Verb, CommandSpec>> = Object.freeze({
     // An outage at the read after a cancellation the store has answered fails nothing: the
     // command answers `cancelled`, and says the task was not read. The read before it is a
     // read.
-    faultsAfter: {
-      'cancel-task': {
-        'task-facts': { 'crash-before': 'done', 'crash-after': 'done' },
-        'fake-clock': { 'crash-before': 'done', 'crash-after': 'done' },
-      },
-    },
+    faultsAfter: { 'cancel-task': READ_BACK_FAULTS },
   },
   retry: {
     verb: 'retry',

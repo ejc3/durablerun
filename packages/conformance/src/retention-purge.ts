@@ -886,13 +886,12 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
             CONTEST_POLICY,
             passed as PurgeCandidatesOptions,
           )
-          answered[what] = await kindOf(call)
-          optionWords.add(
-            await call.then(
-              () => 'taken',
-              (error: unknown) => String(error),
-            ),
+          const [kind, words] = await call.then(
+            () => ['taken', 'taken'] as const,
+            (error: unknown) => [refusalKind(error), String(error)] as const,
           )
+          answered[what] = kind
+          optionWords.add(words)
         }
         const expected = Object.fromEntries([
           ...Object.keys(limits).map((what) => [what, 'a number out of range']),

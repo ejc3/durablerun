@@ -553,24 +553,25 @@ describe('what selftest says of a database whose answer cannot be read', () => {
           // two labels read them together.
           // A step that ends on an error with no batch failed was answered what raised it:
           // it names the labels it was answered under, and the bent one is not ok.
-          const stopped = (report(run.stdout).steps ?? []).find((step) => step.result === 'failed')
+          const answer = report(run.stdout)
+          const steps = answer.steps ?? []
+          const stopped = steps.find((step) => step.result === 'failed')
           if (label === 'task-id-by-key') {
-            byKey[how] = (report(run.stdout).steps ?? []).find(
+            byKey[how] = steps.find(
               (step) => step.result !== 'ok' && step.result !== 'not-run',
             )?.found
           }
           if (
             stopped !== undefined &&
             (stopped.failedAt?.split(' or ').includes(label) !== true ||
-              report(run.stdout).labels?.[label] !== 'unexpected')
+              answer.labels?.[label] !== 'unexpected')
           ) {
             printedOk.push(
-              `${label}, ${how}: failed at ${stopped.failedAt}, ${report(run.stdout).labels?.[label]}`,
+              `${label}, ${how}: failed at ${stopped.failedAt}, ${answer.labels?.[label]}`,
             )
           }
           if (run.exit === exitCode('failed')) {
-            const answer = report(run.stdout)
-            const found = (answer.steps ?? []).find((step) => step.result === 'unexpected')?.found
+            const found = steps.find((step) => step.result === 'unexpected')?.found
             const namesAnother =
               found?.startsWith('the answer to ') === true &&
               !found.startsWith(`the answer to ${label} `)
