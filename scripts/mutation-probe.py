@@ -18016,9 +18016,9 @@ MUTATION_SPECS.extend(
         (
             "store-url-a-field-stated-as-undefined-states-nothing",
             "packages/core/src/store-url.ts",
-            "  const states = Object.entries(stated).filter(([, value]) => value !== undefined)\n",
-            "  const states = Object.entries(stated) // MUTATION: a field stated as undefined is laid over the reading\n",
-            "a field stated as undefined beside a URL erases what the URL says, so a connection the URL says is encrypted is not, or goes to the host the environment names",
+            "    ([field, value]) => value !== undefined && (Boolean(value) || !Object.hasOwn(read, field)),\n",
+            "    ([field, value]) => Boolean(value) || !Object.hasOwn(read, field), // MUTATION: a field stated as undefined is handed on\n",
+            "a field the URL does not write, stated as undefined beside it, is handed on as a key with no value, so a store that spreads what it is handed over a default of its own, as the MySQL store does for its pool size, loses the default",
         ),
         (
             "store-url-stated-fields-stand-over-the-reading",

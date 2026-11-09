@@ -250,8 +250,12 @@ describe('the PostgreSQL reading of a store URL', () => {
 
   it('takes a field stated with a value over what the URL says, and refuses an empty connectionString beside fields', () => {
     expect(
-      postgresPoolConfig({ connectionString: WRITTEN, host: 'other.example.io', ssl: false }),
-    ).toMatchObject({ host: 'other.example.io', port: 5433, ssl: false })
+      postgresPoolConfig({
+        connectionString: WRITTEN,
+        host: 'other.example.io',
+        ssl: { rejectUnauthorized: false },
+      }),
+    ).toMatchObject({ host: 'other.example.io', port: 5433, ssl: { rejectUnauthorized: false } })
     // An empty URL is a URL that names no server: the fields beside it do not stand in for it.
     expect(() => postgresPoolConfig({ connectionString: '', host: 'db.example.io' })).toThrow(
       new TypeError(

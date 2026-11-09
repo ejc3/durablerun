@@ -7902,10 +7902,6 @@ these three things; nothing else in the system does I/O, time, or randomness.
     and the other refuses, and every URL they dial differently. The list in a pull
     request is written by hand. Trigger: a change to a member set or to a refusal of a
     reader.
-  - Option for a field stated beside a URL as an empty string, `null` or zero, not built,
-    with its trigger: the helper reads it as stating nothing, or the store refuses it as
-    it refuses an empty URL. It stands as stated, and each driver takes its own default
-    for it. Trigger: the maintainer's choice of one of the two.
 - **PR5.6 a store's refusal of a credential, typed**: TODO. Exit test line 45 of the live
   week milestone. Core gains one error type for a store that refuses the credential it was
   given or what that credential may do, and one definition of the kinds of failure an

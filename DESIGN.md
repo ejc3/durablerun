@@ -5696,15 +5696,17 @@ against is the host the driver dials. The CLI holds no model of any URL parser: 
 the letters before the first colon, picks the store package by them, and has that
 package read the URL. An executor's own `open` reads a URL the same way, given alone or
 as a configuration's `connectionString` (PostgreSQL) or `uri` (MySQL), and what the
-configuration states beside the URL stands over what the URL says. A field the
-configuration states as `undefined` states nothing: it does not erase what the URL says,
-so the driver is not left to take a host or a TLS setting from its own defaults. A field
-stated with any other value stands as stated, an empty string, `null` and zero included.
-Each driver reads a host, a port, a user name or a password stated that way as one it was
-not given and takes its own default, PostgreSQL's driver does the same for a database
-name, and its defaults are what its `PG*` variables set. `ssl` stated as `null` or `false`
-is no TLS. One helper in core, `statedOverUrl`, lays the stated fields over the reading
-for both stores.
+configuration states beside the URL stands over what the URL says, under one rule: a
+stated field never erases what the URL says. A field stated as `undefined` states
+nothing, and a field stated with a falsy value (an empty string, `null`, zero, `false`,
+NaN) does not replace a value the reading holds. A falsy value for a field the reading
+does not hold passes through as stated, because there the caller's statement is all
+there is: `ssl: false` beside a URL that writes no TLS mode reaches the driver, and so
+does a pool size of zero. A truthy stated value stands over the reading. So a statement
+that says nothing never leaves the driver to take a host, a credential or a TLS setting
+from its own defaults, which for PostgreSQL's driver are what its `PG*` variables set.
+One helper in core, `statedOverUrl`, lays the stated fields over the reading for both
+stores.
 An empty `connectionString` or `uri` is a URL that names no server and is refused,
 whatever fields stand beside it.
 

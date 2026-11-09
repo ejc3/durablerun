@@ -67,9 +67,10 @@ export function readPostgresUrl(url: string): PostgresUrl | StoreUrlRefusal {
 /**
  * The configuration a pool is made with, holding no URL. A URL, given alone or as the
  * configuration's `connectionString`, is read here, and what the configuration states beside
- * it stands over what the URL says, except that a field stated as `undefined` states nothing.
- * A URL this package refuses, an empty one included, throws a TypeError that quotes nothing of
- * the URL.
+ * it stands over what the URL says, except that a stated field never erases what the URL
+ * says: a field stated as `undefined` states nothing, and one stated with a falsy value does
+ * not replace a value the URL wrote. A URL this package refuses, an empty one included, throws
+ * a TypeError that quotes nothing of the URL.
  */
 export function postgresPoolConfig(config: string | PoolConfig): PoolConfig {
   const { connectionString, ...stated } =

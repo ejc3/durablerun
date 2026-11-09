@@ -264,21 +264,23 @@ describe('the fields a configuration states beside a URL', () => {
       user: 'me',
       max: 2,
     })
-    // A value that is false, zero or empty is a value.
-    expect(statedOverUrl(read, { tls: false, port: 0, user: '' })).toEqual({
-      host: 'db.example.io',
-      port: 0,
-      tls: false,
-      user: '',
-    })
+    // A value that is false, zero or empty does not replace one the URL wrote.
+    expect(statedOverUrl(read, { tls: false, port: 0, user: '' })).toEqual(read)
     expect(statedOverUrl(read, {})).toEqual(read)
   })
 
   it('takes a field stated as undefined as not stated, so it erases nothing the URL says', () => {
+    // `max` is a field the URL does not write. Stated as undefined it is not handed on as a
+    // key, because a store that spreads what it is handed over a default would lose the default.
     expect(
-      statedOverUrl(read, { host: undefined, tls: undefined, port: 5999 }),
+      statedOverUrl<Record<string, unknown>>(read, {
+        host: undefined,
+        tls: undefined,
+        port: 5999,
+        max: undefined,
+      }),
       'mutation-verdict:behavior:store-url-a-field-stated-as-undefined-states-nothing',
-    ).toEqual({
+    ).toStrictEqual({
       host: 'db.example.io',
       port: 5999,
       tls: true,
