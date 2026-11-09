@@ -666,10 +666,15 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
               ...options,
               firstSuspension: 'the await registers first',
             })
-            expect.soft(run.result, 'what the task completed with').toEqual([
-              ['timeout', 'the awaiting flow'],
-              ['slept', 'the sleeping flow'],
-            ])
+            expect
+              .soft(
+                run.result,
+                'mutation-verdict:behavior:a-sleep-takes-a-number-while-a-recorded-result-is-unhanded',
+              )
+              .toEqual([
+                ['timeout', 'the awaiting flow'],
+                ['slept', 'the sleeping flow'],
+              ])
             expect.soft(run.endedAtSeconds, 'when the task ended').toBe(130)
           } finally {
             await f.close()
@@ -709,7 +714,17 @@ async function watched(seed: string) {
     expect(run.wake).toEqual(TIMED_OUT)
     return run
   }
-  return { raw, admin, store, violations, claimed, handedATimeout }
+  /** Put a checkpoint named `name` among the task's, as a row and not through the port. */
+  const holds = async (run: { taskId: string; runId: string }, name: string) => {
+    await raw.batch('t', [
+      {
+        sql: `INSERT INTO checkpoints (task_id, checkpoint_name, queue, state, owner_run_id, owner_attempt, updated_at_ms)
+              VALUES (?, ?, ?, ?, ?, 1, 1000000)`,
+        args: [run.taskId, name, Q, STORED_TIMEOUT, run.runId],
+      },
+    ])
+  }
+  return { raw, admin, store, violations, claimed, handedATimeout, holds }
 }
 type Watched = Awaited<ReturnType<typeof watched>>
 type Handed = Awaited<ReturnType<Watched['handedATimeout']>>
@@ -795,7 +810,10 @@ describe('the watch on every store a test of the SDK builds', () => {
       }
     }
     expect(await stores('watch answer', STORED_TIMEOUT)).toEqual([])
-    expect(await stores('watch another answer', '{"payloadJson":"{}"}')).toEqual([
+    expect(
+      await stores('watch another answer', '{"payloadJson":"{}"}'),
+      'mutation-verdict:behavior:the-watch-fails-a-pass-that-stores-another-answer-than-its-wake',
+    ).toEqual([
       `the pass that was handed a wake for '$await:go' stored {"payloadJson":"{}"} for it, and the wake carried {"timedOut":true}`,
     ])
   })
@@ -805,13 +823,7 @@ describe('the watch on every store a test of the SDK builds', () => {
       const f = await watched(`watch excused ${held}`)
       try {
         const run = await f.handedATimeout()
-        await f.raw.batch('t', [
-          {
-            sql: `INSERT INTO checkpoints (task_id, checkpoint_name, queue, state, owner_run_id, owner_attempt, updated_at_ms)
-                  VALUES (?, ?, ?, ?, ?, 1, 1000000)`,
-            args: [run.taskId, held, Q, STORED_TIMEOUT, run.runId],
-          },
-        ])
+        await f.holds(run, held)
         await f.store.getCheckpoints(Q, run.taskId, run.attempt)
         // The store refuses this call of a task that is rolling back. The watch has judged it by then.
         await f.store
@@ -831,9 +843,10 @@ describe('the watch on every store a test of the SDK builds', () => {
       await f.store.getCheckpoints(Q, run.taskId, run.attempt)
       await storeTheAnswer(f, run)
       await f.store.awaitEvent(Q, run.taskId, run.runId, run.claimToken, '$await:go', 'go', 30)
-      expect(f.violations).toEqual([
-        `awaitEvent registered a wait for '$await:go', whose answer a pass had stored`,
-      ])
+      expect(
+        f.violations,
+        'mutation-verdict:behavior:the-watch-fails-a-wait-registered-again-for-a-stored-answer',
+      ).toEqual([`awaitEvent registered a wait for '$await:go', whose answer a pass had stored`])
     } finally {
       f.raw.close()
     }
@@ -889,22 +902,28 @@ describe('the watch on every store a test of the SDK builds', () => {
  * `replayCheckpoints` loaded for its run, and that function stores the wake's answer.
  */
 describe('a context is made only of the checkpoints that were loaded with the answer of its wake', () => {
+  /** The store of `f`, with the name of each call made through it. */
+  const traced = (f: Watched) => {
+    const calls: string[] = []
+    const store = new Proxy(f.store, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver)
+        if (typeof value !== 'function') return value
+        return (...args: unknown[]) => {
+          calls.push(prop === 'setCheckpoint' ? `setCheckpoint ${String(args[4])}` : String(prop))
+          return (value as AnyCall).apply(target, args)
+        }
+      },
+    })
+    return { store, calls }
+  }
+
   it('stores the marker and then the answer before the task function runs, and stores nothing where the answer is', async () => {
     const f = await watched('context loaded')
     try {
       const run = await f.handedATimeout()
-      const calls: string[] = []
-      const traced = new Proxy(f.store, {
-        get(target, prop, receiver) {
-          const value = Reflect.get(target, prop, receiver)
-          if (typeof value !== 'function') return value
-          return (...args: unknown[]) => {
-            calls.push(prop === 'setCheckpoint' ? `setCheckpoint ${String(args[4])}` : String(prop))
-            return (value as AnyCall).apply(target, args)
-          }
-        },
-      })
-      const loaded = await replayCheckpoints(traced, Q, run)
+      const { store, calls } = traced(f)
+      const loaded = await replayCheckpoints(store, Q, run)
       expect(
         calls,
         'mutation-verdict:behavior:the-answer-of-a-wake-is-stored-before-the-task-function-runs',
@@ -920,9 +939,32 @@ describe('a context is made only of the checkpoints that were loaded with the an
         ],
       )
       calls.length = 0
-      await replayCheckpoints(traced, Q, run)
-      expect(calls).toEqual(['getCheckpoints'])
+      await replayCheckpoints(store, Q, run)
+      expect(
+        calls,
+        'mutation-verdict:behavior:a-wake-whose-answer-is-stored-is-left-alone',
+      ).toEqual(['getCheckpoints'])
       expect(f.violations).toEqual([])
+    } finally {
+      f.raw.close()
+    }
+  })
+
+  it('stores nothing for the wake of a task that is rolling back', async () => {
+    const f = await watched('context rolling back')
+    try {
+      const run = await f.handedATimeout()
+      await f.holds(run, SAGA_PHASE_CHECKPOINT)
+      const { store, calls } = traced(f)
+      // The store refuses a step of a task that is rolling back, as it refuses a lost lease.
+      const loading = await replayCheckpoints(store, Q, run).then(
+        () => 'loaded',
+        (error: unknown) => String(error),
+      )
+      expect(
+        [loading, calls],
+        'mutation-verdict:behavior:a-rollback-pass-stores-nothing-for-its-wake',
+      ).toEqual(['loaded', ['getCheckpoints']])
     } finally {
       f.raw.close()
     }
@@ -939,7 +981,10 @@ describe('a context is made only of the checkpoints that were loaded with the an
         'mutation-verdict:behavior:a-context-is-made-only-of-loaded-checkpoints',
       ).toThrow(refusal)
       const loaded = await replayCheckpoints(f.store, Q, run)
-      expect(() => new ReplayContext(f.store, Q, { ...run }, loaded)).toThrow(refusal)
+      expect(
+        () => new ReplayContext(f.store, Q, { ...run }, loaded),
+        'mutation-verdict:behavior:a-context-is-made-of-the-checkpoints-loaded-for-its-run',
+      ).toThrow(refusal)
       expect(new ReplayContext(f.store, Q, run, loaded).taskName).toBe('job')
     } finally {
       f.raw.close()

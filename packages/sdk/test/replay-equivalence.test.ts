@@ -1506,18 +1506,26 @@ async function everyFaultPointKeepsEachFlowsResult(
   ops: ProgramOp[],
   answers: string[],
   tamper: (store: SchedulerStore) => SchedulerStore = (store) => store,
+  /** What a fault point that ends otherwise says besides, for a case a registered mutation names. */
+  says = '',
 ): Promise<number> {
   const reference = await runProgram(ops, `flows-${label}`, 0, { tamper })
   expect(JSON.parse(reference.result ?? 'null'), `${label}: the run with no fault`).toEqual(answers)
   let runs = 1
   for (const call of everyCall(reference.calls)) {
     for (const fault of ['outage'] as const) {
+      // A task that failed has no result, so the comparison below says so, with the call.
       const run = await landing(fault, () =>
-        runProgram(ops, faultSeed(`flows-${label}-${call}`, fault), call, { fault, tamper }),
+        runProgram(ops, faultSeed(`flows-${label}-${call}`, fault), call, {
+          fault,
+          tamper,
+          ends: 'either',
+        }),
       )
-      expect(JSON.parse(run.result ?? 'null'), `${label}: ${fault} at call ${call}`).toEqual(
-        answers,
-      )
+      expect(
+        [run.state, JSON.parse(run.result ?? 'null')],
+        `${label}: ${fault} at call ${call} ${says}`,
+      ).toEqual(['completed', answers])
       runs++
     }
   }
@@ -1937,6 +1945,7 @@ describe('replay equivalence (generated programs x fault points x adversarial va
           program.ops,
           program.answers,
           network ? overANetwork : undefined,
+          'mutation-verdict:behavior:a-pass-that-is-handed-a-wake-hands-nothing-over-before-a-turn',
         )
       }, 300_000)
     }
