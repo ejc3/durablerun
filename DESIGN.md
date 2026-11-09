@@ -555,12 +555,21 @@ One invocation executes one claimed run to its next suspension point:
   The SDK holds its own worker to the one place. A `ReplayContext` is made
   only of a `ReplayCheckpoints` list. Only `replayCheckpoints` makes one, for
   the run it loaded it for, and the constructor throws a `TypeError` for a
-  list that was read any other way or loaded for another run. So a worker
-  built on the context cannot replay from checkpoints that were read without
-  the answer of its wake. The false negative of that structure is a worker
-  that decoded its claim without the wake: the loader stores nothing for it,
-  and the context takes the list. `wake-answer.test.ts` writes that worker,
-  and shows that the watch below fails its pass.
+  list that was read any other way, loaded for another run, or used for a
+  context already. What the constructor checks is narrow: the list object is
+  the one the loader returned for that run object, once. It does not read what
+  the list holds, and it does not know the store or the queue the list was
+  loaded from. So the SDK's worker, which loads and builds in one place,
+  cannot replay from checkpoints that were read without the answer of its
+  wake, and other code that builds a context by hand is held less. Three
+  false negatives of that structure are written and run in
+  `wake-answer.test.ts`. A worker that decoded its claim without the wake:
+  the loader stores nothing for it, and the context takes the list. A list
+  that was emptied after it was loaded: the context takes it, and its await
+  registers a second wait for an answer that is stored. A list loaded through
+  another store for the same run object: the context takes it, and its task
+  is handed an answer the store of the pass does not hold. The watch below
+  fails each of the three passes.
 
   What holds it. `wake-answer.test.ts` joins the sleep and the await six ways:
   either call started first, and the two joined by `Promise.all`, awaited in

@@ -23094,6 +23094,23 @@ VERDICTS["a-context-is-made-of-the-checkpoints-loaded-for-its-run"] = ExpectedVe
 MUTATION_SPECS.extend(
     (
         (
+            "a-loaded-list-makes-one-context",
+            "packages/sdk/src/context.ts",
+            "    loadedFor.delete(checkpoints)\n",
+            "    // MUTATION: a loaded list makes any number of contexts\n",
+            "one loaded list makes a second context, so a pass can replay from checkpoints that were read for another pass",
+        ),
+    )
+)
+VERDICTS["a-loaded-list-makes-one-context"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "a context is made only of the checkpoints that were loaded with the answer of its wake refuses a list that has made a context",
+    "mutation-verdict:behavior:a-loaded-list-makes-one-context",
+)
+MUTATION_SPECS.extend(
+    (
+        (
             "the-watch-fails-a-pass-that-ends-before-its-wake-is-answered",
             "packages/sdk/test/worker-harness.ts",
             "        owed.delete(token)\n        violations.push(\n",
@@ -27199,7 +27216,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
                     TREE_CONDITIONS_WITHOUT_A_MUTATION.get(tree_rule_file, {}),
                 )
             )
-        if len(MUTATIONS) != 1544:
+        if len(MUTATIONS) != 1545:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18

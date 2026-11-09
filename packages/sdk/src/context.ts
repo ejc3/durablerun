@@ -297,11 +297,19 @@ declare const loadedBrand: unique symbol
 
 /**
  * The checkpoints `replayCheckpoints` loaded for a run. A context is made of these and of
- * nothing else, so no pass replays from checkpoints that were read without its wake's answer.
+ * nothing else, so the worker's pass does not replay from checkpoints that were read without
+ * its wake's answer. The constructor checks one thing: that this list is the one the loader
+ * returned for this run object, and that it has made no context yet. It does not read what
+ * the list holds, and it does not know which store or queue the list was loaded from. So it
+ * takes a list that was emptied after it was loaded, and a list loaded through another store
+ * for the same run object (`wake-answer.test.ts` runs both).
  */
 export type ReplayCheckpoints = readonly Checkpoint[] & { readonly [loadedBrand]: true }
 
-/** The run each loaded list was loaded for. A cast does not put a list here. */
+/**
+ * The run each loaded list was loaded for, until a context is made of it. A cast does not put
+ * a list here.
+ */
 const loadedFor = new WeakMap<object, WorkerClaimedRun>()
 
 /**
@@ -432,6 +440,8 @@ export class ReplayContext implements TaskContext {
         'a pass replays from the checkpoints replayCheckpoints loaded for its run',
       )
     }
+    // One list makes one context: a second pass of it would replay from rows read for the first.
+    loadedFor.delete(checkpoints)
     this.#store = store
     this.#queue = queue
     this.#run = run

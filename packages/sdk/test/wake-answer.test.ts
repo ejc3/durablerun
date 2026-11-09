@@ -1453,9 +1453,10 @@ describe('a context is made only of the checkpoints that were loaded with the an
       const run = await f.handedATimeout()
       const loaded = await replayCheckpoints(f.store, Q, run)
       expect(new ReplayContext(f.store, Q, run, loaded).taskName).toBe('job')
-      expect(() => new ReplayContext(f.store, Q, run, loaded), 'a second context').toThrow(
-        'a pass replays from the checkpoints replayCheckpoints loaded for its run',
-      )
+      expect(
+        () => new ReplayContext(f.store, Q, run, loaded),
+        'mutation-verdict:behavior:a-loaded-list-makes-one-context',
+      ).toThrow('a pass replays from the checkpoints replayCheckpoints loaded for its run')
     } finally {
       f.raw.close()
     }

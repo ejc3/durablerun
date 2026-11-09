@@ -124,7 +124,11 @@ and on PR5.6.
     loader `replayCheckpoints`, which stores the answer before the task
     function runs: the case `stores the marker and then the answer before the
     task function runs, and stores nothing where the answer is` holds it, and
-    `ReplayContext` refuses a list the loader did not return for its run. The
+    `ReplayContext` refuses a list that is not the one the loader returned for
+    its run, or that has made a context already. It checks the list object and
+    the run object and nothing else: a list emptied after it was loaded, and a
+    list loaded through another store for the same run, are both taken, and
+    `wake-answer.test.ts` runs both. The
     generated surface, `replay-equivalence.test.ts`, draws a sleep and an await
     that times out, started together in both orders under each of three
     joinings, and beside a flow that parks the run. The rule is held on every
