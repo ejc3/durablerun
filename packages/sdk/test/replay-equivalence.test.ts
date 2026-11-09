@@ -136,6 +136,8 @@ interface ProgramOp {
   namedAfterAttempt?: boolean
   /** A group's calls, in the order the task writes them. */
   members?: ProgramOp[]
+  /** How the task awaits a group's calls. Left out, it joins them with `Promise.all`. */
+  joined?: Joining
   /** Flows: each is ops run one after the other, and all of them are started together. */
   flows?: ProgramOp[][]
   /** A call whose refusal the task catches, and answers 'caught' for. */
@@ -200,6 +202,38 @@ const group = <Op>(...members: Op[]) => ({
   nameIndex: 0,
   members,
 })
+
+/**
+ * The ways a task awaits calls it started together, other than `Promise.all`: one at a time
+ * in the order it started them, or the last one first. Which call the task awaits first is
+ * which rejection it sees first, and so which call's suspension ends a pass.
+ */
+type Joining = 'awaited in the order started' | 'awaited last first'
+
+/** A group's answers by position, awaited as the group says. */
+async function joined<T>(how: Joining | undefined, started: Promise<T>[]): Promise<T[]> {
+  if (how === undefined) return Promise.all(started)
+  // A call can reject before the task awaits it, so each rejection is taken up at once, and
+  // the task still meets it where it awaits the call.
+  for (const call of started) call.catch(() => {})
+  const order = [...started.keys()]
+  if (how === 'awaited last first') order.reverse()
+  const answers: T[] = []
+  for (const at of order) answers[at] = await (started[at] as Promise<T>)
+  return answers
+}
+
+/** A sleep and an await that times out, started in either order and joined as `how` says. */
+const sleepAndTimeout = (d: Drawing, sleepFirst: boolean, how?: Joining): ProgramOp[] => {
+  const sleep = drawn(d, { kind: 'sleep', sleepSeconds: sleepSeconds(d.rng) })
+  const timeout = drawn(d, {
+    kind: 'await-timeout',
+    eventName: `never${d.at}`,
+    timeoutSeconds: 20,
+  })
+  const members = sleepFirst ? [sleep, timeout] : [timeout, sleep]
+  return [how === undefined ? group(...members) : { ...group(...members), joined: how }]
+}
 
 /** The grammar's recipes, which a shape draws as the random ops do. */
 const sleepSeconds = (rng: Rng): number => 5 + rng.int(20)
@@ -313,18 +347,16 @@ const PROGRAM_SHAPES = {
   // suspension, in both orders the two calls can be written in, and by an await that parks
   // the run. The store takes the wake off the run there, so the timeout is stored before the
   // task function runs, and every store of this file is watched for that (`watchingWakes`).
-  'a sleep and then an await that times out': (d) => [
-    group(
-      drawn(d, { kind: 'sleep', sleepSeconds: sleepSeconds(d.rng) }),
-      drawn(d, { kind: 'await-timeout', eventName: `never${d.at}`, timeoutSeconds: 20 }),
-    ),
-  ],
-  'an await that times out and then a sleep': (d) => [
-    group(
-      drawn(d, { kind: 'await-timeout', eventName: `never${d.at}`, timeoutSeconds: 20 }),
-      drawn(d, { kind: 'sleep', sleepSeconds: sleepSeconds(d.rng) }),
-    ),
-  ],
+  'a sleep and then an await that times out': (d) => sleepAndTimeout(d, true),
+  'an await that times out and then a sleep': (d) => sleepAndTimeout(d, false),
+  'a sleep and then an await that times out, the sleep awaited first': (d) =>
+    sleepAndTimeout(d, true, 'awaited in the order started'),
+  'a sleep and then an await that times out, the await awaited first': (d) =>
+    sleepAndTimeout(d, true, 'awaited last first'),
+  'an await that times out and then a sleep, the await awaited first': (d) =>
+    sleepAndTimeout(d, false, 'awaited in the order started'),
+  'an await that times out and then a sleep, the sleep awaited first': (d) =>
+    sleepAndTimeout(d, false, 'awaited last first'),
   'an await that times out beside a flow that parks the run on another event': (d) => [
     flowsOf(
       [
@@ -599,7 +631,8 @@ function programHandler(ops: ProgramOp[], watch?: Watch) {
       // are observed by position too, each flow's answers in the order it got them.
       const answers =
         op.kind === 'group'
-          ? await Promise.all(
+          ? await joined(
+              op.joined,
               (op.members ?? []).map((member, position) => call(member, index, position)),
             )
           : op.kind === 'flows'
@@ -1700,6 +1733,10 @@ describe('context-method enrollment (the inventory gate)', () => {
         'an await beside a step',
         'a sleep and then an await that times out',
         'an await that times out and then a sleep',
+        'a sleep and then an await that times out, the sleep awaited first',
+        'a sleep and then an await that times out, the await awaited first',
+        'an await that times out and then a sleep, the await awaited first',
+        'an await that times out and then a sleep, the sleep awaited first',
         'an await that times out beside a flow that parks the run on another event',
         'a step named after the attempt, on an attempt that fails and on the one after it',
         'a step and then a step, which the engine refuses',
