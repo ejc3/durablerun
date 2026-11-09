@@ -1367,6 +1367,43 @@ describe('a context is made only of the checkpoints that were loaded with the an
     }
   })
 
+  it('loads from a store that keeps the list it answers with, and from one that freezes it: the answer is stored and the list of the store is left as it was', async () => {
+    for (const frozen of [false, true]) {
+      const f = await watched(`context list of the store ${frozen}`)
+      try {
+        const run = await f.handedATimeout()
+        const answers: unknown[][] = []
+        const store = new Proxy(f.store, {
+          get(target, prop, receiver) {
+            const value = Reflect.get(target, prop, receiver)
+            if (typeof value !== 'function') return value
+            return async (...args: unknown[]) => {
+              const answer = await (value as AnyCall).apply(target, args)
+              if (prop !== 'getCheckpoints') return answer
+              answers.push(answer as unknown[])
+              return frozen ? Object.freeze(answer) : answer
+            }
+          },
+        })
+        const loaded = await replayCheckpoints(store, Q, run).then(
+          (list) => list.map((checkpoint) => checkpoint.checkpointName),
+          (error: unknown) => String(error),
+        )
+        expect
+          .soft(loaded, `the list a pass replays from, frozen: ${frozen}`)
+          .toEqual(['$order:1', '$await:go'])
+        expect.soft(answers, `the list the store answered with, frozen: ${frozen}`).toEqual([[]])
+        const stored = await f.store.getCheckpoints(Q, run.taskId, run.attempt)
+        expect
+          .soft(stored.map((checkpoint) => checkpoint.checkpointName).sort())
+          .toEqual(['$await:go', '$order:1'])
+        expect.soft(f.violations).toEqual([])
+      } finally {
+        f.raw.close()
+      }
+    }
+  })
+
   it('stores nothing for the wake of a task that is rolling back', async () => {
     const f = await watched('context rolling back')
     try {
