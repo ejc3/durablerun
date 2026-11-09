@@ -481,6 +481,19 @@ describe('redaction', () => {
     }
   })
 
+  it('refuses a PostgreSQL URL whose query names a host or a port, with exit 2, so --target never names a host the driver does not dial', async () => {
+    // The driver dials the query's host, and --target was checked against the other one.
+    const url = 'postgres://decoy.example.io/app?host=127.0.0.1&port=1'
+    for (const line of [
+      ['migrate', '--yes', '--target', 'decoy.example.io', '--json'],
+      ['enqueue', 'report', '--queue', QUEUE, '--target', 'decoy.example.io', '--json'],
+      ['doctor', '--queue', QUEUE, '--json'],
+    ]) {
+      const run = await runCli(line, { DURABLERUN_STORE_URL: url })
+      expect({ line: line.join(' '), exit: run.exit }).toEqual({ line: line.join(' '), exit: 2 })
+    }
+  })
+
   it("the bin's last catch prints an unexpected error's name and nothing of its message or fields", async () => {
     let printed = ''
     const io: Io = {
