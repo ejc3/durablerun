@@ -62,7 +62,7 @@ Each row marked as run was planted in the fold's tree, run on libSQL, and the fi
 
 ## Fix-induced defects
 
-None is known. No review follows this fold, by the maintainer's rule for a fold that changes tests, documents and comments and no product code. Each change was checked by running it, and each new or changed hold by a planted defect that it fails on, which the evidence below lists. So the fold's own changes were tested and were not reviewed as new code. Two defects of the fold were caught inside it and are not counted: the wrong name for the statement that ends a task at the relaunch cap, which that case's first run refused, and the sentence about `fail-rollback`, found by reading it against the store.
+None was known when the fold merged. No review read this fold before it merged, by the maintainer's rule for a fold that changes tests, documents and comments and no product code. Each change was checked by running it, and each new or changed hold by a planted defect that it fails on, which the evidence below lists. So the fold's own changes were tested and were not reviewed as new code. One read followed the fold on 2026-11-08. It found 14 things, none in engine code, and PR5.5b answers them. Two defects of the fold were caught inside it and are not counted: the wrong name for the statement that ends a task at the relaunch cap, which that case's first run refused, and the sentence about `fail-rollback`, found by reading it against the store.
 
 ## Evidence
 

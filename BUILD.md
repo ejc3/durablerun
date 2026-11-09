@@ -66,8 +66,9 @@ PR5.2d merged on 2026-11-07, and PR5.4 on 2026-11-08. Each of the twelve has
 the postmortem of its reviews under `postmortems/`. PR5.5 had two reviews,
 the second of its first fold alone. They found 18 things, none HIGH and two
 MEDIUM, and `postmortems/pr5.5-milestone-close-review.md` holds them. No
-review follows its last fold: it was tested again and nobody has read it, as
-the postmortem says. PR5.5 also added
+review read its last fold before it merged: it was tested again. One read
+followed on 2026-11-08 and found 16 things, and PR5.5b answers them. PR5.5
+also added
 to CI's MySQL job the five test files that run once for each selected
 dialect and that the job did not run: four of the CLI, `drive-twin.test.ts`,
 `drill.test.ts`, `purge-twin.test.ts` and `selftest.test.ts`, and
@@ -7224,8 +7225,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
     specs/Retention.tla name the twins as built. Built though they count 0: one builder each
     for a hand-written task row and run row, and the label type used where it was spelled
     out. What was not built is in the options below, each with its trigger. No review
-    follows the fold, which changes no product code: each change was checked by running it
-    and by a planted defect.
+    read the fold before it merged, which changes no product code: each change was checked
+    by running it and by a planted defect. One read followed on 2026-11-08 and found 14
+    things, none in engine code, and PR5.5b answers them.
   - Option for the helper's first case, not built, with its trigger: rename "names a defect
     of each of its three checkers", which the helper outgrew when it gained a fourth. A
     registered verdict names its case by title, and the base gate grades this pull request
@@ -7361,8 +7363,10 @@ these three things; nothing else in the system does I/O, time, or randomness.
     check, and takes one reading of every argument now; and the limit of a listing, with
     the refusal of options that are no object, had no case and has one, with a registered
     mutation. The fourth, a second count of a unit's checkpoints, counts 0 and is the
-    option below. No review follows the fold: each change was checked by running it, and
-    each new case was seen failing, by its red commit or under its registered mutation.
+    option below. No review read the fold before it merged: each change was checked by
+    running it, and each new case was seen failing, by its red commit or under its
+    registered mutation. One read followed on 2026-11-08 and found 10 things, and PR5.5b
+    answers them.
   - Option for the unit's read, not built, with its trigger: count a unit's checkpoints
     once. A purge counts them in the compare-and-set's cap check, where the count stops
     one row past the cap, and again, unbounded, in the read of the unit the deletes are
@@ -7536,8 +7540,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
   - The one review found seventeen things, four of them MEDIUM, and a narrow re-review of
     its fold found thirteen more, two of them MEDIUM and every one made by the fold.
     `postmortems/pr5.2d-purge-verb-review.md` holds both rounds, and 21 count. No review
-    follows the second fold, which is the last: it was tested again and nobody has read
-    it, as the postmortem says.
+    read the second fold, which is the last, before it merged: it was tested again. One
+    read followed on 2026-11-08 and found 14 things, two of them MEDIUM, and PR5.5b
+    answers them.
 - **PR5.4 the recurring workflow, alpha.1 in the loop, and the receipt checker**: DONE (#124).
   Exit test line 44 of the operable alpha milestone, which says what was built and which
   cases hold it. `periodic-digest` joins the hosted example, a week of it runs on the
@@ -7666,8 +7671,8 @@ these three things; nothing else in the system does I/O, time, or randomness.
     labels for the CLI and the tests, under PR3.3e. Two change nothing: three fixes of
     the fold that had a plant and no red commit, as the fold was told it may, and a
     step's line that prints its own call's labels beside the label that failed. No review
-    follows that last fold: it was tested again and nobody has read it, as the postmortem
-    says.
+    read that last fold before it merged: it was tested again. One read followed on
+    2026-11-08 and found 10 things, and PR5.5b answers them.
   - One more finding, after both rounds, from a read of DESIGN.md against the code: the
     24th. `selftest` printed a text a database answered under `found` with no `--reveal`:
     a state as an operator's read answers it, which is the text the row stores, and an id

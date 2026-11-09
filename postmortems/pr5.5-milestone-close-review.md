@@ -89,7 +89,7 @@ Four of the ten are defects of what this pull request wrote before the review, a
 
 The first fold made the class it was folding twice more, in its own commit messages, and both were found before it was reported. The message of its commit for BUILD.md calls a sentence of exit test line 34 a sentence of a Phase 5 entry: the search reported the place by a line number, and the line was not read for which part of the document it is in. The message of its commit for the comments counts 26 source and test files where it changed 27. A commit message is not rewritten here, so the pull request's text and this document say what each commit holds.
 
-Were the fixes reviewed as new code? The first fold was: the narrow second review read it, and found the eight. The last fold, which answers those eight, was not, and no review follows it. It is small: a change of a few lines to the case, three sentences, one comment, two options, and this document. It was tested again by what the evidence lists, each change to the case was seen failing by a plant, and nobody has read it.
+Were the fixes reviewed as new code? The first fold was: the narrow second review read it, and found the eight. The last fold, which answers those eight, was not read before it merged. It is small: a change of a few lines to the case, three sentences, one comment, two options, and this document. It was tested again by what the evidence lists, each change to the case was seen failing by a plant, and nobody had read it when it merged. One read followed it on 2026-11-08. It found 16 things, and PR5.5b answers them.
 
 ## Evidence
 
@@ -137,7 +137,7 @@ A defect of these shapes would ship today.
 
 A test file that runs once for each selected dialect and reaches the selection by a namespace import, by a helper that loops it, or by reading the variable another way. The audit ran two of these and the case passes each. A condition of the case dropped from its expectation, since no registered mutation holds one.
 
-A defect of the last fold: nobody has read it.
+A defect of the last fold: nobody had read it when it merged. One read followed it on 2026-11-08 and found 16 things, and PR5.5b answers them.
 
 A false sentence in any place the read did not go, and a copy of a corrected sentence in other words. The second search reported more than eighty after the review's ten, so more stand. Known to stand, because each is not a comment or is true where it is: titles of cases that a registered mutation names, which state a rule without the exception DESIGN.md now gives (the purge that "is the retention port and nothing else", "every batch that ends or parks a run", "each hold of the simulated week can fail", "a pending timer fire in each of its simulated days", "the instants at the head of the queue", "every other code an outage"); lines of the registry that quote them; comments of the two specifications that say an operator reads an event's payload "for its digest" and that every delete of a purge is keyed on its stamp; the phrase "a purge that reached no unit" in the week receipt's checker and its record, which is a sufficient condition and not the whole of when a report is dropped; and "every sim, scenario and fuzz walk" in two older entries of BUILD.md, which is the standing rules' own phrase.
 
