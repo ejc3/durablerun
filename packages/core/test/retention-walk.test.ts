@@ -198,7 +198,7 @@ describe('one walk is one pass', () => {
     })
   })
 
-  it('tries a unit again only when a unit that left since could have made a condition hold that was false of it', async () => {
+  it('tries a unit again only when a unit taken since could be what kept it', async () => {
     const held: Unit = {
       taskId: 'held',
       endedAtMs: 1,
@@ -273,11 +273,14 @@ describe('one walk is one pass', () => {
         more: false,
       },
     })
-    expect({
-      parent: await shown(overTheCap('parentCannotRunAgain', 'parent'), 'parent'),
-      holder: await shown(overTheCap('noRunHoldsTheOutcome', 'holder'), 'holder'),
-      waiter: await shown(overTheCap('noWaitOnTheOutcome', 'waiter'), 'waiter'),
-    }).toEqual({
+    expect(
+      {
+        parent: await shown(overTheCap('parentCannotRunAgain', 'parent'), 'parent'),
+        holder: await shown(overTheCap('noRunHoldsTheOutcome', 'holder'), 'holder'),
+        waiter: await shown(overTheCap('noWaitOnTheOutcome', 'waiter'), 'waiter'),
+      },
+      'mutation-verdict:behavior:purge-walk-reports-no-reason-it-made-untrue',
+    ).toEqual({
       parent: reported('kept-by-parent', 'parent'),
       holder: reported('kept-by-holder', 'holder'),
       waiter: reported('kept-by-waiter', 'waiter'),
@@ -331,11 +334,18 @@ describe('one walk is one pass', () => {
       first: { taken: ['kept'], kept: [], gone: [leaver], examined: 3, more: false },
       left: [],
     })
-    expect({
-      another: await walked([childOf('parent', 'kept', 1), free('parent', 2)], 'parent', 'another'),
-      twice: await walked([childOf('parent', 'kept', 1), free('parent', 2)], 'parent', 'twice'),
-      holder: await walked([heldBy('holder'), free('holder', 2)], 'holder', 'twice'),
-    }).toEqual({ another: went('parent'), twice: went('parent'), holder: went('holder') })
+    expect(
+      {
+        another: await walked(
+          [childOf('parent', 'kept', 1), free('parent', 2)],
+          'parent',
+          'another',
+        ),
+        twice: await walked([childOf('parent', 'kept', 1), free('parent', 2)], 'parent', 'twice'),
+        holder: await walked([heldBy('holder'), free('holder', 2)], 'holder', 'twice'),
+      },
+      'mutation-verdict:behavior:purge-walk-counts-a-gone-unit-among-those-that-left',
+    ).toEqual({ another: went('parent'), twice: went('parent'), holder: went('holder') })
   })
 })
 

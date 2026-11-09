@@ -15422,7 +15422,7 @@ MUTATION_SPECS.extend(
         (
             "port-options-value-that-is-not-an-object-is-refused",
             "packages/core/src/port-strings.ts",
-            "  if (value !== undefined && (typeof value !== 'object' || value === null || isArray(value))) {\n    throw new InvalidDurableStringError(`${where} must be an object`)\n  }\n",
+            "  if (value !== undefined) requireObject(where, value)\n",
             "  // MUTATION: a value that is not an object is read as one\n",
             "a spawn whose options are a number, a string or an array writes a task as if empty options had been passed, and one whose options are null is a TypeError from inside the entry",
         ),
@@ -16496,6 +16496,27 @@ QUESTION_TOKEN_DELTA_REASONS = {
     ),
     "transport-closing-worker-answer-ends-its-connection": (
         "replacement removes a TypeScript conditional token, not a SQL bind"
+    ),
+    "purge-builder-builds-nothing-for-a-key-that-names-no-parent": (
+        "replacement adds TypeScript conditional, optional-chaining or default operators, not a SQL bind"
+    ),
+    "fault-matrix-purge-judge-names-a-second-dry-run-that-missed-a-candidate": (
+        "replacement removes TypeScript conditional, optional-chaining or default operators, not a SQL bind"
+    ),
+    "retention-a-terminal-batch-shape-listed-with-no-path-has-no-stamp-case": (
+        "replacement adds TypeScript conditional, optional-chaining or default operators, not a SQL bind"
+    ),
+    "per-dialect-reader-reads-a-member-of-a-namespace-import": (
+        "replacement removes TypeScript conditional, optional-chaining or default operators, not a SQL bind"
+    ),
+    "per-dialect-reader-reads-a-member-of-a-dynamic-import": (
+        "replacement removes TypeScript conditional, optional-chaining or default operators, not a SQL bind"
+    ),
+    "per-dialect-reader-reads-a-computed-member-only-by-a-literal": (
+        "replacement removes TypeScript conditional, optional-chaining or default operators, not a SQL bind"
+    ),
+    "per-dialect-reader-reads-a-member-only-of-a-namespace": (
+        "replacement removes TypeScript conditional, optional-chaining or default operators, not a SQL bind"
     ),
 }
 
@@ -19014,8 +19035,8 @@ MUTATION_SPECS.extend(
             "terminal-batch-stamps-the-ending-instant",
             "packages/core/src/fenced-batch.ts",
             "      .set({ ...values, fence_stamp: stampValue, fence_at_ms: sourceInstant })\n",
-            "      .set({ ...values, fence_stamp: stampValue, fence_at_ms: null })\n",
-            "a batch that ends a task leaves its row with no instant, which the purge never selects, so the unit is kept forever",
+            "      .set({ ...values, fence_stamp: stampValue, fence_at_ms: (name !== 'task' || null) && sourceInstant })\n",
+            "a failure no retry follows ends a task with no instant, which the purge never selects, so the unit is kept forever, while every other ending still stamps it",
         ),
         (
             "history-helper-runs-the-retention-checker",
@@ -19101,7 +19122,7 @@ VERDICTS.update(
         "terminal-batch-stamps-the-ending-instant": ExpectedVerdict(
             "behavior",
             "packages/conformance/test/libsql.test.ts",
-            "retention conformance [libsql] the stamp of an ending fail/retrying, a retry asked at the attempt cap: the batch stamps the task it ends with the ending instant",
+            "retention conformance [libsql] the stamp of an ending fail/final, a failure no retry follows: the batch stamps the task it ends with the ending instant",
             "mutation-verdict:behavior:terminal-batch-stamps-the-ending-instant",
             "packages/conformance/src/retention.ts",
         ),
@@ -22112,8 +22133,8 @@ MUTATION_SPECS.extend(
         (
             "purge-walk-tries-again-what-a-held-outcome-kept",
             "packages/core/src/retention-walk.ts",
-            "    if (admission.holds.parentCannotRunAgain) return taken.length > asOf\n",
-            "    if (admission.holds.parentCannotRunAgain) return false\n",
+            "      return leftAt.size > asOf\n",
+            "      return false\n",
             "the walk never tries again a unit that only a held outcome or a wait kept, though it took the unit that held it",
         ),
         (
@@ -22133,7 +22154,7 @@ MUTATION_SPECS.extend(
         (
             "purge-walk-reports-a-purge-in-doubt",
             "packages/core/src/retention-walk.ts",
-            "        outcomeNotKnown.push(candidate)\n",
+            "    else outcomeNotKnown.push(candidate)\n",
             "",
             "a unit whose purge was sent and not answered is in no list of the walk's report",
         ),
@@ -22175,8 +22196,8 @@ MUTATION_SPECS.extend(
         (
             "cli-purge-would-purge-is-what-the-port-lets-go",
             "packages/core/src/retention-walk.ts",
-            "    } else if (!execute && letsGo(admission)) taken.push({ candidate, rows: null })\n",
-            "    } else if (!execute) taken.push({ candidate, rows: null })\n",
+            "    else if (!execute && letsGo(admission)) settle(candidate, { as: 'taken', rows: null })\n",
+            "    else if (!execute) settle(candidate, { as: 'taken', rows: null })\n",
             "a dry run lists every candidate as one a purge would take, the units the barrier keeps among them",
         ),
         (
@@ -22275,7 +22296,7 @@ MUTATION_SPECS.extend(
         (
             "purge-walk-keeps-a-unit-whose-second-look-is-lost",
             "packages/core/src/retention-walk.ts",
-            "      // A unit under a second try stays listed as kept, as it last read.\n      return { call: 'purgeAdmission', taskId, error }\n",
+            "      return { call: 'purgeAdmission', taskId, error }\n",
             "      kept.delete(taskId)\n      return { call: 'purgeAdmission', taskId, error }\n",
             "a unit under a second try whose read of the barrier is lost is in no list of the walk's report",
         ),
@@ -22675,8 +22696,8 @@ MUTATION_SPECS.extend(
         (
             "cli-selftest-step-names-the-label-that-failed",
             "packages/cli/src/main.ts",
-            "        ...(last?.answered === false ? { failedAt: last.label } : {}),\n",
-            "        ...(last?.answered === false ? {} : {}),\n",
+            "      const failedBatch = last?.answered === false ? last.label : null\n",
+            "      const failedBatch = last?.answered === false ? null : null\n",
             "the step that was running no longer names the label of the batch the store failed",
         ),
     )
@@ -22833,8 +22854,8 @@ MUTATION_SPECS.extend(
         (
             "cli-selftest-names-the-labels-a-step-that-failed-was-answered-under",
             "packages/cli/src/main.ts",
-            "        ...(answered.length > 0 ? { failedAt: answered.join(' or ') } : {}),\n",
-            "        ...(answered.length < 0 ? { failedAt: answered.join(' or ') } : {}),\n",
+            "      const failedAt = failedBatch ?? (answered.length > 0 ? answered.join(' or ') : null)\n",
+            "      const failedAt = failedBatch ?? (answered.length < 0 ? answered.join(' or ') : null)\n",
             "a step that ends on a named error raised from an answer prints failed with no failedAt, so the report does not say which answer the step failed on",
         ),
     )
@@ -22971,6 +22992,648 @@ VERDICTS["cli-selftest-prints-no-text-a-database-answered"] = ExpectedVerdict(
     "packages/cli/test/selftest.test.ts",
     "what selftest says of a database whose answer cannot be read exits as a defect of the CLI for no answer of the database: every label it sends, bent four ways, ends the run as passed, as refused, or as answered otherwise",
     "mutation-verdict:behavior:cli-selftest-prints-no-text-a-database-answered",
+)
+# What one purge walk says when it ends. A unit that a purge of this walk may have freed is
+# tried again, though a condition no purge frees keeps it too, so the walk reports no reason it
+# made untrue itself. A unit another purger took is counted among those that left, so what it
+# kept is tried again. And a walk that reached its end says no more remains. The builder of a
+# purge builds none for a key that names no parent.
+MUTATION_SPECS.extend(
+    (
+        (
+            "purge-walk-tries-again-a-unit-another-condition-keeps-too",
+            "packages/core/src/retention-walk.ts",
+            "    const freeable = FREED_BY_A_PURGE.filter((condition) => !admission.holds[condition])\n",
+            "    const freeable = FREED_BY_A_PURGE.filter((condition) => !admission.holds[condition])\n    if (Object.values(admission.holds).filter((holds) => !holds).length > freeable.length) return false\n",
+            "a unit kept by its parent and by a condition no purge frees is not read again after the walk took the parent, so the walk reports the parent as a reason it made untrue itself",
+        ),
+        (
+            "purge-walk-counts-a-gone-unit-among-those-that-left",
+            "packages/core/src/retention-walk.ts",
+            "    kept.delete(taskId)\n    leftAt.set(taskId, leftAt.size)\n",
+            "    kept.delete(taskId)\n    if (seen.as !== 'gone') leftAt.set(taskId, leftAt.size)\n",
+            "a unit kept by a unit another purger took is not tried again, so the walk ends with a unit kept for a reason that is no longer true",
+        ),
+        (
+            "purge-walk-says-no-more-when-it-reached-its-end",
+            "packages/core/src/retention-walk.ts",
+            "    more: failed !== null || unread || owing,\n",
+            "    more: true,\n",
+            "every walk says more remains, so no command reads as a run that reached its end and what such a run holds is asserted of none",
+        ),
+        (
+            "purge-builder-builds-nothing-for-a-key-that-names-no-parent",
+            "packages/core/src/statements/purge.ts",
+            "  if (!parent.known) {\n    throw new TypeError(\n      \"purge-unit: the unit's key is in the engine's namespace and names no parent, so no purge is built\",\n    )\n  }\n  return markUnitPurge(purgeCas({ ...binds, parentTaskId: parent.taskId }))\n",
+            "  return markUnitPurge(purgeCas({ ...binds, parentTaskId: parent.known ? parent.taskId : null }))\n",
+            "a purge is built for a unit whose key is in the engine's namespace and names no parent, as for a unit with no parent, and the condition on its parent is not asked",
+        ),
+    )
+)
+VERDICTS["purge-walk-tries-again-a-unit-another-condition-keeps-too"] = ExpectedVerdict(
+    "behavior",
+    "packages/core/test/retention-walk.test.ts",
+    "one walk is one pass reports no reason it made untrue itself, when it reached its end: a unit kept by its parent and by a condition no purge frees, and the same walk run again says the same",
+    "mutation-verdict:behavior:purge-walk-reports-no-reason-it-made-untrue",
+)
+VERDICTS["purge-walk-counts-a-gone-unit-among-those-that-left"] = ExpectedVerdict(
+    "behavior",
+    "packages/core/test/retention-walk.test.ts",
+    "one walk is one pass tries again a unit that a unit it lists as gone had kept: a parent another purger takes, a parent whose purge is delivered twice, and the holder of an outcome",
+    "mutation-verdict:behavior:purge-walk-counts-a-gone-unit-among-those-that-left",
+)
+VERDICTS["purge-walk-says-no-more-when-it-reached-its-end"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/purge-twin.test.ts",
+    "purge is the retention port and nothing else [libsql] after each command the units it printed are the units the model lets go, each gone whole with its rows, and nothing else changed",
+    "mutation-verdict:behavior:cli-purge-twin-reaches-the-end-of-a-run",
+)
+VERDICTS["purge-builder-builds-nothing-for-a-key-that-names-no-parent"] = ExpectedVerdict(
+    "behavior",
+    "packages/core/test/retention.test.ts",
+    "the builder of a purge builds no purge for a unit whose key is in the engine's namespace and names no parent",
+    "mutation-verdict:behavior:purge-builder-builds-nothing-for-a-key-that-names-no-parent",
+)
+# What the purge command's twin holds beside the units: a purge writes no table but the
+# protocol's, and the reasons a kept unit prints are the conditions the port says do not hold.
+MUTATION_SPECS.extend(
+    (
+        (
+            "cli-purge-changes-nothing-beside-the-protocol-tables",
+            "packages/store-libsql/src/retention.ts",
+            "      run: (batch: FencedBatch) => batch.run(this.db),\n",
+            "      run: async (batch: FencedBatch) => {\n        await this.db.batch('plant', [\n          { sql: 'CREATE TABLE IF NOT EXISTS plant (x)', args: [] },\n          { sql: 'INSERT INTO plant VALUES (1)', args: [] },\n        ])\n        return batch.run(this.db)\n      },\n",
+            "every call of the retention port writes a row to a table that is not the protocol's, and a purge reads as having changed only what it printed",
+        ),
+        (
+            "cli-purge-prints-the-reasons-the-model-gives",
+            "packages/cli/src/purge.ts",
+            "    (condition) => !admission.holds[condition],\n  )\n  const reasons",
+            "    (condition) => !admission.holds[condition] && condition !== 'parentCannotRunAgain',\n  )\n  const reasons",
+            "a unit kept because its parent can run again prints no reason for it, so an operator reads a kept unit with nothing that keeps it",
+        ),
+    )
+)
+VERDICTS["cli-purge-changes-nothing-beside-the-protocol-tables"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/purge-twin.test.ts",
+    "purge is the retention port and nothing else [libsql] after each command the units it printed are the units the model lets go, each gone whole with its rows, and nothing else changed",
+    "mutation-verdict:behavior:cli-purge-changes-nothing-beside-the-protocol-tables",
+)
+VERDICTS["cli-purge-prints-the-reasons-the-model-gives"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/purge-twin.test.ts",
+    "purge is the retention port and nothing else [libsql] after each command the units it printed are the units the model lets go, each gone whole with its rows, and nothing else changed",
+    "mutation-verdict:behavior:cli-purge-prints-the-reasons-the-model-gives",
+)
+# What the fault matrix requires of a cell's purge walks. Each thing the judge names has a
+# phase that lacks it, and the cells themselves run the second purge as a new process that
+# moves the clock itself.
+MUTATION_SPECS.extend(
+    (
+        (
+            "fault-matrix-purge-judge-names-a-purge-in-doubt-that-is-not-listed",
+            "packages/conformance/src/fault-matrix.ts",
+            "  if (JSON.stringify(inDoubt) !== JSON.stringify(named)) {\n",
+            "  if (inDoubt.length > named.length) {\n",
+            "a purge whose outcome is not known and that the walk does not list is named by nothing, so a unit in doubt can go unreported",
+        ),
+        (
+            "fault-matrix-purge-judge-names-a-unit-listed-in-doubt-with-no-purge-in-doubt",
+            "packages/conformance/src/fault-matrix.ts",
+            "  if (JSON.stringify(inDoubt) !== JSON.stringify(named)) {\n",
+            "  if (inDoubt.length < named.length) {\n",
+            "a walk that lists a unit in doubt when no purge of it was in doubt is named by nothing",
+        ),
+        (
+            "fault-matrix-purge-judge-names-a-dry-run-that-read-nothing",
+            "packages/conformance/src/fault-matrix.ts",
+            "  if (reachedRetention && first.dry !== null && first.dry.examined === 0) {\n",
+            "  if (reachedRetention && first.dry !== null && first.dry.examined < 0) {\n",
+            "a dry run of a live process that examined no candidate is named by nothing, so a retention phase that reads nothing passes",
+        ),
+        (
+            "fault-matrix-purge-judge-names-a-purge-that-failed-with-no-crash",
+            "packages/conformance/src/fault-matrix.ts",
+            "  if (!crashed && (failedAt(first.dry) !== null || failedAt(first.purge) !== null)) {\n",
+            "  if (!crashed && failedAt(first.dry) !== null) {\n",
+            "a purge that failed when no process crashed is named by nothing",
+        ),
+        (
+            "fault-matrix-purge-judge-names-a-crash-with-no-second-process",
+            "packages/conformance/src/fault-matrix.ts",
+            "  if (crashed !== (after !== null)) {\n",
+            "  if (!crashed && after !== null) {\n",
+            "a crash that no second process followed is named by nothing, so a cell whose purge a crash stopped is judged on the dead process alone",
+        ),
+        (
+            "fault-matrix-purge-judge-names-a-second-process-that-was-not-answered",
+            "packages/conformance/src/fault-matrix.ts",
+            "    if (failedAt(walks.dry) !== null || failedAt(walks.purge) !== null) {\n",
+            "    if (failedAt(null) !== null) {\n",
+            "a second process whose walks failed is not named as one that was not answered",
+        ),
+        (
+            "fault-matrix-purge-judge-names-a-second-dry-run-that-missed-a-candidate",
+            "packages/conformance/src/fault-matrix.ts",
+            "    if (walks.dry?.examined !== left) {\n",
+            "    if (walks.dry === null) {\n",
+            "a second dry run that examined fewer candidates than the first process left is named by nothing",
+        ),
+        (
+            "fault-matrix-purge-judge-names-a-second-purge-that-settled-too-few",
+            "packages/conformance/src/fault-matrix.ts",
+            "    if (walks.purge.more || settled !== left) {\n",
+            "    if (walks.purge.more) {\n",
+            "a second purge that settled fewer units than the first process left is named by nothing",
+        ),
+        (
+            "fault-matrix-purge-judge-names-a-second-purge-that-says-more-remains",
+            "packages/conformance/src/fault-matrix.ts",
+            "    if (walks.purge.more || settled !== left) {\n",
+            "    if (settled !== left) {\n",
+            "a second purge that says more remains is named by nothing",
+        ),
+        (
+            "fault-matrix-purge-judge-names-a-retention-crash-that-left-nothing",
+            "packages/conformance/src/fault-matrix.ts",
+            "    if (reachedRetention && left === 0) {\n",
+            "    if (reachedRetention && left < 0) {\n",
+            "a crash in the retention phase that left the second process nothing to examine is named by nothing, so a second purge that reads nothing passes",
+        ),
+        (
+            "fault-matrix-purge-judge-names-an-ended-task-neither-taken-nor-kept",
+            "packages/conformance/src/fault-matrix.ts",
+            "    if (endedAfter !== walks.purge.kept.length) {\n",
+            "    if (endedAfter < walks.purge.kept.length) {\n",
+            "an ended task that the second purge neither took nor listed as kept is named by nothing",
+        ),
+        (
+            "fault-matrix-purge-second-process-moves-the-clock-itself",
+            "packages/conformance/src/fault-matrix.ts",
+            "      await f.admin.setFakeNowEpochMs(now)\n      const listed = await f\n",
+            "      const listed = await f\n",
+            "the second process purges at the instant the dead process left the clock at, so after a crash before the retention phase it examines nothing",
+        ),
+        (
+            "fault-matrix-purge-second-process-is-a-new-one",
+            "packages/conformance/src/fault-matrix.ts",
+            "        walked.second = await matrixPurgeWalks(f.retentionOver(simDb), true)\n",
+            "        walked.second = walked.first\n",
+            "the second purge of a crashed cell is what the dead process sent, which the simulation answered with nothing, so no purge follows a crash",
+        ),
+    )
+)
+VERDICTS["fault-matrix-purge-judge-names-a-purge-in-doubt-that-is-not-listed"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks names a-purge-in-doubt-that-is-not-listed",
+    "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
+)
+VERDICTS["fault-matrix-purge-judge-names-a-unit-listed-in-doubt-with-no-purge-in-doubt"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks names a-unit-listed-in-doubt-by-a-walk-that-failed-at-its-listing",
+    "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
+)
+VERDICTS["fault-matrix-purge-judge-names-a-dry-run-that-read-nothing"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks names a-dry-run-of-a-live-process-that-read-nothing",
+    "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
+)
+VERDICTS["fault-matrix-purge-judge-names-a-purge-that-failed-with-no-crash"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks names a-walk-that-failed-under-a-duplicate",
+    "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
+)
+VERDICTS["fault-matrix-purge-judge-names-a-crash-with-no-second-process"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks names a-crash-with-no-second-process",
+    "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
+)
+VERDICTS["fault-matrix-purge-judge-names-a-second-process-that-was-not-answered"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks names a-second-process-that-was-not-answered",
+    "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
+)
+VERDICTS["fault-matrix-purge-judge-names-a-second-dry-run-that-missed-a-candidate"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks names a-second-dry-run-that-missed-a-candidate",
+    "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
+)
+VERDICTS["fault-matrix-purge-judge-names-a-second-purge-that-settled-too-few"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks names a-second-purge-that-settled-too-few",
+    "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
+)
+VERDICTS["fault-matrix-purge-judge-names-a-second-purge-that-says-more-remains"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks names a-second-process-that-was-not-answered",
+    "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
+)
+VERDICTS["fault-matrix-purge-judge-names-a-retention-crash-that-left-nothing"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks names a-crash-in-the-retention-phase-that-left-nothing",
+    "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
+)
+VERDICTS["fault-matrix-purge-judge-names-an-ended-task-neither-taken-nor-kept"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks names an-ended-task-the-second-purge-neither-took-nor-kept",
+    "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
+)
+VERDICTS["fault-matrix-purge-second-process-moves-the-clock-itself"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks finds nothing in the cells themselves: a crash at a purge, at the listing, at the read of the barrier and late in the workload, on libSQL",
+    "mutation-verdict:behavior:fault-matrix-purge-second-process-is-a-new-one",
+)
+VERDICTS["fault-matrix-purge-second-process-is-a-new-one"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/fault-matrix-purge-findings.test.ts",
+    "what the fault matrix requires of a cell's purge walks finds nothing in the cells themselves: a crash at a purge, at the listing, at the read of the barrier and late in the workload, on libSQL",
+    "mutation-verdict:behavior:fault-matrix-purge-second-process-is-a-new-one",
+)
+# What selftest says of a store that kept no record, and of a key that missed. What a text
+# report prints of a control character and of a value an operator typed. What the week receipt
+# says of a purge that was no run.
+MUTATION_SPECS.extend(
+    (
+        (
+            "cli-selftest-fails-over-a-store-that-kept-no-record",
+            "packages/cli/src/main.ts",
+            "    if (store.sent().length === sentBefore) {\n      ended.stopped = NO_RECORD_OF_WHAT_WAS_SENT\n",
+            "    if (store.sent().length < sentBefore) {\n      ended.stopped = NO_RECORD_OF_WHAT_WAS_SENT\n",
+            "selftest over an opener that keeps no record of what was sent reads every label as not sent and passes",
+        ),
+        (
+            "cli-selftest-says-which-way-a-key-missed",
+            "packages/cli/src/selftest.ts",
+            "  return found === null\n    ? `${key} finds no task, not the task spawned under it`\n",
+            "  return found !== null\n    ? `${key} finds no task, not the task spawned under it`\n",
+            "selftest says a key that found another task found none, and that a key that found none found another",
+        ),
+        (
+            "cli-text-report-escapes-what-breaks-a-line",
+            "packages/cli/src/render.ts",
+            "const BREAKS_OR_CONTROLS = /[\\p{Cc}\\p{Zl}\\p{Zp}]/gu\n",
+            "const BREAKS_OR_CONTROLS = /[\\n]/gu\n",
+            "a text report prints a carriage return, an escape character and a line separator of a name or a value as they are, so a value can redraw or break the line it is on",
+        ),
+        (
+            "cli-text-report-is-one-line-a-field",
+            "packages/cli/src/render.ts",
+            "    lines.push(`${indent}${oneLine(name)}:${shown === undefined ? '' : ` ${oneLine(shown)}`}`)\n",
+            "    lines.push(`${indent}${oneLine(name)}:${shown === undefined ? '' : ` ${shown}`}`)\n",
+            "a value an operator typed with a line break in it prints as two lines of a text report, the second of which reads as a field",
+        ),
+        (
+            "week-receipt-says-which-purge-was-no-run",
+            "apps/dogfood/src/week-receipt.ts",
+            "              : NOT_A_RUN_OF_A_PURGE,\n",
+            "              : 'a purge report of the queue',\n",
+            "a day whose purge was refused reads as holding a purge report of the queue, so the week's check reads a refusal as a run",
+        ),
+    )
+)
+VERDICTS["cli-selftest-fails-over-a-store-that-kept-no-record"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/selftest.test.ts",
+    "the record of what a command sent is what selftest reads its labels from, so an opener that keeps none fails the run at its first step, where it would pass with every label not sent",
+    "mutation-verdict:behavior:cli-selftest-fails-over-a-store-that-kept-no-record",
+)
+VERDICTS["cli-selftest-says-which-way-a-key-missed"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/selftest.test.ts",
+    "what selftest says of a database whose answer cannot be read exits as a defect of the CLI for no answer of the database: every label it sends, bent four ways, ends the run as passed, as refused, or as answered otherwise",
+    "mutation-verdict:behavior:cli-selftest-says-which-way-a-key-missed",
+)
+VERDICTS["cli-text-report-escapes-what-breaks-a-line"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/redaction.test.ts",
+    "a text report prints each control character and line separator of a name or a value as an escape, and a line break only between fields",
+    "mutation-verdict:behavior:cli-text-report-escapes-what-breaks-a-line",
+)
+VERDICTS["cli-text-report-is-one-line-a-field"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/redaction.test.ts",
+    "a text report is one line of text for one field whatever an operator types: every argument of every line of the sentinel sweep, for every command, with --reveal and without",
+    "mutation-verdict:behavior:cli-text-report-is-one-line-a-field",
+)
+VERDICTS["week-receipt-says-which-purge-was-no-run"] = ExpectedVerdict(
+    "behavior",
+    "packages/cli/test/week-receipt.test.ts",
+    "the week receipt checker reads no refusal of the command as a run of a purge: a day that holds one is malformed, and one refused because the test clock was set refuses the week for the clock",
+    "mutation-verdict:behavior:week-receipt-says-which-purge-was-no-run",
+)
+# The words of a refused value. No check converts an object to print it, each numeric check
+# throws its own kind for one, the retention port refuses an object where a member is a number
+# by the kind that member is refused with, and it reads no member that its argument only
+# inherits.
+MUTATION_SPECS.extend(
+    (
+        (
+            "refused-value-converts-no-object",
+            "packages/core/src/validate.ts",
+            "  if (typeof value !== 'object' || value === null) return stringFrom(value)\n",
+            "  if (typeof value !== 'object' || value === null || true) return stringFrom(value)\n",
+            "a check that refuses an object converts it to print it, so an object whose conversion throws ends the check with that error and not with the refusal",
+        ),
+        (
+            "numeric-checks-refuse-an-object-by-their-own-kind",
+            "packages/core/src/validate.ts",
+            "      `${name} must be an integer in [${min}, ${MAX_COUNT}], got ${refusedValue(value)}`,\n",
+            "      `${name} must be an integer in [${min}, ${MAX_COUNT}], got ${value}`,\n",
+            "a count that is an object whose conversion throws ends the check with the conversion's error, where a caller catches the check's own kind",
+        ),
+        (
+            "retention-port-refuses-an-object-by-its-members-kind",
+            "packages/core/src/retention.ts",
+            "        `retention policy ${member} must be a whole number of seconds from ${MIN_RETENTION_SECONDS} to ${MAX_RETENTION_SECONDS}, got ${refusedValue(seconds)}`,\n",
+            "        `retention policy ${member} must be a whole number of seconds from ${MIN_RETENTION_SECONDS} to ${MAX_RETENTION_SECONDS}, got ${stringFrom(seconds)}`,\n",
+            "a retention policy whose window is an object that cannot be converted ends the call with the conversion's error and not with the port's refusal",
+        ),
+        (
+            "retention-port-reads-no-inherited-member",
+            "packages/core/src/retention.ts",
+            "  const members = objectKeys(value)\n",
+            "  const members: string[] = []\n  for (const member in value) members.push(member)\n",
+            "the retention port reads a member its argument only inherits, so a call answers by a prototype's value where the same call with the member left out answers by the default",
+        ),
+    )
+)
+VERDICTS["refused-value-converts-no-object"] = ExpectedVerdict(
+    "behavior",
+    "packages/core/test/refused-value.test.ts",
+    "the words of a refused value names an object, an array or a function by what it is, and converts none",
+    "mutation-verdict:behavior:refused-value-converts-no-object",
+)
+VERDICTS["numeric-checks-refuse-an-object-by-their-own-kind"] = ExpectedVerdict(
+    "behavior",
+    "packages/core/test/refused-value.test.ts",
+    "the words of a refused value lets each numeric check throw its own kind for a value it cannot write out",
+    "mutation-verdict:behavior:numeric-checks-refuse-an-object-by-their-own-kind",
+)
+VERDICTS["retention-port-refuses-an-object-by-its-members-kind"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "what the retention port refuses [libsql] refuses an object where a member is a number or a string by the kind that member is refused with, for every member the port reads, and sends nothing",
+    "mutation-verdict:behavior:retention-port-refuses-an-object-by-its-members-kind",
+    "packages/conformance/src/retention-purge.ts",
+)
+VERDICTS["retention-port-reads-no-inherited-member"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "what the retention port refuses [libsql] answers a call whose argument only inherits a member as the call that leaves the member out, for every member the port reads",
+    "mutation-verdict:behavior:retention-port-reads-no-inherited-member",
+    "packages/conformance/src/retention-purge.ts",
+)
+# What the cases of an ending's stamp can fail for. A stamp case compares the batch that was
+# sent with the corpus, a shape listed with no path fails the inventory, and the healthy call
+# of a cell over an ended task names the task the engine ended.
+MUTATION_SPECS.extend(
+    (
+        (
+            "stamp-case-compares-the-batch-with-the-corpus",
+            "packages/conformance/src/sql-corpus.ts",
+            "        held.length === sent.length &&\n",
+            "",
+            "a batch that holds one statement more than a shape of the corpus reads as that shape, so a store that compiled a statement list the corpus does not hold passes its stamp case",
+        ),
+        (
+            "retention-a-terminal-batch-shape-listed-with-no-path-has-no-stamp-case",
+            "packages/conformance/src/retention.ts",
+            "    (ENDINGS[`${label}/${variant}`] ?? []).map((ending) => ({ label, variant, ending })),\n",
+            "    (variant === 'retrying' ? [] : (ENDINGS[`${label}/${variant}`] ?? [])).map((ending) => ({\n      label,\n      variant,\n      ending,\n    })),\n",
+            "a shape that is listed and has no stamp case passes the inventory, so a wrong stamp from its statement fails nothing",
+        ),
+        (
+            "write-label-cell-over-an-ended-task-names-the-task-the-engine-ended",
+            "packages/conformance/src/poison-matrix.ts",
+            "    const healthy = await invoke(label, ports, healthyTarget).then(\n",
+            "    const healthy = await invoke(label, ports, HEALTHY_INVOCATION).then(\n",
+            "the healthy call of a cell names a child seeded by hand with no stamp, so no cell observes that the call recorded the task the engine ended",
+        ),
+    )
+)
+VERDICTS["stamp-case-compares-the-batch-with-the-corpus"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/retention-reds.test.ts",
+    "the stamp case of each path holds the batch that was sent to the corpus fail/final, a failure no retry follows: a batch that holds a statement the corpus does not is not what the case expects",
+    "mutation-verdict:behavior:stamp-case-compares-the-batch-with-the-corpus",
+)
+VERDICTS["retention-a-terminal-batch-shape-listed-with-no-path-has-no-stamp-case"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "retention conformance [libsql] the stamp of an ending ends a task through every shape a terminal label compiles to",
+    "mutation-verdict:behavior:retention-every-terminal-batch-shape-has-a-stamp-case",
+    "packages/conformance/src/retention.ts",
+)
+VERDICTS["write-label-cell-over-an-ended-task-names-the-task-the-engine-ended"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "retention conformance [libsql] a write label over a task that had ended record-task-done leaves the stamp of a completed task where its ending put it",
+    "mutation-verdict:behavior:write-label-cell-over-an-ended-task",
+    "packages/conformance/src/retention.ts",
+)
+# Which test files run once for each selected dialect. The reader takes every shape of an
+# import of the selection and of a read of its variable, and takes a comment, a string and
+# another name as none. The enrollment case reads the jobs that run the script, and requires
+# each file the reader finds to be a path the script runs or to be left out with a reason that
+# still holds.
+MUTATION_SPECS.extend(
+    (
+        (
+            "per-dialect-reader-reads-an-import-by-the-name-it-was-exported-under",
+            "packages/conformance/test/per-dialect-files.ts",
+            "    if (node.type === 'ImportSpecifier') return selects(nameOf(node.imported))\n",
+            "    if (node.type === 'ImportSpecifier') return selects(nameOf(node.local))\n",
+            "a file that imports the selection under another local name reads as taking none, so it runs on no dialect's job and nothing says so",
+        ),
+        (
+            "per-dialect-reader-reads-a-member-of-a-namespace-import",
+            "packages/conformance/test/per-dialect-files.ts",
+            "      if (object?.type === 'Identifier' && namespaces.has(nameOf(object) ?? '')) {\n        return selects(memberName(node))\n      }\n",
+            "",
+            "a file that reads the selection as a member of a namespace import reads as taking none",
+        ),
+        (
+            "per-dialect-reader-reads-a-member-of-a-dynamic-import",
+            "packages/conformance/test/per-dialect-files.ts",
+            "      if (object?.type === 'ImportExpression') return selects(memberName(node))\n",
+            "",
+            "a file that reads the selection as a member of a dynamic import reads as taking none",
+        ),
+        (
+            "per-dialect-reader-reads-a-computed-read-of-the-variable",
+            "packages/conformance/test/per-dialect-files.ts",
+            "      return memberName(node) === SELECTION_VARIABLE\n",
+            "      return !node.computed && memberName(node) === SELECTION_VARIABLE\n",
+            "a file that reads the selection's variable by a quoted name reads as taking none",
+        ),
+        (
+            "per-dialect-reader-reads-a-destructured-read-of-the-variable",
+            "packages/conformance/test/per-dialect-files.ts",
+            "      return names.includes(SELECTION_VARIABLE) || (ofAModule && names.some(selects))\n",
+            "      return ofAModule && names.some(selects)\n",
+            "a file that takes the selection's variable out of the environment by a pattern reads as taking none",
+        ),
+        (
+            "per-dialect-reader-reads-a-name-whole",
+            "packages/conformance/test/per-dialect-files.ts",
+            "    name !== undefined && SELECTS.includes(name)\n",
+            "    name !== undefined && SELECTS.some((each) => name.startsWith(each))\n",
+            "a file that imports another name that begins as a name of the selection does reads as taking the selection, and is required on every dialect's job",
+        ),
+        (
+            "per-dialect-reader-reads-a-computed-member-only-by-a-literal",
+            "packages/conformance/test/per-dialect-files.ts",
+            "  if (node.computed === true) return property?.type === 'Literal' ? nameOf(property) : undefined\n",
+            "",
+            "a member read by a variable whose name is the selection's reads as a read of the selection",
+        ),
+        (
+            "per-dialect-reader-reads-a-member-only-of-a-namespace",
+            "packages/conformance/test/per-dialect-files.ts",
+            "      if (object?.type === 'Identifier' && namespaces.has(nameOf(object) ?? '')) {\n",
+            "      if (object?.type === 'Identifier') {\n",
+            "a member of any object, named as the selection is, reads as the selection of a module",
+        ),
+        (
+            "per-dialect-files-read-the-jobs-that-run-the-script",
+            ".github/workflows/ci.yml",
+            "      - run: bash packages/conformance/bin/dialect-conformance.sh mysql\n",
+            "      - run: bash packages/conformance/bin/dialect-conformance.sh postgres\n",
+            "no job runs the script for MySQL, and the case that holds the script's list still passes as if one did",
+        ),
+        (
+            "per-dialect-files-search-meets-the-list",
+            "packages/conformance/bin/dialect-conformance.sh",
+            "DURABLERUN_CONFORMANCE_DIALECTS=\"$dialect\" pnpm exec vitest run \\\n",
+            "DURABLERUN_CONFORMANCE_DIALECTS=\"$dialect\" pnpm exec vitest \\\n  run \\\n",
+            "the case finds no list of files in the script and passes over an empty one",
+        ),
+        (
+            "per-dialect-files-listed-paths-are-there",
+            "packages/conformance/bin/dialect-conformance.sh",
+            "  packages/cli/test/selftest.test.ts \\\n",
+            "  packages/cli/test/selftests.test.ts \\\n",
+            "the script names a file that is not there, so the job runs one file fewer than it lists",
+        ),
+        (
+            "per-dialect-files-are-run-or-left-out-with-a-reason",
+            "packages/conformance/bin/dialect-conformance.sh",
+            "  packages/cli/test/purge-twin.test.ts \\\n",
+            "",
+            "a test file that runs once for each selected dialect is run by no dialect's job and is named by nothing",
+        ),
+        (
+            "per-dialect-files-left-out-take-the-selection",
+            "packages/conformance/test/per-dialect-files.ts",
+            "  'parseDialectSelection',\n",
+            "",
+            "a file left out with a reason no longer reads as taking the selection, so its entry names a file the rule does not reach",
+        ),
+        (
+            "per-dialect-files-left-out-are-not-run",
+            "packages/conformance/bin/dialect-conformance.sh",
+            "  packages/conformance/test/libsql.test.ts \\\n",
+            "  packages/conformance/test/libsql.test.ts \\\n  packages/conformance/test/dialect-selection.test.ts \\\n",
+            "a file the list leaves out with a reason is run by the script as well, so the reason is no longer true",
+        ),
+    )
+)
+VERDICTS["per-dialect-reader-reads-an-import-by-the-name-it-was-exported-under"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/per-dialect-files.test.ts",
+    "the reader of which test files run once for each selected dialect reads every shape of an import of the selection, and of a read of its variable, as taking it",
+    "mutation-verdict:behavior:per-dialect-reader-finds-every-shape",
+)
+VERDICTS["per-dialect-reader-reads-a-member-of-a-namespace-import"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/per-dialect-files.test.ts",
+    "the reader of which test files run once for each selected dialect reads every shape of an import of the selection, and of a read of its variable, as taking it",
+    "mutation-verdict:behavior:per-dialect-reader-finds-every-shape",
+)
+VERDICTS["per-dialect-reader-reads-a-member-of-a-dynamic-import"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/per-dialect-files.test.ts",
+    "the reader of which test files run once for each selected dialect reads every shape of an import of the selection, and of a read of its variable, as taking it",
+    "mutation-verdict:behavior:per-dialect-reader-finds-every-shape",
+)
+VERDICTS["per-dialect-reader-reads-a-computed-read-of-the-variable"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/per-dialect-files.test.ts",
+    "the reader of which test files run once for each selected dialect reads every shape of an import of the selection, and of a read of its variable, as taking it",
+    "mutation-verdict:behavior:per-dialect-reader-finds-every-shape",
+)
+VERDICTS["per-dialect-reader-reads-a-destructured-read-of-the-variable"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/per-dialect-files.test.ts",
+    "the reader of which test files run once for each selected dialect reads every shape of an import of the selection, and of a read of its variable, as taking it",
+    "mutation-verdict:behavior:per-dialect-reader-finds-every-shape",
+)
+VERDICTS["per-dialect-reader-reads-a-name-whole"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/per-dialect-files.test.ts",
+    "the reader of which test files run once for each selected dialect reads a comment, a string, a default import, a re-export and another name as taking none",
+    "mutation-verdict:behavior:per-dialect-reader-reads-no-comment-or-string",
+)
+VERDICTS["per-dialect-reader-reads-a-computed-member-only-by-a-literal"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/per-dialect-files.test.ts",
+    "the reader of which test files run once for each selected dialect reads a comment, a string, a default import, a re-export and another name as taking none",
+    "mutation-verdict:behavior:per-dialect-reader-reads-no-comment-or-string",
+)
+VERDICTS["per-dialect-reader-reads-a-member-only-of-a-namespace"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/per-dialect-files.test.ts",
+    "the reader of which test files run once for each selected dialect reads a comment, a string, a default import, a re-export and another name as taking none",
+    "mutation-verdict:behavior:per-dialect-reader-reads-no-comment-or-string",
+)
+VERDICTS["per-dialect-files-read-the-jobs-that-run-the-script"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/enrollment.test.ts",
+    "a dialect with a CI job of its own runs every test file that runs once for each selected dialect finds them by what they import, and requires each to be a path the script runs or to be named with its reason",
+    "mutation-verdict:behavior:per-dialect-files-read-the-jobs-that-run-the-script",
+)
+VERDICTS["per-dialect-files-search-meets-the-list"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/enrollment.test.ts",
+    "a dialect with a CI job of its own runs every test file that runs once for each selected dialect finds them by what they import, and requires each to be a path the script runs or to be named with its reason",
+    "mutation-verdict:behavior:per-dialect-files-search-meets-the-list",
+)
+VERDICTS["per-dialect-files-listed-paths-are-there"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/enrollment.test.ts",
+    "a dialect with a CI job of its own runs every test file that runs once for each selected dialect finds them by what they import, and requires each to be a path the script runs or to be named with its reason",
+    "mutation-verdict:behavior:per-dialect-files-listed-paths-are-there",
+)
+VERDICTS["per-dialect-files-are-run-or-left-out-with-a-reason"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/enrollment.test.ts",
+    "a dialect with a CI job of its own runs every test file that runs once for each selected dialect finds them by what they import, and requires each to be a path the script runs or to be named with its reason",
+    "mutation-verdict:behavior:per-dialect-files-are-run-or-left-out-with-a-reason",
+)
+VERDICTS["per-dialect-files-left-out-take-the-selection"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/enrollment.test.ts",
+    "a dialect with a CI job of its own runs every test file that runs once for each selected dialect finds them by what they import, and requires each to be a path the script runs or to be named with its reason",
+    "mutation-verdict:behavior:per-dialect-files-left-out-take-the-selection",
+)
+VERDICTS["per-dialect-files-left-out-are-not-run"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/enrollment.test.ts",
+    "a dialect with a CI job of its own runs every test file that runs once for each selected dialect finds them by what they import, and requires each to be a path the script runs or to be named with its reason",
+    "mutation-verdict:behavior:per-dialect-files-left-out-are-not-run",
 )
 
 MUTATIONS = [
@@ -24462,6 +25125,51 @@ DYNAMIC_BEHAVIOR_VERDICT_TITLE_REASONS = {
     "legacy-wait-step-backfill": (
         "the Vitest title is generated from the migration-derived table, column, "
         "and version tuple"
+    ),
+    "purge-walk-says-no-more-when-it-reached-its-end": (
+        "the case runs once for each selected dialect, and its title carries the dialect"
+    ),
+    "cli-purge-changes-nothing-beside-the-protocol-tables": (
+        "the case runs once for each selected dialect, and its title carries the dialect"
+    ),
+    "cli-purge-prints-the-reasons-the-model-gives": (
+        "the case runs once for each selected dialect, and its title carries the dialect"
+    ),
+    "fault-matrix-purge-judge-names-a-purge-in-doubt-that-is-not-listed": (
+        "the case runs once for each thing the judge names, and its title carries that name"
+    ),
+    "fault-matrix-purge-judge-names-a-unit-listed-in-doubt-with-no-purge-in-doubt": (
+        "the case runs once for each thing the judge names, and its title carries that name"
+    ),
+    "fault-matrix-purge-judge-names-a-dry-run-that-read-nothing": (
+        "the case runs once for each thing the judge names, and its title carries that name"
+    ),
+    "fault-matrix-purge-judge-names-a-purge-that-failed-with-no-crash": (
+        "the case runs once for each thing the judge names, and its title carries that name"
+    ),
+    "fault-matrix-purge-judge-names-a-crash-with-no-second-process": (
+        "the case runs once for each thing the judge names, and its title carries that name"
+    ),
+    "fault-matrix-purge-judge-names-a-second-process-that-was-not-answered": (
+        "the case runs once for each thing the judge names, and its title carries that name"
+    ),
+    "fault-matrix-purge-judge-names-a-second-dry-run-that-missed-a-candidate": (
+        "the case runs once for each thing the judge names, and its title carries that name"
+    ),
+    "fault-matrix-purge-judge-names-a-second-purge-that-settled-too-few": (
+        "the case runs once for each thing the judge names, and its title carries that name"
+    ),
+    "fault-matrix-purge-judge-names-a-second-purge-that-says-more-remains": (
+        "the case runs once for each thing the judge names, and its title carries that name"
+    ),
+    "fault-matrix-purge-judge-names-a-retention-crash-that-left-nothing": (
+        "the case runs once for each thing the judge names, and its title carries that name"
+    ),
+    "fault-matrix-purge-judge-names-an-ended-task-neither-taken-nor-kept": (
+        "the case runs once for each thing the judge names, and its title carries that name"
+    ),
+    "stamp-case-compares-the-batch-with-the-corpus": (
+        "the case runs once for each stamp case, and its title carries the label, the shape and the path"
     ),
 }
 
@@ -26917,7 +27625,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
                     TREE_CONDITIONS_WITHOUT_A_MUTATION.get(tree_rule_file, {}),
                 )
             )
-        if len(MUTATIONS) != 1528:
+        if len(MUTATIONS) != 1573:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18

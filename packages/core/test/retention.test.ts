@@ -285,7 +285,7 @@ describe('the builder of a purge', () => {
     for (const idempotencyKey of ['$spawn:', '$spawn:nonsense', '$spawn:9:short:site']) {
       expect(
         () => addUnitPurge(batch('purge-unit'), { ...UNIT, idempotencyKey }),
-        idempotencyKey,
+        'mutation-verdict:behavior:purge-builder-builds-nothing-for-a-key-that-names-no-parent',
       ).toThrow(/names no parent, so no purge is built/)
     }
     // A key of a caller's, a child's key and no key each name a parent or nobody.

@@ -55,8 +55,15 @@ describe('the words of a refused value', () => {
   })
 
   it('names an object, an array or a function by what it is, and converts none', () => {
+    const worded = (made: () => unknown): string => {
+      try {
+        return refusedValue(made())
+      } catch (error) {
+        return `threw ${String(error)}`
+      }
+    }
     expect(
-      Object.entries(UNCONVERTIBLE).map(([what, made]) => [what, refusedValue(made())]),
+      Object.entries(UNCONVERTIBLE).map(([what, made]) => [what, worded(made)]),
       'mutation-verdict:behavior:refused-value-converts-no-object',
     ).toEqual(Object.keys(UNCONVERTIBLE).map((what) => [what, 'an object']))
     expect(refusedValue([1, 2])).toBe('an array')

@@ -158,7 +158,7 @@ describe("what the fault matrix requires of a cell's purge walks", () => {
     it(`names ${name}`, () => {
       expect(
         matrixPurgeFindings(phase),
-        `mutation-verdict:behavior:fault-matrix-purge-findings:${name}`,
+        'mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks',
       ).toEqual(findings)
     })
   }
@@ -181,6 +181,9 @@ describe("what the fault matrix requires of a cell's purge walks", () => {
         ),
       )
     }
-    expect(outcomes).toEqual(cells.map(() => 'resolved'))
+    expect(
+      outcomes,
+      'mutation-verdict:behavior:fault-matrix-purge-second-process-is-a-new-one',
+    ).toEqual(cells.map(() => 'resolved'))
   }, 120_000)
 })
