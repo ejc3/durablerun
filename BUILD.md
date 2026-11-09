@@ -7118,8 +7118,8 @@ these three things; nothing else in the system does I/O, time, or randomness.
     reads integers.
   - Option for a number a double cannot hold in a hosted route's JSON, not built, with its
     trigger: `enqueue` and `emit` of the CLI refuse a document that holds a number which is
-    not finite once it is read, reads as zero and is not zero as written, or is an integer
-    a double cannot hold in any spelling. The hosted routes parse
+    not finite once it is read, reads as zero and is not zero as written, or is two to the
+    53rd or more and would be stored in other digits, in any spelling. The hosted routes parse
     and write a document with the same two functions and refuse neither, so a task
     enqueued over HTTP with `1e400` in its parameters holds `null` there. The check would
     move into the function that parses a task's JSON, for every caller. Trigger: the first

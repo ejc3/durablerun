@@ -594,8 +594,6 @@ describe('enqueue on libSQL', () => {
         // One past the largest integer a double keeps.
         onePastWithAFraction: '{"n":9007199254740993.0}',
         onePastWithAnExponent: '[-9007199254740993e0]',
-        // Ten to the 23rd is an integer no double is.
-        aPowerOfTen: '[1e23]',
         // Not zero as written, and zero once read.
         tooSmall: '{"x":1e-400}',
         tooSmallBelowZero: '[-0.1e-400]',
@@ -614,7 +612,6 @@ describe('enqueue on libSQL', () => {
           anExponentOfZero: notHeld,
           onePastWithAFraction: notHeld,
           onePastWithAnExponent: notHeld,
-          aPowerOfTen: notHeld,
           tooSmall: [2, 'usage', 'reads as zero'],
           tooSmallBelowZero: [2, 'usage', 'reads as zero'],
           tooLarge: [2, 'usage', 'not finite'],
@@ -691,6 +688,31 @@ describe('enqueue on libSQL', () => {
         sent: 0,
         unchanged: true,
       })
+      // A number of two to the 53rd or more is taken when its stored text denotes it, in any
+      // spelling: ten to the 23rd, which no double is and which is stored as the text the
+      // CLI prints for it, a number with a fraction and an exponent, the largest double, and
+      // twenty digits that end in the zeros the stored text ends in. A fraction below two to
+      // the 53rd is read as the double nearest it, as before, and here that is two to the
+      // 53rd.
+      const held =
+        '[1e23,1e+23,0.1e24,6.02214076e23,1.7976931348623157e+308,12345678901234567000,9007199254740991.5]'
+      const taken = await drive(db, [
+        'enqueue',
+        'report',
+        '--key',
+        'held',
+        '--params',
+        held,
+        ...writeFlags(db),
+      ])
+      const [claimed] = await db.store.claim(QUEUE, 'a-worker', { leaseSeconds: 60, limit: 1 })
+      expect(
+        [taken.exit, claimed?.paramsJson],
+        'mutation-verdict:behavior:cli-takes-a-number-its-stored-text-denotes',
+      ).toEqual([
+        0,
+        '[1e+23,1e+23,1e+23,6.02214076e+23,1.7976931348623157e+308,12345678901234567000,9007199254740992]',
+      ])
     }))
 
   it('answers a repeat the spawn answered when the task it found cannot be read back, and says the stored name is unknown and no mismatch', () =>

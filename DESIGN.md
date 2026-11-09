@@ -6524,13 +6524,18 @@ under how many of each outcome the walks reach.
   enqueued over HTTP, and `null` when none is given. A document that would not be stored as
   it was written is refused as a usage error that says which: a number that is not finite
   once it is read, as `1e400` is, a number that is not zero as it is written and reads as
-  zero, as `1e-400` is, or an integer a double cannot hold, as `12345678901234567890` is.
-  The refusal is over the number's value and not its spelling. An integer is refused
-  however it is written, with a fraction part of zeros or with an exponent too, so
-  `9007199254740993.0` and `1e23` are refused, and `9007199254740992.0` and `1e22`, which
-  a double holds, are taken. So what is stored, and what the printed digest is of, is what
-  the caller passed, in canonical form: the same values, with a fraction read as the double
-  nearest it. `emit --payload` is read the same way. A refusal of the port prints its words
+  zero, as `1e-400` is, or a number of two to the 53rd or more that its stored text does
+  not denote, as `12345678901234567890` is, which would be stored as `12345678901234567000`.
+  The refusal is over the number's value and not its spelling. From two to the 53rd on
+  every double is an integer, and the stored text is the shortest that reads back as the
+  double. So the number as written, its digits times a power of ten, is compared with the
+  number that text denotes, with a fraction or with none and whatever the sign of the
+  exponent. `9007199254740993.0`, `9007199254740992.5` and `12345678901234567890.5` are
+  refused. `9007199254740992.0`, `1e22`, `1e23`, which is stored as `1e+23`, and
+  `1.7976931348623157e+308` are taken. Below two to the 53rd a fraction is read as the
+  double nearest it. So what is stored, and what the printed digest is of, is what the
+  caller passed, in canonical form: the same values, with a fraction below two to the 53rd
+  read as the double nearest it. `emit --payload` is read the same way. A refusal of the port prints its words
   when it is of the queue or of the task name, the two strings the port checks before the
   parameters and the key, which core's own check of each decides. Any other refusal may quote the key, so its
   words print only with `--reveal`. The words are never searched for the key.
