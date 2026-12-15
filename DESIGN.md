@@ -1556,8 +1556,8 @@ One invocation executes one claimed run to its next suspension point:
   - The completion event outlives every await of it. Event cleanup must not
     remove one while its task can still be awaited, or a late await would
     register a wait that nothing will ever wake. Retention (§3.12) relaxes
-    this, which the maintainer approved on 2026-10-03: once a purge exists, a
-    completion event goes only with its task's whole unit, and an await after
+    this, which the maintainer approved on 2026-10-03: a purge takes a
+    completion event only with its task's whole unit, and an await after
     that is refused and registers nothing.
   - A timed await that comes due consumes its wait row and returns no
     outcome, and a later emit finds no row to wake.
@@ -3308,6 +3308,12 @@ are load-bearing):
      caller asked it to spare (§3.10). The table of strings names no string in these
      options, so core holds them in a table of their own, whose type names every member
      of `CancelOptions`: an option that type gains stops the build until it is held.
+     A member that table does not name is refused, because a switch that is misspelt
+     would read as the switch left off in the same way. The check reads each switch once
+     and hands the store's entry the switches it read, in an object of its own, so an
+     accessor cannot answer the check one value and the entry another. This holds for
+     these switches only: a string inside any other options object is read by the check
+     and again by the entry.
    - The refusal is `InvalidDurableStringError`. It names what the caller passed, it
      happens before an id is minted or anything is sent, and it is a rejected promise and
      never a throw.
@@ -4497,8 +4503,11 @@ not depend on careful reading:
   is asked and the budget refuses it, and each is a shape of its own. For each shape the
   surface lists the ways a task is ended through it. They are written by hand, because
   reaching a batch takes a scenario, and a case fails by name when a shape the corpus
-  declares has none. In each stamp case a task is made ready at one instant and ended at a
-  later one. The batch sent must be of the shape the case is listed under, the ended row
+  declares has none: no entry, or an entry that lists no path, which the type of the list
+  refuses as well. In each stamp case a task is made ready at one instant and ended at a
+  later one. The batch sent must be the shape the case is listed under: its statements are
+  compared, text for text and bind count for bind count, with the variant the dialect's
+  committed corpus holds under that name. The ended row
   must name the statement the case names as the one that wrote it, `tasks.fence_at_ms` must
   read the ending instant, and so must the instant of the completion event, and the rows
   must pass `engineHistoryViolations`. This does not hold everything: core marks each
@@ -4509,9 +4518,13 @@ not depend on careful reading:
   poison matrix's seeded task, and a second task whose completion event is then deleted, as
   a build older than the event leaves one. The clock moves on five seconds, and the label is
   invoked on the seeded task and then on a healthy trigger, whose `record-task-done` call
-  records the second task's outcome. The label's batch must cross the executor on the call
-  that names the ended task, and that call may be refused only with one of the store's two
-  refusals of a claim that is gone. The label's batch must change durable state in one of
+  records the second task's outcome, and the cell reads that the outcome stands recorded
+  after that call and after no other label's. The label's batch must cross the executor on
+  the first call, and that call may be refused only with one of the store's two
+  refusals of a claim that is gone. A label that names a task is called there with the
+  ended task's coordinates. A sweep names no task: its first call sweeps the queue the
+  ended task stands in, and its batch names the cell's trigger and nothing of the ended
+  task. The label's batch must change durable state in one of
   the two calls, the call on the healthy trigger must not throw, and every task that had
   ended must read the state and the stamp it read before. The one exception is a failed task
   that `retry-task` revives, whose stamp must read the instant of the revival. The call
@@ -6090,9 +6103,15 @@ never user-triggered (no Temporal-style explicit `compensate()` call):
     With the lock left out of `cancel-task` by hand, that case fails on
     PostgreSQL: the cancel answers true, and the task and its rollback pass
     are cancelled. With the same plant on MySQL the case still passes, so it
-    does not show the lock to be what holds the outcome there. Every fuzz
-    walk also sends the sparing cancel, as half of its cancels, and fails if
-    one that the store answered true left a task that holds the marker. That is
+    does not show the lock to be what holds the outcome there. The fuzz
+    walks also send the sparing cancel, and a walk fails if one that the
+    store answered true left a task that holds the marker. Half of the
+    cancels a walk draws while it holds a run are sparing, and one in six of
+    those it draws while it holds none, and a walk need not send one: of 60
+    walks of 100 steps on libSQL nine sent none, and 39 of the 178 cancels
+    that cancelled a task were sparing. What is held is a floor over a
+    shard of walks, that at least one sparing cancel cancelled a task. The
+    sparing cancel is
     the model's Cancel under `CancelMidRollback = "refused"`, which
     `SagasCancelRefused.cfg` checks. The label is `cancel-task` still, and
     the corpus holds the conjunct as the label's second variant. Left out,
@@ -6141,8 +6160,14 @@ fake clock's setter and `claim` cannot be written, nor any call a worker makes u
 it bypasses section 3.5's hosted authorization port, which decides only the hosted
 routes' four operations, and the rows it reaches hold params, checkpoints and event
 payloads in plaintext (section 3.5, observability). So the CLI's own messages never
-quote the token or a credential of the store URL: of the URL they print only what
-`--target` names. A URL that does not parse, one whose user name or
+quote the token or the password of the store URL. Of the URL the CLI prints what
+`--target` names, the host or the file path, and the scheme, under `dialect` in every
+`--json` answer of a command that opened a store and in every text answer but the lines
+`migrate --yes` prints for the versions it applies. A store's own error message prints
+only with `--reveal`, and a driver's message can then name the user and the database of
+the URL: PostgreSQL answers `password authentication failed for user` with the user and
+`database ... does not exist` with the database, and MySQL answers `Access denied for
+user` with the user and `Unknown database` with the database. A URL that does not parse, one whose user name or
 password does not percent-decode, one with an @ after the end of its authority, and a
 libSQL server's URL that carries a user name or password, which its client would quote in
 an error, are refused with exit 2 before anything opens. The authority ends at the first
@@ -6315,7 +6340,10 @@ because a driver must not arm a timer on it. An inspect tool that hides a corrup
 defeats its purpose, so it reports the row. `inspect` prints every fact it read, on stdout,
 and exits 10 when the outcome is unreadable, when the list is not empty, or when a run's
 state or a wait's status is not one of the engine's own, so a script does not take a
-corrupt row for a clean answer.
+corrupt row for a clean answer. It says which: `notReadable` in its answer names each of
+those things by its field and the ids of its row, and is empty when the command exits 0.
+A rogue state or status is in no other list, so without this one an exit of 10 could come
+with `corrupt` empty and nothing to say which row it was.
 
 A stored NULL is a value where the column's schema stores one, as the lease expiry of a run
 that holds no lease is. The operator's reads take a column's schema from
@@ -6369,7 +6397,8 @@ that failed for good is `ok`: nothing will move it and nothing should.
   that no timeout and no cancellation deadline ends. Neither is a healthy task. No cause
   has `stuck` as a verdict of its own: the type of the table refuses one, so a task is
   `stuck` only by the `late` rule below, or by the `child` rule, for a ring it closes or
-  for a child it waits for that is `stuck`.
+  for a child it waits for that is `stuck`, and by the `child` rule only when no clock of
+  its own ends its wait.
 - `inconsistent`: a row is not readable, or the rows disagree in a way no engine path writes.
 - `unexplained`: no cause of the table takes the facts. It is the answer when every arm
   declines, so a state nobody listed is never read as a healthy one.
@@ -6392,7 +6421,7 @@ one, and a test parses both and requires them equal.
 
 | Cause | Verdict | Next | Meaning |
 | --- | --- | --- | --- |
-| unreadable | inconsistent | inspect | a stored row the decoders refuse, a stored integer outside its bounds, or a stored state that is not the engine's own |
+| unreadable | inconsistent | inspect | a stored row the decoders refuse, a stored integer outside its bounds, or a stored state or wait status that is not the engine's own |
 | terminal-task-with-a-live-run | inconsistent | inspect | the task has ended and one of its runs is still live, which no engine path writes |
 | completed | ok | result | the task completed |
 | cancelled | ok | result | the task was cancelled |
@@ -6451,7 +6480,9 @@ next instant. Once the delay has run it is a due run like any other sleeper,
 `woken-unclaimed` is a due run that carries the wake fields of an await, the event and the
 step. An emit that woke the run leaves them. So does an await that timed out, when the run
 that follows it, a retry or a revival, carries them on, and then nobody emitted the event.
-The facts say whether the event exists, under `eventExists`, which tells the two apart.
+The facts say whether the event exists now, under `eventExists`. That is a fact of the event
+and not of the wake: an event emitted after the await timed out reads the same as one whose
+emit woke the run, and the facts hold no instant of the wake to set beside the event's.
 
 Two causes name a task no deployed build runs. The current worker reads the claimed task's
 name before it starts the run, and parks a run it has no handler for with `deferLaunch`
@@ -6495,9 +6526,14 @@ each diagnosis under `awaits` and, when a child was followed, names the last und
 child left unread, so a chain of awaits reads the facts of at most nine tasks, each a second
 time only when an instant passes between its two reads (below), and at most nine events'
 waiters. A task takes the
-verdict of what it waits for: `waiting`, `stuck`, `inconsistent` and `unexplained` pass up
+verdict of what it waits for: `waiting`, `inconsistent` and `unexplained` pass up
 as they are, and a child that is `ok` and has not ended makes its parent `waiting`: that is
 a child whose run is claimed under a live lease, however long it has run.
+`stuck` passes up to a task that has no clock of its own. A task whose await has a timeout,
+or that has a cancellation deadline ahead, is `waiting` for a child that is `stuck`, by the
+`late` rule or as a ring, and that instant is its next transition: a claim or the sweep
+moves the task then, whatever holds its child. `deepest` still names the child as `stuck`,
+and the next command is still the child's.
 The store lets a run await any task of its queue, so a task can wait on itself, and tasks
 can wait on each other in a ring. A child that is already on the way is not read a second
 time. The task that waits on it is `waiting` when some task of the ring has a timeout on
@@ -6606,8 +6642,9 @@ what the engine does not take holds no predicate of refusal. It is found by read
 rows twice. Each store hands core the rows a move is owed to by their instant alone: the
 due runs of a state, the running runs whose lease has expired, and the live tasks past
 their cancellation deadline, with nothing of what a claim or the sweep requires. The batch
-reads a window of the oldest of each, the limit and two rows more, from the row's own table
-with nothing joined, and after it the engine's own leg, the limit and one row more. Core
+reads a window of the oldest of each, the limit and two rows more, and one row past the
+window, from the row's own table with nothing joined, and after it the engine's own leg,
+the limit and one row more. Core
 lists a row of the window that the engine's leg does not hold, in two cases: the leg is not
 full, so it holds every row the engine takes, or the row sorts before the leg's last row,
 so the engine's statement would have answered it ahead of that one had it admitted it. So a
@@ -6630,8 +6667,10 @@ leg of the engine's. So a row the engine refuses is not settled while as many ro
 limit and two stand ahead of it in its order, or as many rows the engine takes as the limit
 and one. The leg's `unexamined` is true when such a row could be one the leg lists under
 the grace it was asked with: a row of the window that was not settled and is old enough for
-the grace, or a window that came back full whose last row is old enough, since no row past
-it is older. A backlog too young for the grace leaves nothing unexamined. Twenty-two
+the grace, or the one row read past the window, when it is old enough, since no row past
+it is older. A window that holds every row there is has no row past it: exactly as many
+rows as the limit and two, every one settled, leave nothing unexamined, and a core case
+and a CLI case hold that. A backlog too young for the grace leaves nothing unexamined. Twenty-two
 healthy runs due for one second print `unexamined` false under the default grace, and a CLI
 case holds that. A row the engine refuses is never taken, so it moves to the front of its
 order as the rows ahead of it are taken, and the window reaches it then. A conformance case
@@ -6660,9 +6699,10 @@ for `taskFacts`.
 
 A window is bounded by its LIMIT. It reads the oldest rows of one range of an index and
 stops, whatever the engine would make of them. An engine's leg is bounded by its LIMIT
-beside rows the engine takes. It reads past each row the engine refuses that stands ahead
-of what it answers, as the claim's own candidate read does, so beside such rows it costs
-what a claim costs there. Measured on libSQL: beside 2,001 due pending runs that a claim
+beside rows the engine takes. Beside rows the engine refuses it is not: it reads every
+refused row until it has the limit and one row to answer, those behind what it answers as
+well as those ahead of it, as the claim's own candidate read does, so beside such rows it
+costs what a claim costs there. Measured on libSQL: beside 2,001 due pending runs that a claim
 admits and beside 20,001, the window of pending runs took 0.29 ms and 0.23 ms and the
 engine's leg of pending runs 0.89 ms and 0.92 ms. Beside 2,000 due pending runs that a
 claim refuses and one it admits, the window took 0.21 ms and the engine's leg 4.83 ms, and
@@ -6948,26 +6988,35 @@ under how many of each outcome the walks reach.
   name this call passed (`taskNameMatches`). The name and the parameters beside them are
   this call's. The stored parameters are not compared, and the answer says so
   (`storedParams: not-compared`), because no read of the CLI selects a task's parameters.
-  The spawn has answered before that read, so the read fails nothing. When the task cannot
-  be read back, the command still exits 0 with `created: false` and the task's id.
-  `taskNameMatches` is then `unknown`, which is no mismatch, and `storedTaskNotRead` says
-  why: `store-unavailable`, `store-access-refused`, `permanent-store-error`,
-  `unreadable` for a row a read refuses,
-  or `not-found` for a task that is gone. The command table declares it: a fault at that
-  read ends in exit 0, and the fault surface holds that on every dialect.
+  The spawn has answered before that read, so five failures of the read fail nothing. When
+  the task cannot be read back for one of the five, the command still exits 0 with
+  `created: false` and the task's id. `taskNameMatches` is then `null`, which says neither
+  a match nor a mismatch, and `storedTaskNotRead` says which of the five:
+  `store-unavailable`, `store-access-refused`, `permanent-store-error`, `unreadable` for a
+  row a read refuses, or `not-found` for a task that is gone. Any other error of that read
+  fails the command after the spawn, with the exit a failure of its kind has anywhere: 5
+  for a schema the command does not read, and 1 for an error no rule names. That answer
+  does not say what the spawn did, and the same command run again finds the task. The
+  command table declares the outage: a fault at that read ends in exit 0, and the fault
+  surface holds that on every dialect.
   An empty task name is a usage error: the hosted enqueue route refuses one. The parameters
   are one JSON value, parsed and written again by the two functions the hosted routes hand
   a store its JSON through, so a task enqueued here holds the bytes it holds when it is
   enqueued over HTTP, and `null` when none is given. A document that would not be stored as
   it was written is refused as a usage error that says which: a number that is not finite
   once it is read, as `1e400` is, a number that is not zero as it is written and reads as
-  zero, as `1e-400` is, or an integer a double cannot hold, as `12345678901234567890` is.
-  The refusal is over the number's value and not its spelling. An integer is refused
-  however it is written, with a fraction part of zeros or with an exponent too, so
-  `9007199254740993.0` and `1e23` are refused, and `9007199254740992.0` and `1e22`, which
-  a double holds, are taken. So what is stored, and what the printed digest is of, is what
-  the caller passed, in canonical form: the same values, with a fraction read as the double
-  nearest it. `emit --payload` is read the same way. A refusal of the port prints its words
+  zero, as `1e-400` is, or a number of two to the 53rd or more that its stored text does
+  not denote, as `12345678901234567890` is, which would be stored as `12345678901234567000`.
+  The refusal is over the number's value and not its spelling. From two to the 53rd on
+  every double is an integer, and the stored text is the shortest that reads back as the
+  double. So the number as written, its digits times a power of ten, is compared with the
+  number that text denotes, with a fraction or with none and whatever the sign of the
+  exponent. `9007199254740993.0`, `9007199254740992.5` and `12345678901234567890.5` are
+  refused. `9007199254740992.0`, `1e22`, `1e23`, which is stored as `1e+23`, and
+  `1.7976931348623157e+308` are taken. Below two to the 53rd a fraction is read as the
+  double nearest it. So what is stored, and what the printed digest is of, is what the
+  caller passed, in canonical form: the same values, with a fraction below two to the 53rd
+  read as the double nearest it. `emit --payload` is read the same way. A refusal of the port prints its words
   when it is of the queue or of the task name, the two strings the port checks before the
   parameters and the key, which core's own check of each decides. Any other refusal may quote the key, so its
   words print only with `--reveal`. The words are never searched for the key.
@@ -6992,10 +7041,25 @@ under how many of each outcome the walks reach.
   cancelled: `sagaBegan: true` there means the cancellation halted a rollback where it
   stood, and `result` then says whether a step was left uncompensated. With
   `--halt-rollback`, a saga that began between the first read and the call shows there.
-  A failure of the read after exits as any read's does: the task is cancelled, and
-  the command run again reports `already-cancelled`. When the port answers false it wrote
-  nothing, and the task as it stands
-  after says why: gone (exit 8), cancelled already (exit 0, `already-cancelled`), rolling
+  A rollback the call halted is not live at the read after it, so `rollback` beside
+  `cancelled` holds the facts of the read before the call: the attempts, the budget and
+  every run. It is printed when that first read found the task rolling back. A saga that
+  began between the first read and the call prints `sagaBegan: true` and no `rollback`.
+  When the port answered true the cancellation stands, so five failures of the read after
+  it fail nothing. When the task cannot be read back then for one of the five, the command
+  still exits 0 with the outcome `cancelled`, `sagaBegan` is `null`, and `taskNotRead` says
+  which of the five: `store-unavailable`, `store-access-refused`, `permanent-store-error`,
+  `unreadable` for a row a read refuses, or `not-found` for a task that is gone. The
+  `rollback` of a halted
+  rollback is printed then as well. Any other error of that read fails the command after
+  the cancellation, with the exit a failure of its kind has anywhere (5 for a schema the
+  command does not read, 1 for an error no rule names) and with no outcome. The same
+  command run again answers `already-cancelled`. The command table declares the outage: a
+  fault at the read that follows the cancellation ends in exit 0, a fault at the read
+  before it exits as any read's does, and
+  the fault surface holds both on every dialect. When the port answers false it wrote
+  nothing, and a failure of the read after it exits as any read's does. The task as it
+  stands after says why the port answered false: gone (exit 8), cancelled already (exit 0, `already-cancelled`), rolling
   back with no `--halt-rollback` (exit 2, `confirmation-required`, with the rollback facts
   `taskFacts` carries: the attempts, the budget and every run), ended another way (exit 3,
   `already-terminal`), live with a run in another queue, which no engine path writes
@@ -7053,7 +7117,11 @@ Thirteen conjuncts give nine causes, and a task that is not there is the tenth.
 | saga-began | sagaNotBegun | the task's saga began, and a task whose steps were rolled back is not revived (section 3.10) |
 
 The answer prints every conjunct that is false under `conjunctsNotHeld` and every cause
-they give, and it names the first, in the guard's order, as the cause. A conjunct that was
+they give, and it names the first, in the guard's order, as the cause. Two conjuncts speak
+of a failed task, `hasAFailureReason` and `hasNoCompletedPayload`, and each gives its cause
+only to a task that is failed. A completed task holds a payload and no failure reason, as
+it should: both are false of it and print under `conjunctsNotHeld`, and its one cause is
+`not-failed`, with that one sentence. A conjunct that was
 not asked, because a counter it computes with is out of range, prints under
 `conjunctsNotAsked` and gives no cause: the counter's own conjunct is the false one. The CLI's map from a
 conjunct to its cause is keyed by core's list of the conjuncts, so a conjunct the guard
@@ -7146,18 +7214,28 @@ row moves between the listing and the read of the barrier, which the test plants
 
 One run is one pass from the oldest candidate, and `--limit` is its one bound. A pass takes
 what it frees: a unit kept only by a unit the same run then purges, as a child is by a
-failed parent that is listed after it, is tried again and goes in that run. `--limit` is the
+failed parent that is listed after it, is tried again and goes in that run. A unit the run
+lists as `gone` frees what it kept in the same way, and so does a unit under
+`outcomeNotKnown`, which may have gone: the run stops at that unit, says `more`, and the
+same command line run again tries what it kept. `--limit` is the
 most units one run purges, or lists as ones it would purge, 100 by default and at most
-1,000. Nothing bounds the candidates a run examines but the queue. One run sends a listing
-for every 100 candidates (`PURGE_WALK_PAGE`), a purge for every candidate it reaches but
-the kind named above, and a
-read of the barrier for every one it keeps, so a queue whose kept units grow costs each run
+1,000. Nothing bounds the candidates a run examines but the queue, and nothing bounds its
+second tries. One run sends a listing for every 100 candidates (`PURGE_WALK_PAGE`). Each
+look at a candidate sends a purge, but for the kind named above, and a read of the barrier
+when the purge keeps the unit. So a queue whose kept units grow costs each run
 more: under a policy with no `--failed-after`, the children of failed parents are candidates
 for as long as they stand, and every run purges at and reads each of them again. The answer
-prints, as `examined`, how many candidates the run looked at, a second try counted with a
+prints, as `examined`, how many looks the run took, a second try counted with a
 first look, so that cost is in every report. With 30 kept children in front of two tasks, a
 run at a limit of 1 sends one listing, 31 purges and 30 reads, and at a limit of 100 one
-listing, 32 purges and 30 reads, which a case counts. A bound on what a run examines, with a
+listing, 32 purges and 30 reads, which a case counts. Second tries cost more than that, and
+their worst case is the square of the candidates. A unit kept by a held outcome or a wait
+is looked at again after every round in which any unit left, because the read of the
+barrier does not name the run that holds the outcome. In a chain of n units, each kept by
+the one listed after it, every round takes one unit and looks at all that are left: n(n+1)/2
+purges and n(n-1)/2 reads. A case counts 210 and 190 for 20 units, and the same shape
+measured over a port held in memory took 5,050 and 4,950 for 100 units and 20,100 and
+19,900 for 200. A bound on what a run examines, with a
 place to resume from, was built and taken out again, and BUILD.md records it as an option
 with what building it taught.
 
@@ -7165,7 +7243,11 @@ with what building it taught.
 reached its end: every candidate was examined, and no kept unit was owed another try. It is
 true when the limit stopped the run with a candidate unread or with a kept unit owed another
 try, and when it stopped at a failure. The same command line run again, from the oldest,
-then takes what the first left. So when a run ends with `finished: true` and `more: false`,
+then takes what the first left. A kept unit is looked at again when a unit that left could
+have made any one of its false conditions hold, whatever else keeps it, and the look reads
+its reasons afresh: a run that reached its end prints no reason it made untrue itself. A
+run its limit stopped prints each kept unit as of its last look, and says `more`. So when a
+run ends with `finished: true` and `more: false`,
 the same command line run again at once, on a database nothing else changed, purges nothing
 and lists the same units as kept for the same reasons. And a command line repeated until it
 says `more: false` leaves no unit the barrier would let go. Cases hold that for a child, the
@@ -7205,19 +7287,29 @@ each condition a second time, from the model, is applied to the first dump in th
 command printed its units: it must let each go, with the rows the command printed for it,
 and what it leaves must be the second dump. No command may take more than its limit. When a
 run says no more remain, no unit may stand that the model lets go, and every unit it printed
-as kept must be one the model keeps as the database stands. A dry run is held to the port
+as kept must be one the model keeps as the database stands. After such a run, and after a
+dry run, each unit printed as kept must be printed with exactly the conditions the model
+finds false of it, and the reason each names. The model reads the six protocol tables, so
+on every dialect a dump of every table and of the schema's objects is taken beside them,
+and whatever of it is not a row of those six must be as it was: a command that wrote a row
+of `meta` or made an index beside its purge fails there. A dry run is held to the port
 itself: the test lists every candidate from the port and reads what the barrier says of
 each, and the command lists as ones a purge would take exactly the units every condition
 holds of, and as kept exactly the others. That holds on every dialect over seeded tasks, two
 sagas, a child the barrier keeps and a child only its failed parent keeps, through a dry
 run, a purge under a limit, a purge that keeps failed tasks, a purge of the rest and a purge
 with nothing left, which purges nothing and keeps the same unit for the same reason as the
-run before it. It holds on libSQL over the states ten walks of the engine leave, each with a
-unit the barrier keeps written into it, because no walk of those seeds leaves one. There the
+run before it. The holds of a run's end are read only of a run that says no more remain, so
+the case names the three commands that say it and fails when another list does. It holds on
+libSQL over the states ten walks of the engine leave, each with units the barrier keeps
+written into it, because no walk of those seeds leaves one: a child of a live parent, a
+second such child with a run in another queue, which is kept for two reasons, and a child
+listed before its failed parent, which a purge that names failed tasks frees. There the
 same command line, three units at a time, is repeated until it says no more remain, first
-keeping failed tasks and then naming every state, and is then run once more: 73 commands
-purged 102 units, 29 completed, 22 failed and 51 cancelled, with 42 checkpoints, and printed
-55 units as kept, in 20 chains of 43 runs, under floors below those counts. Each of the 20
+keeping failed tasks and then naming every state, and is then run once more: 78 commands
+purged 122 units, 39 completed, 32 failed and 51 cancelled, with 42 checkpoints, and printed
+160 units as kept, 60 of them for two reasons, with 8 second tries, in 20 chains of 48 runs,
+under floors below those counts. Each of the 20
 repeats purges nothing and keeps the same units for the same reasons, and a repeat that
 keeps no unit fails the test, because it compares nothing. What the walk does with the
 port's answers is held in core, over a port held in memory (section 3.12).
@@ -7273,6 +7365,11 @@ that was running, because a step sends more batches than its own call's: it read
 the call left. The opener keeps that record of the batches it sent only for `selftest`,
 the one command that reads it: every other command's opener keeps none, so a long purge or
 sweep holds nothing for each batch, and a case walks the command table and requires that.
+The record has a floor. Every step sends at least the batch of its own call, so a step that
+ran and left nothing in the record ran over a store that keeps none, and a report read from
+an empty record would say every label was not sent and pass. Such a run ends at that step,
+which is its first, with exit 1, as a defect of the CLI: the bin's opener keeps the record,
+so only an opener that does not reaches it, and a case hands `selftest` one.
 A label whose batch the store failed prints `failed`, a label the store
 answered prints `ok`, and a label that was not sent prints `not-run`. The step that was
 running names the label that failed under `failedAt`. A case refuses every batch of a run
@@ -7284,7 +7381,11 @@ and the step names them under `failedAt`, and the exit stays the error's. A call
 call that answered otherwise exits 11, with what it answered under `found`: a count, a
 flag, names of the purge barrier's conditions, or a state as every command prints a stored
 one, the engine's own as it is and any other hidden unless revealed. An id is compared
-and not printed: what prints is whether it is the expected one.
+and not printed: what prints is whether it is the expected one. Of a read of a task by its
+key, what prints is which way it missed: the key finds no task, or it finds another task
+than the one spawned under it. Which of the two it was is no stored text, and neither id
+prints. The generated case of bent answers requires both sentences, of the bend that
+answers no row and of the one that replaces every text.
 
 An answer the store cannot read is an answer that is not the engine's, so it exits 11 too
 and never 1, which is a defect of the CLI. Every error the CLI has no name for was asked
@@ -7484,15 +7585,19 @@ answer is never held whole. The command exits 4 when the deployment refuses the 
 or 403). It exits 6 when the deployment could not be reached, did not answer in time, or
 answered that it cannot now: 408, 425, 429 and any 5xx, a gateway's 502 or 504 among them,
 because a tick is safe to send again. One 5xx is not an outage: a 500 that carries a
-hosted route's error body, `{ "error": "<code>" }`, whatever its code. A route answers 503
+hosted route's error body, `{ "error": "<code>" }`, with one of the two codes a route
+gives a 500. A route answers 503
 for what it knows a retry cures, so its own 500 is a failure it does not class as an
 outage: `internal_error` for every error it cannot name, a schema it does not read and a
 permanent store error among them, and `authorization_invalid` for an authorization answer
 it cannot use (section 3.5). The code promises no more than that. The command exits 7 as
-`deployment-error` and prints the code. A 500 with no such body is a platform's or a
-gateway's, and exits 6. A deployment whose store refuses its credential answers 503
-(section 3.5), so `tick` exits 6 for it and not 4: the route's answer does not say what
-refused, and exit 4 of `tick` is for the tick token alone.
+`deployment-error` and prints the code. The CLI does not load the driver, so it holds the
+two codes in a list of its own, and a case of `tick` asks the driver's router for each. A
+500 with any other code, or with no such body, is not known to be the route's: a platform
+or a gateway answered, and it exits 6. A code that a later build of the route gives a 500
+therefore exits 6 until the CLI's list names it. A deployment whose store refuses its
+credential answers 503 (section 3.5), so `tick` exits 6 for it and not 4: the route's
+answer does not say what refused, and exit 4 of `tick` is for the tick token alone.
 It exits 7 as well for any other status, for a 200 whose
 body is not one JSON object (`unexpected-answer`), and for a 200 whose body is past the cap
 (`answer-too-large`): no tick route is known to have answered, and if one did the pass ran.
@@ -7523,7 +7628,8 @@ each corrupt integer by its field and the ids of its row, and the task and each 
 whose state or status is not the engine's own by the same. It quotes no stored value. One
 function builds that list from a task's own facts, and those facts are readable when it is
 empty, so `inspect` exits 10 exactly when `explain` would name something of the task's own
-rows. `explain` answers `unreadable` for two things `inspect` does not read: a wait of
+rows. `inspect` prints the same list under the same name. `explain` answers `unreadable`
+for two things `inspect` does not read: a wait of
 another task on the event the task awaits whose timeout is outside its bounds, named in
 the same list, and a checkpoint row the decoders refuse, which prints as `checkpoints:
 unreadable` and no list. `stuck`, `stats` and `sizes` print
@@ -7545,15 +7651,37 @@ one JSON document on stdout, with every object's keys in code point order (each 
 ASCII name, so a plain sort gives it), which is the same on every dialect apart from the
 object under `dialect`: the URL scheme and the store's schema window.
 
-In human text one rule decides the stream. An answer prints on stdout when the command exits
-0. An answer its handler marks as the snapshot the command exists to print also prints on
+In human text no value writes a line of the report. One function writes every line
+(`humanText`), and what a line holds of a name or a value goes through one escape there
+(`oneLine`): each control character, each format character, and each line or paragraph
+separator prints as `\u` and four hex digits, once for each UTF-16 unit it takes. A format
+character prints as nothing and can show the text around it in another order, so a queue name
+that holds a bidi override cannot read as another field. That holds whoever typed or stored the value: a queue name, a task
+id, a refusal that quotes its argument, a text printed with `--reveal`. So a queue named
+with a line feed and `finished: true` after it prints as one `queue:` line, and the only
+line breaks in the text are the ones between fields. A backslash prints as itself, so an
+escape and the same six characters typed read alike in text, and `--json` is the form that
+tells them apart. No message carries a line break of its own: the usage line of a command
+line the parser refuses is a field beside the message, `error.usage`, in text and in
+`--json`. A case types a value of that kind into every argument of every line of the
+redaction sweep, for every command, and requires one line a field and the queue printed
+back whole by every command that takes one.
+
+In human text one rule decides the stream, for the lines an answer brings of its own as
+for its rendered view. An answer prints on stdout when the command exits
+0. An answer that does not exit 0 is one of two things, and says which: the snapshot the
+command exists to print, or a refusal. The CLI's type for an answer has no form that
+leaves the word out, so the typecheck refuses a handler that builds one without it. A
+snapshot also prints on
 stdout, whatever the command exits with, so the exit code alone tells a script how it ended.
 The snapshot of `inspect`, the answer of `explain` and the reports of `stuck` and `stats`
-are marked so. Each prints there when it exits 10, and the report of `stuck` when it exits
-9. The report of a `purge` that its store failed partway through is marked so too: the units
+are snapshots. Each prints there when it exits 10, and the report of `stuck` when it exits
+9. The report of a `purge` that its store failed partway through is one too: the units
 that went print there, and the exit is the failure's. So is the report of `selftest`, which
 prints there with the calls it reached when it exits 11 or as a failure does. Every other answer that does not exit
-0 is a refusal and prints on stderr. That holds when the refusal names a fact about the
+0 is a refusal and prints on stderr. The type does not know which word is true, so cases
+that run each of those six commands in text hold its snapshot to stdout and a refusal of
+it to stderr. That holds when the refusal names a fact about the
 store. On a database recorded at a schema version outside the window, every read exits 5 and
 prints the recorded version on stderr. `migrate` without `--yes`, when a version is left
 to apply, exits 2 and prints the version it starts from and the versions it would apply on stderr, and a `migrate` that fails
@@ -7579,7 +7707,7 @@ same table, which a test holds equal to this one.
 | 7 | permanent | the store answered with a permanent error, or the deployment answered tick with what the command takes for no outage: a status no tick route gives, a 500 of a hosted route itself, or a 200 that is no JSON object or is too long to read |
 | 8 | not-found | no such task in the queue |
 | 9 | found | stuck --fail-if-any listed at least one row |
-| 10 | unreadable | a stored row the store's decoders refuse, a stored integer outside its bounds, or a stored state that is not the engine's own; what refused a row prints only with --reveal, because it can quote the row |
+| 10 | unreadable | a stored row the store's decoders refuse, a stored integer outside its bounds, or a stored state or wait status that is not the engine's own; what refused a row prints only with --reveal, because it can quote the row |
 | 11 | failed | selftest made a call whose answer is not the one the engine gives; its report names the call |
 
 Exit 6 is safe to repeat for every command. For a read that holds because a read changes
@@ -7634,7 +7762,8 @@ no statement half done. `migrate` reads the version again after a refused write,
 any failed one, prints the versions it applied and the version now recorded, and exits 4.
 A read that follows a write the
 store answered does not fail its command: the write stands, and the answer says the read
-did not happen, with `store-access-refused` under `storedTaskNotRead`. A purge that a
+did not happen, with `store-access-refused` under `storedTaskNotRead` of `enqueue` or
+`taskNotRead` of `cancel`. A purge that a
 refusal stops partway prints the units it reached, as for an outage, and exits 4, and
 `selftest` stops at the step that met it and exits 4. The week's workflow
 (`.github/workflows/operable-week.yml`) ends its job at the first command that does not
@@ -7851,9 +7980,16 @@ maintainer approved the two contract changes this section states below on
   namespace that names no parent. A policy's windows are a nominal type that
   `retentionWindowsMs` alone makes, after it has held each window to the floor,
   so a window under the floor takes a cast to write. The stamp proof is the
-  dialect's fragment. A case in core holds that, of everything retention's
+  dialect's fragment, and the clock the windows are measured from is the clock
+  of the batch the dialect opens. A store's own port is therefore the one way
+  in for a caller that holds a port. A caller that writes a dialect of its own
+  and hands it to `createRetention` chooses both, and deletes a task whose
+  window has not passed. That caller holds a raw executor to run its batch on,
+  and deletes any row with a statement of its own, so it is outside what the
+  barrier holds. A case in core holds that, of everything retention's
   four modules export, the entry exports the factory, the walk and the size of
-  the walk's page, and nothing else. A case on libSQL
+  the walk's page, and nothing else, a function or an object under another
+  name included. A case on libSQL
   holds the state that showed the gap: a child that completed a moment ago
   under a parent that is still running, which nothing the entry exports can
   delete.
@@ -7893,11 +8029,19 @@ maintainer approved the two contract changes this section states below on
   condition a second time, from the model. The port takes one
   reading of every argument before anything else. An object is read member by
   member, each of its own members once, into a frozen copy, and an object a
-  member holds is read the same way. The check of strings and the method both
-  read that copy, so what the check read is what a batch binds, for the unit,
-  the cursor, the options and the policy, and for a member any of them gains.
+  member holds is read the same way. The reading stops there, two objects
+  deep, which is as deep as the port's arguments go: the options and the
+  cursor they hold. What a member of the second object holds is passed on as
+  it is, and so is an array at any depth. The port reads no member that deep
+  and no member of an array, so the check of strings and the method both read
+  the copy, and what the check read is what a batch binds, for the unit, the
+  cursor, the options and the policy, and for a member any of them gains. A
+  method that came to read a third object or an array would read the caller's
+  own, and the depth is kept by hand.
   A member an argument only inherits is not read, and is as one left out. Every
-  method then checks its strings as every store method does. Each refusal is
+  method then checks its strings as every store method does, and that check
+  refuses the options of a listing that were left out by the refusal it gives
+  options that are no object. Each refusal is
   thrown before anything is sent, and is one of three kinds. A string no store
   keeps, and a unit, a cursor or the options of a listing that must be an
   object and is not, the options left out included, is an
@@ -7905,7 +8049,11 @@ maintainer approved the two contract changes this section states below on
   window is under 3,600 seconds, is no whole number, or is missing, and a
   cursor whose instant is no epoch-ms in range, is a `PortRefusalError`. A
   limit that is no whole number from 1 to 1,000 is a `RangeError`, as it is for
-  an operator's read.
+  an operator's read. The kind is the member's, whatever stands in the member's
+  place. An object where a window, an instant or the limit is read is refused
+  by that member's kind, and the refusal names it as an object and converts it
+  to no text: a conversion runs the caller's code, and it throws for an object
+  that has no way to a primitive value, as the copy of an object member is.
 - **The walk.** `purgeWalk(retention, queue, policy, { limit, execute? })` is
   the one way a caller goes through a queue's candidates, in core beside the
   port. The verb, the simulated week and the fault matrix run it, where each had
@@ -7918,12 +8066,19 @@ maintainer approved the two contract changes this section states below on
   page and looks at each once: with `execute` it sends the unit's purge and
   reads what the barrier says of a unit the purge kept, and without it only
   reads. A pass is applied until it lets nothing more go. A kept unit is tried
-  again when a unit the walk took since could be what kept it: every condition
-  that is false of it must be one a purge can make hold, which B3, B4 and B5
-  are, and where its parent is what keeps it, the walk must have taken the task
-  its key names. That is repeated until a round finds none, and a round is owed
-  only after a take, so the rounds end. A walk without `execute` deletes nothing
-  and tries nothing again. One number bounds a walk: `limit`, the most units it
+  again when a unit that left the queue since could be what kept it. A unit
+  leaves in three ways, and one place in the walk counts all three: the walk
+  took it, it was gone when the walk looked, or its purge was sent and not
+  answered. One condition that is false of the kept unit must be one a purge
+  can make hold, which B3, B4 and B5 are, whatever else keeps the unit: the try
+  reads what keeps it afresh, so a walk that reached its end reports no reason
+  it made untrue itself. Where its parent is the one such condition, the task
+  its key names must be one that left, and where a held outcome or a wait is,
+  any unit that left will do, because the read does not name whose run holds
+  it. That is repeated until a round finds none, and a round is owed only after
+  a unit left, so the rounds end. Their worst case is the square of the
+  candidates, as section 3.11 states with its measurements. A walk without
+  `execute` deletes nothing and tries nothing again. One number bounds a walk: `limit`, the most units it
   takes. Nothing bounds the candidates it looks at but the queue, and `examined`
   says how many looks it took. `more` is false only when the walk reached its
   end: every candidate was looked at, and no kept unit was owed another try. A
@@ -7934,11 +8089,23 @@ maintainer approved the two contract changes this section states below on
   a second try stays listed as kept, as it last read, when the read of the
   barrier in that try is lost. `core/test/retention-walk.test.ts` holds each of
   these over a port held in memory. The fault matrix runs the walk as a dry run
-  and as a purge, and arms each fault in the walk it is about: at the read of
-  the barrier in the dry run, and at the listing or at a purge in the walk that
-  purges, which is then run again, as an operator would run it. A cell fails
-  when a purge that was sent and not answered does not name its unit under
-  `outcomeNotKnown`, or a walk that failed at another call names one.
+  and then as a purge, and arms each fault in the walk it is about: at the read
+  of the barrier in the dry run, and at the listing or at a purge in the walk
+  that purges, so a cell whose fault is at the listing runs no dry run first. A
+  cell fails when a purge that was sent and not answered does not name its unit
+  under `outcomeNotKnown`, when a walk that failed at another call names one,
+  when a dry run of a live process examines no candidate, and when the walk
+  throws. A crash is the death of the workload's process, and the simulation
+  rejects every later call of a crashed actor, so after a crash a new actor runs
+  both walks again, as an operator's second command is a new process. The cell
+  fails unless both are answered, the dry run examines every candidate the
+  first process left, the purge settles each of them and leaves no task in a
+  state the policy names that it did not report as kept, and a crash inside the
+  retention phase left a candidate to examine.
+  `conformance/test/fault-matrix-purge-findings.test.ts` holds each thing the
+  cell's judge names, over reports written by hand, and BUILD.md's PR5.5b entry
+  has what the second purges examined when the crashed actor sent them, which
+  was nothing, and what they examine now.
 - **The cap.** A unit with more than `MAX_PURGE_UNIT_CHECKPOINTS` checkpoints,
   200,000, is kept: a purge deletes a unit whole in one batch, and a batch holds
   the database's writer for as long as it runs. The cap is the largest unit

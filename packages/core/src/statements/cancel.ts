@@ -16,7 +16,9 @@ import { whereTaskInQueue } from './claimed-run.js'
  * predicate holds the ownership check, and the due deadline when the sweep cancels.
  * `sagaNotBegun` is the store's fragment when the caller asked that a saga be spared
  * (`CancelOptions.unlessSagaBegan`), and null when it did not: the conjunct is in the
- * compare-and-set itself, so no saga that begins beside the call is halted by it.
+ * compare-and-set itself, so no read of the caller's decides it. That alone does not spare
+ * a saga that begins beside the call. The store also runs the cancel wholly before the
+ * batch that begins the saga or wholly after it, by its own means (DESIGN.md section 3.10).
  */
 export const cancelCas = defineStatement(
   'cancel',

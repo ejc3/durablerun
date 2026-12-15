@@ -174,9 +174,14 @@ export const TICK_TOKEN = 'tick-token-7f3a'
 
 /**
  * The hosted router over a test database, for its queue, with the handlers given. Its tick
- * route takes `TICK_TOKEN` as a bearer and refuses every other request.
+ * route takes `TICK_TOKEN` as a bearer and refuses every other request. `instead` replaces
+ * dependencies of the router, for a test of what the route answers when one of them fails.
  */
-export function hostedDeployment(db: CliDb, registry: TaskRegistry): Promise<HostedDeployment> {
+export function hostedDeployment(
+  db: CliDb,
+  registry: TaskRegistry,
+  instead: Partial<Parameters<typeof createHostedRouter>[0]> = {},
+): Promise<HostedDeployment> {
   const router = createHostedRouter({
     store: db.store,
     ids: testIdSource('hosted'),
@@ -186,6 +191,7 @@ export function hostedDeployment(db: CliDb, registry: TaskRegistry): Promise<Hos
     queue: QUEUE,
     sweepLimit: 10,
     leaseSeconds: 60,
+    ...instead,
   })
   return serving((request) => router.handle(request))
 }

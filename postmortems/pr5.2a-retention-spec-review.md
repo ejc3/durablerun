@@ -63,7 +63,7 @@ A false sentence about another pull request's plan, a twin, or what a store does
 
 ## Fix-induced defects
 
-Six of the fifteen: findings 10, 11, 12, 13, 14, and 15, all introduced by the first fold. Findings 10, 11, 12, and 15 came from the name-only half, which a coordinator's ruling chose over the review's own first option, to key B3 on the payload; finding 13 from a sentence the fold wrote about the grid; finding 14 from the reason the fold wrote for the delete order. The first fold was re-reviewed once as new work, narrowly, and that re-review found all six. The second fold has not been re-reviewed.
+Six of the fifteen: findings 10, 11, 12, 13, 14, and 15, all introduced by the first fold. Findings 10, 11, 12, and 15 came from the name-only half, which a coordinator's ruling chose over the review's own first option, to key B3 on the payload; finding 13 from a sentence the fold wrote about the grid; finding 14 from the reason the fold wrote for the delete order. The first fold was re-reviewed once as new work, narrowly, and that re-review found all six. The second fold was not re-reviewed before it merged. One read followed it on 2026-11-08. It found six things, one of them MEDIUM, and PR5.5b answers them.
 
 ## Evidence
 

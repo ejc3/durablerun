@@ -5,10 +5,19 @@ import {
   StoreUnavailableError,
   taskDoneEventName,
 } from '@durablerun/core'
+import { LibsqlSchedulerStore, retention } from '@durablerun/store-libsql'
 import { describe, expect, it } from 'vitest'
 import { type ChildTask, type TaskRegistry, runClaimedRun } from '../src/index.js'
 import { expectCleanRows } from './clean-rows.js'
-import { Q, claimAndRun, fx, invocationOf, registry } from './worker-harness.js'
+import {
+  Q,
+  claimAndRun,
+  claimInvocation,
+  fx,
+  invocationOf,
+  registry,
+  watchingWakes,
+} from './worker-harness.js'
 
 type Fixture = Awaited<ReturnType<typeof fx>>
 
@@ -401,4 +410,105 @@ describe('child tasks through the SDK', () => {
       await f.close()
     }
   })
+
+  // A timed await of a child came due, so the run names the child's completion event with no
+  // payload, and that run never ran its pass. The wake reaches a later run of the holder three
+  // ways. The child then ends and its unit is purged, a window later, while the holder is
+  // still live: the purge's barrier keeps a unit only for a run that holds its payload. The
+  // later run's replay answers the await from the wake it carries and reads no row of the child.
+  for (const way of ['a lost launch reopened', 'a retry successor', 'a revival'] as const) {
+    it(`a holder whose timed await came due replays it as a timeout after the child's unit is purged, by ${way}`, async () => {
+      const f = await fx(`name-only-holder-${way}`)
+      try {
+        const reg = registry({
+          holder: async (ctx, params) => {
+            const child = { taskId: (params as { child: string }).child, queue: Q } as ChildTask
+            try {
+              return { got: (await ctx.awaitTask(child, { timeoutSeconds: 30 })).state }
+            } catch (error) {
+              if (!(error instanceof EventTimeoutError)) throw error
+              return { name: error.name }
+            }
+          },
+          child: async (ctx) => {
+            await ctx.awaitEvent('go')
+            return 'done'
+          },
+        })
+        const child = await f.store.spawn(Q, 'child', '{}')
+        expect(await claimAndRun(f, reg, 'w1')).toEqual({ kind: 'suspended' }) // the child parks
+        const holder = await f.store.spawn(Q, 'holder', JSON.stringify({ child: child.taskId }), {
+          maxAttempts: 3,
+        })
+        expect(await claimAndRun(f, reg, 'w2')).toEqual({ kind: 'suspended' }) // the holder parks
+        await f.advance(31_000)
+        // The claim of the await that came due: its wait row goes and the run names the event.
+        const due = await claimInvocation(f, 'w3')
+        if (way === 'a lost launch reopened') {
+          await f.advance(61_000)
+          await f.store.sweep(Q, 10)
+        } else {
+          // This pass is played by hand and stores no answer of its wake, which a pass of this
+          // SDK never leaves out. So it has a watched store of its own, and its one breach is
+          // what the case means to make: a later run is handed the wake.
+          const byHand = watchingWakes(new LibsqlSchedulerStore(f.raw, f.ids))
+          await byHand.store.activate(Q, due.runId, due.claimToken, due.claimGen)
+          const retry = way === 'a retry successor' ? { delaySeconds: 0 } : null
+          await byHand.store.fail(Q, due.runId, due.claimToken, '{"name":"Boom"}', retry)
+          expect(byHand.violations).toEqual([
+            `the pass that was handed a wake for '$await-task:${child.taskId}' called fail before it stored the wake's answer`,
+          ])
+        }
+        // The child ends while nothing waits on it. A run of the holder claimed beside the
+        // child's is not launched: its lease lapses and the sweep reopens it.
+        await f.store.emitEvent(Q, 'go', '{}')
+        const claimed = await f.store.claim(Q, 'w4', { leaseSeconds: 60, limit: 5 })
+        const childRun = claimed.find((run) => run.taskId === child.taskId)
+        if (childRun === undefined) throw new Error('the run of the child was not due')
+        expect(
+          await runClaimedRun(
+            { store: f.store, clock: f.clock, registry: reg },
+            invocationOf(childRun),
+          ),
+        ).toEqual({ kind: 'completed' })
+        if (claimed.length > 1) {
+          await f.advance(61_000)
+          await f.store.sweep(Q, 10)
+        }
+        await f.advance(3_700_000)
+        const policy = { completedSeconds: 3_600, cancelledSeconds: 3_600 }
+        const purged = await retention(f.raw, f.ids).purgeUnit(Q, { taskId: child.taskId }, policy)
+        if (way === 'a revival') await f.store.retryTask(Q, holder.taskId)
+        const [carried] = await f.raw.batch(
+          't',
+          [
+            {
+              sql: `SELECT wake_event, event_payload FROM runs
+                    WHERE task_id = ? AND state IN ('pending', 'sleeping')`,
+              args: [holder.taskId],
+            },
+          ],
+          'read',
+        )
+        const replay = await claimAndRun(f, reg, 'w5')
+        expect({
+          purged: purged?.rows.tasks,
+          childIsGone: (await f.store.getTaskResult(Q, child.taskId)) === null,
+          carried: carried?.rows.map((row) => [row.wake_event, row.event_payload]),
+          replay,
+          holder: await resultOf(f, holder.taskId),
+          violations: await engineHistoryViolations(f.raw),
+        }).toEqual({
+          purged: 1,
+          childIsGone: true,
+          carried: [[taskDoneEventName(child.taskId), null]],
+          replay: { kind: 'completed' },
+          holder: { name: 'TaskTimeoutError' },
+          violations: [],
+        })
+      } finally {
+        await f.close()
+      }
+    })
+  }
 })

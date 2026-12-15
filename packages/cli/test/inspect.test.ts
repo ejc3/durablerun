@@ -4,9 +4,11 @@ import { testIdSource } from '@durablerun/core/testing'
 import { retention } from '@durablerun/store-libsql'
 import { describe, expect, it } from 'vitest'
 import { COMMANDS, usage } from '../src/commands.js'
-import { factsView, whatIsNotReadable } from '../src/inspect.js'
+import { factsView } from '../src/inspect.js'
 import { userValue } from '../src/render.js'
+import { parkedOnAnEvent } from './explain-seeds.js'
 import {
+  type CliDb,
   COMPLETED_KEY,
   NOW_MS,
   QUEUE,
@@ -122,6 +124,7 @@ describe('inspect on libSQL', () => {
         waits: [],
         events: [],
         corrupt: [],
+        notReadable: [],
       })
       expect(runs).toMatchObject([
         { state: 'pending', attempt: 1, claimGen: 0, availableAtMs: NOW_MS + 3_600_000 },
@@ -131,6 +134,7 @@ describe('inspect on libSQL', () => {
       expect(text.exit).toBe(0)
       expect(text.stdout).toContain('  state: pending\n')
       expect(text.stdout).toContain('corrupt: (none)\n')
+      expect(text.stdout).toContain('notReadable: (none)\n')
     } finally {
       await db.close()
     }
@@ -254,7 +258,13 @@ describe('inspect on libSQL', () => {
       const answer = parsed(run.stdout)
       const [cleanRun] = clean.runs as Record<string, unknown>[]
       expect(
-        { exit: run.exit, named: answer.exit, corrupt: answer.corrupt, runs: answer.runs },
+        {
+          exit: run.exit,
+          named: answer.exit,
+          corrupt: answer.corrupt,
+          notReadable: answer.notReadable,
+          runs: answer.runs,
+        },
         'mutation-verdict:behavior:cli-inspect-exits-10-for-a-corrupt-row',
       ).toEqual({
         exit: 10,
@@ -268,10 +278,14 @@ describe('inspect on libSQL', () => {
             value: '-3',
           },
         ],
+        // The list the exit is read from names the same field of the same run.
+        notReadable: [{ field: 'runs.claim_gen', runId: cleanRun?.runId }],
         // Every other fact prints as it did, and the corrupt one reads as null.
         runs: [{ ...cleanRun, claimGen: null }],
       })
-      expect({ ...answer, exit: 'done', corrupt: [], runs: clean.runs }).toEqual(clean)
+      expect({ ...answer, exit: 'done', corrupt: [], notReadable: [], runs: clean.runs }).toEqual(
+        clean,
+      )
     } finally {
       await db.close()
     }
@@ -334,35 +348,84 @@ describe('inspect on libSQL', () => {
     expect(shown(known, false)).toEqual({ task: 'cancelled', run: 'sleeping', wait: 'delivered' })
   })
 
-  it("exits 10 for a run's state or a wait's status that is not one of the engine's own", async () => {
+  /**
+   * A stored text the schema's check refuses, planted in one column of a task's rows. The
+   * check is set aside for the one statement that plants it.
+   */
+  const plantRogue = (db: CliDb, table: 'runs' | 'waits', column: string, taskId: string) =>
+    db.raw.batch('fixture:rogue', [
+      { sql: 'PRAGMA ignore_check_constraints = ON', args: [] },
+      { sql: `UPDATE ${table} SET ${column} = 'rogue-text' WHERE task_id = ?`, args: [taskId] },
+      { sql: 'PRAGMA ignore_check_constraints = OFF', args: [] },
+    ])
+
+  /**
+   * What `inspect` answers of a task before the plant and after it, and the id of the
+   * task's one run, which the answer before the plant names.
+   */
+  async function inspectedAround(db: CliDb, taskId: string, plant: () => Promise<unknown>) {
+    let runId: unknown
+    const asked = async () => {
+      const run = await runCli(['inspect', taskId, '--queue', QUEUE, '--json'], db.env)
+      const { exit: named, outcome, corrupt, notReadable, runs } = parsed(run.stdout)
+      runId ??= (runs as { runId: unknown }[])[0]?.runId
+      return { exit: run.exit, named, outcome, corrupt, notReadable }
+    }
+    const before = await asked()
+    await plant()
+    return { before, after: await asked(), runId }
+  }
+
+  it("exits 10 for a run's state that is not one of the engine's own, and names the run", async () => {
     const db = await openCliDb('libsql', 'inspect-rogue-state')
     try {
       const seeded = await seedTasks(db)
-      // Fixture-built: the schema's check refuses such a state, so it is set aside for the
-      // one statement that plants it.
-      await db.raw.batch('fixture:rogue', [
-        { sql: 'PRAGMA ignore_check_constraints = ON', args: [] },
-        { sql: "UPDATE runs SET state = 'rogue-state' WHERE task_id = ?", args: [seeded.pending] },
-        { sql: 'PRAGMA ignore_check_constraints = OFF', args: [] },
-      ])
-      const run = await runCli(['inspect', seeded.pending, '--queue', QUEUE, '--json'], db.env)
-      const answer = parsed(run.stdout)
+      const readable = { outcome: { state: 'pending' }, corrupt: [] }
+      const { before, after, runId } = await inspectedAround(db, seeded.pending, () =>
+        plantRogue(db, 'runs', 'state', seeded.pending),
+      )
+      expect(typeof runId).toBe('string')
       expect(
-        { exit: run.exit, named: answer.exit, outcome: answer.outcome, corrupt: answer.corrupt },
+        { before, after },
         'mutation-verdict:behavior:cli-inspect-exits-10-for-an-unknown-run-state',
-      ).toEqual({ exit: 10, named: 'unreadable', outcome: { state: 'pending' }, corrupt: [] })
+      ).toEqual({
+        before: { ...readable, exit: 0, named: 'done', notReadable: [] },
+        after: {
+          ...readable,
+          exit: 10,
+          named: 'unreadable',
+          notReadable: [{ field: 'runs.state', runId }],
+        },
+      })
     } finally {
       await db.close()
     }
-    // A wait's status, on facts given directly: the seeded tasks register no wait.
-    const own = { task: 'pending', run: 'sleeping', wait: 'waiting' }
-    expect(
-      {
-        own: whatIsNotReadable(factsHolding(own)).length === 0,
-        rogueWait: whatIsNotReadable(factsHolding({ ...own, wait: ROGUE })).length === 0,
-      },
-      'mutation-verdict:behavior:cli-inspect-exits-10-for-an-unknown-wait-status',
-    ).toEqual({ own: true, rogueWait: false })
+  })
+
+  it("exits 10 for a wait's status that is not one of the engine's own, and names the wait", async () => {
+    const db = await openCliDb('libsql', 'inspect-rogue-status')
+    try {
+      const taskId = await parkedOnAnEvent(db, null)
+      const readable = { outcome: { state: 'sleeping' }, corrupt: [] }
+      const { before, after, runId } = await inspectedAround(db, taskId, () =>
+        plantRogue(db, 'waits', 'status', taskId),
+      )
+      expect(typeof runId).toBe('string')
+      expect(
+        { before, after },
+        'mutation-verdict:behavior:cli-inspect-exits-10-for-an-unknown-wait-status',
+      ).toEqual({
+        before: { ...readable, exit: 0, named: 'done', notReadable: [] },
+        after: {
+          ...readable,
+          exit: 10,
+          named: 'unreadable',
+          notReadable: [{ field: 'waits.status', runId, stepName: 'approve' }],
+        },
+      })
+    } finally {
+      await db.close()
+    }
   })
 
   it('takes a task id or --key, one of them and not both, and refuses each other line before a store opens', async () => {

@@ -72,13 +72,21 @@ const overdueTaskView = (task: OverdueTask): Printed<OverdueTask> => ({
   lateByMs: task.lateByMs,
 })
 
-/** One leg: its rows, and whether the queue holds more of them than it lists. */
+/**
+ * One leg of what the engine takes: its rows, and whether the queue holds more of them than
+ * it lists. The leg is read one row past its limit, so `atLeast` says exactly that.
+ */
 const legView = <Row>(leg: Capped<Row>, view: (row: Row) => unknown): Printed<Capped<Row>> => ({
   rows: leg.rows.map(view),
   atLeast: leg.atLeast,
 })
 
-/** One leg of what the engine does not take: the same, and whether its window left rows unsettled. */
+/**
+ * One leg of what the engine does not take. Its `atLeast` says only what its window showed:
+ * true when the window held more such rows than the leg lists. Its `unexamined` says that a
+ * row the window did not settle could be one the leg lists under the grace asked with, so
+ * more may exist than the window showed.
+ */
 const windowView = <Row>(
   leg: Windowed<Row>,
   view: (row: Row) => unknown,

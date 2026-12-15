@@ -7,9 +7,9 @@ import {
   REASON_RELAUNCH_CAP,
 } from '@durablerun/core'
 import { describe, expect, it } from 'vitest'
-import { VERBS, type Verb } from '../src/commands.js'
+import { COMMANDS, VERBS, type Verb } from '../src/commands.js'
 import { type Io, lastCatch } from '../src/main.js'
-import { failureReason, resultView } from '../src/render.js'
+import { failureReason, humanText, oneLine, resultView } from '../src/render.js'
 import {
   BIN,
   COMPLETED_KEY,
@@ -598,5 +598,136 @@ describe('redaction', () => {
     } finally {
       await db.close()
     }
+  })
+})
+
+/**
+ * A value that would write lines of a text report and move the cursor, were it printed as
+ * it is: a line feed before a line of its own, a carriage return, an escape sequence, a
+ * line separator, a next-line control and a delete.
+ */
+const FORGING = 'q\nforged: line\r\u001b[2J\u2028\u0085\u007fend'
+
+/** What in a text would end a line or move the cursor. The printer's own line feeds are taken out first. */
+const BREAKS_A_LINE = /[\p{Cc}\p{Zl}\p{Zp}]/u
+
+/**
+ * Every line of a command's sentinel case, in text mode, with each argument in turn
+ * replaced by the forging value: the command lines whose output a value broke a line of,
+ * and how often the value printed whole as the report's `queue:` line.
+ */
+async function typedInto(verb: Verb) {
+  const db = await openCliDb('libsql', `text-lines-${verb}`)
+  const broken: string[] = []
+  let runs = 0
+  let asTheQueue = 0
+  try {
+    const seeded = await seedTasks(db)
+    await CASES[verb].prepare?.(db)
+    for (const line of CASES[verb].lines(db, seeded)) {
+      for (let at = 1; at < line.length; at++) {
+        // A word that opens with two hyphens is a flag's name, and the parser reads it.
+        if (line[at]?.startsWith('--') === true) continue
+        const typed = line.with(at, FORGING)
+        for (const extra of [[], ['--reveal']]) {
+          const run = await runCli([...typed, ...extra], db.env)
+          const lines = `${run.stdout}${run.stderr}`.split('\n')
+          runs += 1
+          if (
+            BREAKS_A_LINE.test(lines.join('')) ||
+            lines.some((printed) => printed.trimStart().startsWith('forged: line'))
+          ) {
+            broken.push([...typed, ...extra].map((word) => JSON.stringify(word)).join(' '))
+          }
+          if (line[at - 1] === '--queue' && lines.includes(`queue: ${oneLine(FORGING)}`)) {
+            asTheQueue += 1
+          }
+        }
+      }
+    }
+  } finally {
+    await db.close()
+  }
+  return { broken, runs, asTheQueue }
+}
+
+describe('a text report', () => {
+  it('prints each control character and line separator of a name or a value as an escape, and a line break only between fields', () => {
+    const text = humanText({
+      queue: 'q\nfinished: true',
+      'a\nkey': 1,
+      listed: ['a\rb', 'c'],
+      nested: { message: 'tab\there', units: [{ taskId: 'x\u2028y' }] },
+      reordered: 'q\u202eeurt :dehsinif\u2066',
+      hiddenTag: 'a\u{e0041}b',
+      revealed: { bytes: 3, sha256: 'ab', text: 'a\u001b[2Jb' },
+      hidden: { bytes: 3, sha256: 'ab' },
+      plain: 'a backslash \\u000a stays as typed',
+    })
+    expect(text, 'mutation-verdict:behavior:cli-text-report-escapes-what-breaks-a-line').toBe(
+      [
+        'a\\u000akey: 1',
+        'hidden: <3 bytes, sha256 ab>',
+        'hiddenTag: a\\udb40\\udc41b',
+        'listed: a\\u000db, c',
+        'nested:',
+        '  message: tab\\u0009here',
+        '  units:',
+        '    [0]:',
+        '      taskId: x\\u2028y',
+        'plain: a backslash \\u000a stays as typed',
+        'queue: q\\u000afinished: true',
+        'reordered: q\\u202eeurt :dehsinif\\u2066',
+        'revealed: a\\u001b[2Jb',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  it('is one line of text for one field whatever an operator types: every argument of every line of the sentinel sweep, for every command, with --reveal and without', async () => {
+    const reached: Record<string, unknown> = {}
+    const expected: Record<string, unknown> = {}
+    for (const verb of VERBS) {
+      const { broken, runs, asTheQueue } = await typedInto(verb)
+      reached[verb] = { broken, ran: runs > 0, printedItAsTheQueue: asTheQueue > 0 }
+      expected[verb] = {
+        broken: [],
+        // `help` takes no argument to type into.
+        ran: verb !== 'help',
+        // A floor: every command that takes a queue prints it back, as one `queue:` line.
+        printedItAsTheQueue: Object.hasOwn(COMMANDS[verb].flags, 'queue'),
+      }
+    }
+    expect(reached, 'mutation-verdict:behavior:cli-text-report-is-one-line-a-field').toEqual(
+      expected,
+    )
+  }, 120_000)
+
+  it('prints the usage line of a command line it cannot read as a field of its own, in text and in --json', async () => {
+    const text = await runCli(['purge', '--queue', 'q\nforged: line'], {})
+    const json = await runCli(['purge', '--queue', 'q', '--json'], {})
+    const { error } = JSON.parse(json.stdout) as { error: Record<string, string> }
+    const usage = error.usage ?? 'no usage line'
+    expect({
+      exits: [text.exit, json.exit],
+      stdout: text.stdout,
+      lines: text.stderr.split('\n'),
+      error,
+      namesTheCommand: usage.startsWith('purge [--json] --queue <Q> --target <T> '),
+    }).toEqual({
+      exits: [2, 2],
+      stdout: '',
+      lines: [
+        'command: purge',
+        'error:',
+        '  kind: usage',
+        '  message: purge requires --target',
+        `  usage: ${usage}`,
+        'exit: usage',
+        '',
+      ],
+      error: { kind: 'usage', message: 'purge requires --target', usage },
+      namesTheCommand: true,
+    })
   })
 })

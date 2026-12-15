@@ -40,6 +40,7 @@ import {
   startOf,
 } from './retention-grid.js'
 import { type KeptBy, dumpDifferences, purgeOracle } from './retention-oracle.js'
+import { SHORTEST_WINDOW_MS } from './retention-policies.js'
 import {
   awaitTaskOwned,
   describeFailure,
@@ -198,6 +199,57 @@ const SIZE_VERDICTS: Readonly<Record<string, string>> = {
  * beside an await of the same child, what the ports answer of a unit that is gone, what
  * the port refuses, and the purge beside the rest of the engine.
  */
+
+/** A policy that names a window for every state, the failed one too. */
+const EVERY_STATE = { completedSeconds: 3_600, cancelledSeconds: 3_600, failedSeconds: 3_600 }
+
+/** One well-formed call of each method of the port, holding every member an argument may hold. */
+const WELL_FORMED: Readonly<Record<RetentionMethod, () => unknown[]>> = {
+  purgeCandidates: () => [
+    'q',
+    { ...EVERY_STATE },
+    { limit: 1, after: { endedAtMs: 0, taskId: 't' } },
+  ],
+  purgeUnit: () => ['q', { taskId: 't', idempotencyKey: 'k' }, { ...EVERY_STATE }],
+  purgeAdmission: () => ['q', { taskId: 't', idempotencyKey: 'k' }, { ...EVERY_STATE }],
+}
+
+/** Every member of an argument, and of an object a member holds, by its path. */
+const membersOf = (value: unknown, path: readonly string[]): string[][] =>
+  value !== null && typeof value === 'object'
+    ? Object.entries(value).flatMap(([key, inner]) => [
+        [...path, key],
+        ...membersOf(inner, [...path, key]),
+      ])
+    : []
+
+/** The path of every member the well-formed call of a method holds, from the argument's index. */
+const memberPaths = (method: RetentionMethod): string[][] =>
+  WELL_FORMED[method]().flatMap((argument, index) => membersOf(argument, [String(index)]))
+
+/**
+ * The kind of a refusal of the retention port, of the three DESIGN.md section 3.12 names,
+ * or the error as text when it is none of them.
+ */
+const refusalKind = (error: unknown): string =>
+  error instanceof InvalidDurableStringError
+    ? 'an invalid argument'
+    : error instanceof PortRefusalError
+      ? 'a port refusal'
+      : error instanceof RangeError
+        ? 'a number out of range'
+        : String(error)
+
+/** The object that holds the member a path leads to, and the member's name. */
+function memberAt(
+  args: unknown[],
+  path: readonly string[],
+): { holder: Record<string, unknown>; key: string } {
+  let holder = args as unknown as Record<string, unknown>
+  for (const step of path.slice(0, -1)) holder = holder[step] as Record<string, unknown>
+  return { holder, key: String(path[path.length - 1]) }
+}
+
 export function purgeConformance(dialect: string, makeFixture: StoreFixtureFactory): void {
   describe(`the barrier grid [${dialect}]`, () => {
     it('has 780 cells, of which the model lets 136 go', () => {
@@ -321,6 +373,65 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
             step: AWAIT_STEP,
             payloadJson: String(event?.payload),
           },
+          violations: [],
+        })
+      })
+    })
+
+    it("a holder woken with a child's outcome that fails an attempt keeps the child's unit, through its successor's completion, until its own unit is purged", async () => {
+      await withFixture(makeFixture, 'consequence failed attempt', async (f) => {
+        const queue = 'q'
+        const startMs = 1_000_000
+        await f.admin.setFakeNowEpochMs(startMs)
+        const child = await f.store.spawn(queue, 'child', '{}', { maxAttempts: 1 })
+        const childRun = await startOf(f, queue, child.taskId, 'w-child')
+        const holderTask = await f.store.spawn(queue, 'holder', '{}', { maxAttempts: 2 })
+        const parked = await startOf(f, queue, holderTask.taskId, 'w-holder')
+        await awaitTaskOwned(f.store, queue, parked, AWAIT_STEP, child.taskId, null)
+        // The child's ending wakes the holder with the payload. The woken run fails its
+        // attempt, and the failed run keeps what it was woken with. Its successor completes.
+        await f.store.complete(queue, childRun.runId, childRun.claimToken, '"child"')
+        const woken = await startOf(f, queue, holderTask.taskId, 'w-woken')
+        await f.store.fail(queue, woken.runId, woken.claimToken, '{"name":"Boom"}', {
+          delaySeconds: 0,
+        })
+        const successor = await startOf(f, queue, holderTask.taskId, 'w-successor')
+        await f.store.complete(queue, successor.runId, successor.claimToken, '"holder"')
+        const holding = await readOne(
+          f.raw,
+          `SELECT COUNT(*) AS n FROM runs
+           WHERE task_id = ? AND wake_event = ? AND event_payload IS NOT NULL`,
+          [holderTask.taskId, taskDoneEventName(child.taskId)],
+        )
+        await f.admin.setFakeNowEpochMs(startMs + SHORTEST_WINDOW_MS + 1)
+        const retention = f.retentionOver(f.raw)
+        const target = { taskId: child.taskId }
+        const said = await retention.purgeAdmission(queue, target, GRID_POLICY)
+        const whileHeld = await retention.purgeUnit(queue, target, GRID_POLICY)
+        const holderGone = await retention.purgeUnit(
+          queue,
+          { taskId: holderTask.taskId },
+          GRID_POLICY,
+        )
+        const afterwards = await retention.purgeUnit(queue, target, GRID_POLICY)
+        expect(
+          {
+            runsOfTheHolderThatHoldTheOutcome: Number(holding?.n),
+            refusedBy: Object.entries(said?.holds ?? {})
+              .filter(([, holds]) => !holds)
+              .map(([condition]) => condition),
+            whileHeld,
+            holderGone: holderGone?.rows.runs,
+            afterwards: afterwards?.rows.tasks,
+            violations: await engineHistoryViolations(f.raw),
+          },
+          'mutation-verdict:behavior:purge-keeps-a-unit-whose-outcome-a-failed-attempt-holds',
+        ).toEqual({
+          runsOfTheHolderThatHoldTheOutcome: 1,
+          refusedBy: ['noRunHoldsTheOutcome'],
+          whileHeld: null,
+          holderGone: 2,
+          afterwards: 1,
           violations: [],
         })
       })
@@ -678,29 +789,6 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
           },
         }
         const retention = f.retentionOver(recording)
-        // One well-formed call of each method, holding every member an argument may hold.
-        const everyState = {
-          completedSeconds: 3_600,
-          cancelledSeconds: 3_600,
-          failedSeconds: 3_600,
-        }
-        const wellFormed: Readonly<Record<RetentionMethod, () => unknown[]>> = {
-          purgeCandidates: () => [
-            'q',
-            { ...everyState },
-            { limit: 1, after: { endedAtMs: 0, taskId: 't' } },
-          ],
-          purgeUnit: () => ['q', { taskId: 't', idempotencyKey: 'k' }, { ...everyState }],
-          purgeAdmission: () => ['q', { taskId: 't', idempotencyKey: 'k' }, { ...everyState }],
-        }
-        /** Every member of an argument, and of an object a member holds, by its path. */
-        const membersOf = (value: unknown, path: readonly string[]): string[][] =>
-          value !== null && typeof value === 'object'
-            ? Object.entries(value).flatMap(([key, inner]) => [
-                [...path, key],
-                ...membersOf(inner, [...path, key]),
-              ])
-            : []
         /** Whether the table of the port's strings names the place a path leads to. */
         const namedAt = (method: RetentionMethod, path: readonly string[]): boolean => {
           const passed = (spec: unknown): unknown =>
@@ -719,17 +807,13 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
         }
         const readAgain: string[] = []
         const secondBound: string[] = []
+        const refused: string[] = []
         let named = 0
         for (const method of RETENTION_METHODS) {
           const call = retention[method] as (...made: unknown[]) => Promise<unknown>
-          const paths = wellFormed[method]().flatMap((argument, index) =>
-            membersOf(argument, [String(index)]),
-          )
-          for (const path of paths) {
-            const args = wellFormed[method]()
-            let holder = args as unknown as Record<string, unknown>
-            for (const step of path.slice(0, -1)) holder = holder[step] as Record<string, unknown>
-            const key = String(path[path.length - 1])
+          for (const path of memberPaths(method)) {
+            const args = WELL_FORMED[method]()
+            const { holder, key } = memberAt(args, path)
             const first = holder[key]
             const isNamed = namedAt(method, path)
             if (isNamed) named += 1
@@ -744,8 +828,12 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
               },
             })
             bound.length = 0
-            await call(...args).catch(() => undefined)
             const where = `${method}[${path.join('.')}]`
+            // Each call is well formed, and one that was refused would have read its
+            // members once and bound nothing, which holds nothing of a second reader.
+            await call(...args).catch((error: unknown) => {
+              refused.push(`${where}: ${String(error)}`)
+            })
             if (reads !== 1) readAgain.push(`${where}: ${reads} reads`)
             if (bound.includes(second)) secondBound.push(where)
           }
@@ -753,11 +841,12 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
         // Five members are strings the table names: the task of a cursor, and the task and
         // the key of a unit, for each of the two methods that name one.
         expect(
-          { readAgain, secondBound, named },
+          { readAgain, secondBound, refused, named },
           'mutation-verdict:behavior:retention-port-reads-each-member-once',
         ).toEqual({
           readAgain: [],
           secondBound: [],
+          refused: [],
           named: 5,
         })
       })
@@ -768,17 +857,7 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
         const recorder = new RecordingExecutor(f.raw)
         const retention = f.retentionOver(recorder)
         const kindOf = (call: Promise<unknown>): Promise<string> =>
-          call.then(
-            () => 'taken',
-            (error: unknown) =>
-              error instanceof InvalidDurableStringError
-                ? 'an invalid argument'
-                : error instanceof PortRefusalError
-                  ? 'a port refusal'
-                  : error instanceof RangeError
-                    ? 'a number out of range'
-                    : String(error),
-          )
+          call.then(() => 'taken', refusalKind)
         const limits: Readonly<Record<string, unknown>> = {
           'a limit of nothing': 0,
           'a negative limit': -1,
@@ -795,15 +874,24 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
           'options that are text': 'limit',
         }
         const answered: Record<string, string> = {}
+        const optionWords = new Set<string>()
         for (const [what, limit] of Object.entries(limits)) {
           answered[what] = await kindOf(
             retention.purgeCandidates('q', CONTEST_POLICY, { limit } as PurgeCandidatesOptions),
           )
         }
         for (const [what, passed] of Object.entries(options)) {
-          answered[what] = await kindOf(
-            retention.purgeCandidates('q', CONTEST_POLICY, passed as PurgeCandidatesOptions),
+          const call = retention.purgeCandidates(
+            'q',
+            CONTEST_POLICY,
+            passed as PurgeCandidatesOptions,
           )
+          const [kind, words] = await call.then(
+            () => ['taken', 'taken'] as const,
+            (error: unknown) => [refusalKind(error), String(error)] as const,
+          )
+          answered[what] = kind
+          optionWords.add(words)
         }
         const expected = Object.fromEntries([
           ...Object.keys(limits).map((what) => [what, 'a number out of range']),
@@ -813,9 +901,145 @@ export function purgeConformance(dialect: string, makeFixture: StoreFixtureFacto
           { answered, sent: recorder.batches.map((batch) => batch.label) },
           'mutation-verdict:behavior:purge-candidates-holds-its-limit',
         ).toEqual({ answered: expected, sent: [] })
+        // Options that are no object meet one refusal, the ones left out too.
+        expect([...optionWords]).toEqual([
+          'InvalidDurableStringError: purgeCandidates[2] must be an object',
+        ])
         // The cap itself is taken, in one batch.
         await retention.purgeCandidates('q', CONTEST_POLICY, { limit: 1_000 })
         expect(recorder.batches.map((batch) => batch.label)).toEqual(['purge-candidates'])
+      })
+    })
+
+    it('refuses an object where a member is a number or a string by the kind that member is refused with, for every member the port reads, and sends nothing', async () => {
+      await withFixture(makeFixture, 'retention-object-members', async (f) => {
+        const recorder = new RecordingExecutor(f.raw)
+        const retention = f.retentionOver(recorder)
+        // Objects a caller can hand where a number or a string stands: a plain one, a boxed
+        // number, one that converts to a number, an object with a member, and one with no
+        // prototype.
+        const objects: Readonly<Record<string, () => unknown>> = {
+          'an empty object': () => ({}),
+          'a boxed 5': () => new Number(5),
+          'a boxed 3600': () => new Number(3_600),
+          'an object that converts to 0': () => ({ valueOf: () => 0 }),
+          'an object with a member': () => ({ seconds: 7_200 }),
+          'an object with no prototype': () => Object.create(null),
+        }
+        /**
+         * The kind DESIGN.md section 3.12 names for a member that is not what it must be: a
+         * window of the policy and the instant of a cursor are a port's refusal, the limit
+         * is a number out of range, and a string the port keeps is an invalid argument, as
+         * a cursor is that holds no such string.
+         */
+        const kindAt = (path: readonly string[]): string => {
+          const member = path[path.length - 1]
+          if (member === 'limit') return 'a number out of range'
+          if (member === 'endedAtMs' || String(member).endsWith('Seconds')) return 'a port refusal'
+          return 'an invalid argument'
+        }
+        const otherwise: string[] = []
+        let asked = 0
+        for (const method of RETENTION_METHODS) {
+          const call = retention[method] as (...made: unknown[]) => Promise<unknown>
+          for (const path of memberPaths(method)) {
+            for (const [what, made] of Object.entries(objects)) {
+              const args = WELL_FORMED[method]()
+              const { holder, key } = memberAt(args, path)
+              holder[key] = made()
+              asked += 1
+              const answered = await call(...args).then(() => 'taken', refusalKind)
+              if (answered !== kindAt(path)) {
+                otherwise.push(`${method}[${path.join('.')}] as ${what}: ${answered}`)
+              }
+            }
+          }
+        }
+        expect(
+          { otherwise, asked, sent: recorder.batches.map((batch) => batch.label) },
+          'mutation-verdict:behavior:retention-port-refuses-an-object-by-its-members-kind',
+        ).toEqual({
+          otherwise: [],
+          // Seven members of a listing and five of each of the other two calls, six objects each.
+          asked: 17 * Object.keys(objects).length,
+          sent: [],
+        })
+      })
+    })
+
+    it('answers a call whose argument only inherits a member as the call that leaves the member out, for every member the port reads', async () => {
+      await withFixture(makeFixture, 'retention-inherited-members', async (f) => {
+        const sent: { label: string; args: unknown[] }[] = []
+        const recording: SqlExecutor = {
+          batch: (label, statements, control) => {
+            sent.push({ label, args: statements.flatMap((statement) => [...statement.args]) })
+            return f.raw.batch(label, statements, control)
+          },
+        }
+        const retention = f.retentionOver(recording)
+        /** How a call ends: what it sent and bound, and the words of its refusal if it had one. */
+        const answerOf = async (method: RetentionMethod, args: unknown[]) => {
+          sent.length = 0
+          const call = retention[method] as (...made: unknown[]) => Promise<unknown>
+          const refusal = await call(...args).then(
+            () => null,
+            (error: unknown) => `${refusalKind(error)}: ${String(error)}`,
+          )
+          return { refusal, sent: sent.map((batch) => ({ ...batch })) }
+        }
+        const differs: string[] = []
+        const refusedWhenLeftOut: string[] = []
+        for (const method of RETENTION_METHODS) {
+          for (const path of memberPaths(method)) {
+            const where = `${method}[${path.join('.')}]`
+            // The member left out, asked twice: a purge binds a seed of its own to each
+            // invocation, so what two such calls bind differently is no member's doing.
+            const without = () => {
+              const args = WELL_FORMED[method]()
+              const left = memberAt(args, path)
+              delete left.holder[left.key]
+              return args
+            }
+            const leftOut = await answerOf(method, without())
+            const leftOutAgain = await answerOf(method, without())
+            const ofTheCall = (answer: typeof leftOut) => ({
+              ...answer,
+              sent: answer.sent.map((batch, at) => ({
+                ...batch,
+                args: batch.args.map((arg, position) =>
+                  leftOut.sent[at]?.args[position] === leftOutAgain.sent[at]?.args[position]
+                    ? arg
+                    : 'of the invocation',
+                ),
+              })),
+            })
+            // The member inherited: the object that held it holds its other members itself,
+            // and has the member only through its prototype.
+            const inheriting = WELL_FORMED[method]()
+            const { holder, key } = memberAt(inheriting, path)
+            const { [key]: member, ...own } = holder
+            const above = memberAt(inheriting, path.slice(0, -1))
+            above.holder[above.key] = Object.assign(Object.create({ [key]: member }), own)
+            const inherited = await answerOf(method, inheriting)
+            if (leftOut.refusal !== null) refusedWhenLeftOut.push(where)
+            try {
+              expect(ofTheCall(inherited)).toEqual(ofTheCall(leftOut))
+            } catch {
+              differs.push(
+                `${where}: ${inherited.refusal ?? 'taken'}, and left out ${leftOut.refusal ?? 'taken'}`,
+              )
+            }
+          }
+        }
+        expect(
+          { differs, refusedWhenLeftOut: refusedWhenLeftOut.length },
+          'mutation-verdict:behavior:retention-port-reads-no-inherited-member',
+        ).toEqual({
+          differs: [],
+          // Of the 17 members a call may not leave out 11: two windows of a policy for each
+          // method, the limit, the two members of a cursor, and the task of a unit twice.
+          refusedWhenLeftOut: 11,
+        })
       })
     })
 

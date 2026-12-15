@@ -543,8 +543,13 @@ async function runWalk(
     } else if (roll < 0.81 && knownTasks.length > 0) {
       const taskId = knownTasks[rng.int(knownTasks.length)]
       if (!taskId) continue
-      // Half of the cancels ask the store to spare a saga, so the walk sends both shapes
-      // of `cancel-task`. Which half is read from the roll that chose the op: no draw is
+      // A cancel whose roll is 0.795 or more asks the store to spare a saga, so the walks
+      // send both shapes of `cancel-task`. That is half of the cancels drawn while a run is
+      // held. While none is held a roll from 0.72 to 0.78 falls through to this op as well
+      // and does not spare, so one in six does. A walk may send no sparing cancel: of 60
+      // walks of 100 steps on libSQL nine sent none, and 85 of the 414 cancels sent were
+      // sparing. What is held is the floor over a shard, that some sparing cancel cancelled
+      // a task. Which cancels spare is read from the roll that chose the op: no draw is
       // added, and every other op of a seed keeps the draws it had.
       const sparing = roll >= 0.795
       const cancelled = await f.store.cancelTask(

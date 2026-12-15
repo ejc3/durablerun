@@ -4071,12 +4071,23 @@ export interface EndedTaskStamps {
 }
 
 export interface TerminalPreStateObservation {
-  /** The label's batch crossed the executor on the call that named the ended task. */
-  readonly reachedTheEndedTask: boolean
+  /**
+   * The label's batch crossed the executor on the first call, which is made once the task
+   * has ended. A label that names a task is called with the ended task's coordinates. A
+   * sweep takes a queue and names no task: its batch is the sweep of the queue the ended
+   * task stands in, over the cell's trigger, and holds nothing of the ended task.
+   */
+  readonly sentAfterTheTaskEnded: boolean
   /** The label's batch crossed the executor and changed durable state. */
   readonly fired: boolean
   /** How the label's call on the healthy trigger settled. */
   readonly healthy: 'fulfilled' | 'rejected'
+  /**
+   * The outcome of the task the engine ended with nothing recorded stands recorded after
+   * the healthy call. Only `record-task-done` records it, and its healthy call names that
+   * task.
+   */
+  readonly recordedTheUnrecordedTask: boolean
   /** Every task that was terminal before the invocations, before them and after. */
   readonly tasks: Readonly<Record<string, EndedTaskStamps>>
 }
@@ -4179,7 +4190,7 @@ export function observeTerminalPreState(
     await invoke(label, ports, POISON_INVOCATION).catch((error: unknown) => {
       if (!(error instanceof LeaseLostError || error instanceof RunCancelledError)) throw error
     })
-    const reachedTheEndedTask = recorder.labels.includes(label)
+    const sentAfterTheTaskEnded = recorder.labels.includes(label)
     // A purge takes its healthy unit a window after that unit ended, so its healthy call
     // is sent a window on. The task the cell ended is then old enough too, and no call
     // names it again.
@@ -4188,11 +4199,14 @@ export function observeTerminalPreState(
       () => 'fulfilled' as const,
       () => 'rejected' as const,
     )
+    const after = await snapshot(f.raw)
+    const recorded = taskDoneEventName(healthyTarget.endedChildId)
     return {
-      reachedTheEndedTask,
+      sentAfterTheTaskEnded,
       fired: recorder.changedDurableState(label),
       healthy,
-      tasks: endedTasksAcross(label, before, await snapshot(f.raw)),
+      recordedTheUnrecordedTask: after.events.some((event) => event.event_name === recorded),
+      tasks: endedTasksAcross(label, before, after),
     }
   })
 }

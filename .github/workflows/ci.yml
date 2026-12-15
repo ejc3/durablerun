@@ -333,7 +333,10 @@ jobs:
         # marker in this tree's tests must be registered or exempted by it. Some
         # find strings were legitimately re-aimed, and some markers are newer than
         # a base. The one arm is pinned to the base registry's hash and replaces or
-        # adds only that data, never checker logic or verdicts. Any other base skips.
+        # adds only that data, never checker logic. Of a verdict it moves only the
+        # title, to this tree's title for the same mutation, when this tree renamed or
+        # split the case, and the verdict's kind, file and marker must stand. Any other
+        # base skips.
         # An arm is dead once its pull request is the base, and the next pull request
         # that needs one replaces it. The step holds only the helpers its arm calls. A
         # helper that re-aims or retires a base entry comes back with the arm that
@@ -385,18 +388,127 @@ jobs:
                   for marker in markers
               )
               return repaired.replace(table, table + entries)
-          if digest == '091d940b104820e3fcb142f58955d70e9652c48ce15bb985ccf01e5b6bb9a6e9':
-              # Four mutations of what a transition leaves of the wake a run holds: a
-              # suspension that keeps it, a completion that keeps it, and a launch deferral
-              # and a reopen of a lost launch that clear it. Each is caught by a case of the
-              # conformance suite under its own verdict marker. Each marker is newer than
-              # the base registry, so each is exempted there. No base entry is re-aimed.
+          def retitle(repaired, candidate, name):
+              # Move the title of one base verdict to this tree's title for the same mutation, for a
+              # case this tree renamed or split. The verdict's kind, file and marker must stand, so
+              # the base's checker still requires the same marker to fail in the same file, under
+              # the title that case has now.
+              def verdict(text):
+                  found = list(re.finditer(
+                      r'^ +"' + re.escape(name) + r'": ExpectedVerdict\(\n(?P<kept> +"behavior",\n +"[^"\n]+",\n)(?P<title> +"[^\n]+",\n)(?P<marker> +"mutation-verdict:[^"\n]+",\n(?: +"[^"\n]+",\n)? +\),\n)',
+                      text,
+                      re.M,
+                  ))
+                  if len(found) != 1:
+                      raise SystemExit(f'{name}: the bridge requires exactly one verdict.')
+                  return found[0]
+              old, new = verdict(repaired), verdict(candidate)
+              if (old.group('kept'), old.group('marker')) != (new.group('kept'), new.group('marker')):
+                  raise SystemExit(f'{name}: the bridge may change only the title of a verdict.')
+              if old.group('title') == new.group('title'):
+                  raise SystemExit(f'{name}: the bridge retitles only a verdict whose title this tree changed.')
+              return repaired[:old.start('title')] + new.group('title') + repaired[old.end('title'):]
+          if digest == '71bcfb5a679ae470076d73da6786065d718d21b86858f41722a65e92696d3e0b':
+              # Seventy-four mutations are registered: of what one purge walk says when it ends,
+              # of the builder of a purge, of what the purge command leaves beside its units, of
+              # what the fault matrix requires of a cell's purge walks, of what selftest and the
+              # week receipt's checker say, of the words of a refused value, of the cases of an
+              # ending's stamp, of which test files run once for each selected dialect, of what
+              # a failed attempt's run keeps of its wake, of what a window of an operator's read
+              # says is unexamined, of what explain reads of a ring, a wake and a child, of a
+              # number held to its stored text, of a cancellation that stands whatever the read
+              # after it does, of the options of a cancellation, of the causes a retry gives, of
+              # the codes tick holds a 500 to, and of the stream an answer prints on. Their
+              # cases carry fifty-three verdict markers. Forty-nine are newer than the base
+              # registry, so each is exempted there, and the base registers the other four.
+              # Twenty-five base entries are re-aimed, each because this tree rewrote the line
+              # its mutant changes. Three base verdicts are retitled, each because this tree
+              # renamed or split the case it names.
               repaired = exempt(previous, candidate, (
-                  "mutation-verdict:behavior:completion-consumes-the-wake",
-                  "mutation-verdict:behavior:launch-deferral-keeps-the-wake",
-                  "mutation-verdict:behavior:lost-launch-reopen-keeps-the-wake",
-                  "mutation-verdict:behavior:suspension-consumes-the-wake",
+                  "mutation-verdict:behavior:cli-cancel-answers-a-task-it-cannot-read-back",
+                  "mutation-verdict:behavior:cli-cancel-prints-the-rollback-it-halted",
+                  "mutation-verdict:behavior:cli-cancel-read-after-the-write-fails-nothing",
+                  "mutation-verdict:behavior:cli-explain-a-ring-is-the-path-from-its-child-on",
+                  "mutation-verdict:behavior:cli-explain-a-task-with-a-clock-is-not-stuck-by-its-child",
+                  "mutation-verdict:behavior:cli-explain-an-ended-run-is-no-clock-of-a-ring",
+                  "mutation-verdict:behavior:cli-explain-reads-the-wake-event-by-its-name",
+                  "mutation-verdict:behavior:cli-explain-reads-whether-a-child-ended-from-its-task",
+                  "mutation-verdict:behavior:cli-holds-a-number-of-two-to-the-53rd-to-its-stored-text",
+                  "mutation-verdict:behavior:cli-prints-a-refusal-on-stderr",
+                  "mutation-verdict:behavior:cli-prints-a-refused-row-on-stderr",
+                  "mutation-verdict:behavior:cli-prints-a-snapshot-on-stdout-whatever-it-exits-with",
+                  "mutation-verdict:behavior:cli-purge-changes-nothing-beside-the-protocol-tables",
+                  "mutation-verdict:behavior:cli-purge-prints-the-reasons-the-model-gives",
+                  "mutation-verdict:behavior:cli-purge-twin-reaches-the-end-of-a-run",
+                  "mutation-verdict:behavior:cli-retry-gives-a-cause-of-a-failed-task-to-a-failed-task",
+                  "mutation-verdict:behavior:cli-selftest-fails-over-a-store-that-kept-no-record",
+                  "mutation-verdict:behavior:cli-selftest-says-which-way-a-key-missed",
+                  "mutation-verdict:behavior:cli-takes-a-number-its-stored-text-denotes",
+                  "mutation-verdict:behavior:cli-text-report-escapes-what-breaks-a-line",
+                  "mutation-verdict:behavior:cli-text-report-is-one-line-a-field",
+                  "mutation-verdict:behavior:cli-tick-holds-the-codes-the-router-gives-a-500",
+                  "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
+                  "mutation-verdict:behavior:fault-matrix-purge-second-process-is-a-new-one",
+                  "mutation-verdict:behavior:numeric-checks-refuse-an-object-by-their-own-kind",
+                  "mutation-verdict:behavior:operator-finder-leaves-a-deadline-behind-a-full-leg-unexamined",
+                  "mutation-verdict:behavior:operator-reads-hold-the-row-past-a-window-to-the-grace",
+                  "mutation-verdict:behavior:operator-reads-leave-nothing-unexamined-in-a-whole-window",
+                  "mutation-verdict:behavior:operator-reads-list-the-corrupt-integers-of-a-settled-window-row",
+                  "mutation-verdict:behavior:per-dialect-files-are-run-or-left-out-with-a-reason",
+                  "mutation-verdict:behavior:per-dialect-files-left-out-are-not-run",
+                  "mutation-verdict:behavior:per-dialect-files-left-out-take-the-selection",
+                  "mutation-verdict:behavior:per-dialect-files-listed-paths-are-there",
+                  "mutation-verdict:behavior:per-dialect-files-read-the-jobs-that-run-the-script",
+                  "mutation-verdict:behavior:per-dialect-files-search-meets-the-list",
+                  "mutation-verdict:behavior:per-dialect-reader-finds-every-shape",
+                  "mutation-verdict:behavior:per-dialect-reader-reads-no-comment-or-string",
+                  "mutation-verdict:behavior:port-cancel-acts-on-the-switch-the-check-read",
+                  "mutation-verdict:behavior:port-cancel-options-hold-only-what-the-port-names",
+                  "mutation-verdict:behavior:purge-builder-builds-nothing-for-a-key-that-names-no-parent",
+                  "mutation-verdict:behavior:purge-keeps-a-unit-whose-outcome-a-failed-attempt-holds",
+                  "mutation-verdict:behavior:purge-walk-counts-a-gone-unit-among-those-that-left",
+                  "mutation-verdict:behavior:purge-walk-reports-no-reason-it-made-untrue",
+                  "mutation-verdict:behavior:refused-value-converts-no-object",
+                  "mutation-verdict:behavior:retention-port-reads-no-inherited-member",
+                  "mutation-verdict:behavior:retention-port-refuses-an-object-by-its-members-kind",
+                  "mutation-verdict:behavior:stamp-case-compares-the-batch-with-the-corpus",
+                  "mutation-verdict:behavior:week-receipt-says-which-purge-was-no-run",
+                  "mutation-verdict:behavior:write-label-cell-over-an-ended-task",
               ))
+              for name in (
+                  "port-check-runs-before-the-entry",
+                  "port-options-value-that-is-not-an-object-is-refused",
+                  "cli-unreadable-row-exits-10",
+                  "cli-unreadable-reason-needs-reveal",
+                  "cli-inspect-exits-10-for-a-corrupt-row",
+                  "cli-inspect-prints-a-snapshot-on-stdout",
+                  "cli-explain-answers-stuck-for-no-healthy-state",
+                  "cli-explain-prints-its-answer-on-stdout",
+                  "cli-stats-prints-its-report-on-stdout",
+                  "operator-finder-lists-every-due-run-in-one-leg",
+                  "operator-finder-lists-the-due-runs-a-claim-refuses",
+                  "operator-reads-settle-a-window-row-only-ahead-of-the-last-taken",
+                  "operator-reads-say-when-a-window-left-rows-unsettled",
+                  "operator-reads-hold-an-unsettled-row-to-the-grace",
+                  "operator-reads-hold-the-rows-past-a-window-to-the-grace",
+                  "operator-reads-examine-every-row-of-a-window",
+                  "cli-refuses-a-number-by-its-value",
+                  "cli-tick-exits-7-for-a-500-of-the-route-itself",
+                  "cli-cancel-says-whether-it-halted-a-rollback",
+                  "purge-walk-tries-again-what-a-held-outcome-kept",
+                  "purge-walk-reports-a-purge-in-doubt",
+                  "cli-purge-would-purge-is-what-the-port-lets-go",
+                  "purge-walk-keeps-a-unit-whose-second-look-is-lost",
+                  "cli-selftest-step-names-the-label-that-failed",
+                  "cli-selftest-names-the-labels-a-step-that-failed-was-answered-under",
+              ):
+                  repaired = reaim_entry(repaired, candidate, name)
+              for name in (
+                  "cli-inspect-exits-10-for-an-unknown-run-state",
+                  "cli-inspect-exits-10-for-an-unknown-wait-status",
+                  "cli-tick-exits-7-for-a-500-of-the-route-itself",
+              ):
+                  repaired = retitle(repaired, candidate, name)
           else:
               print('Base registry does not need the re-aim bridge.')
               raise SystemExit(0)

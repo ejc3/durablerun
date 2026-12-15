@@ -54,6 +54,19 @@ export const MAX_EPOCH_MS = 253_402_300_799_000
 export const MAX_DURATION_MS = 3_155_760_000_000
 
 /**
+ * A value a check refused, as the words of the refusal name it. A number, or any other value
+ * that is no object, is written out. An object, an array or a function is named by what it
+ * is and is never converted to text: a conversion runs code of the caller, and throws for an
+ * object that has no way to a primitive value, so the refusal would end as an error of
+ * another kind than the check's own.
+ */
+export function refusedValue(value: unknown): string {
+  if (typeof value === 'function') return 'a function'
+  if (typeof value !== 'object' || value === null) return stringFrom(value)
+  return isArray(value) ? 'an array' : 'an object'
+}
+
+/**
  * A relative duration in seconds → integer milliseconds. Fractional seconds
  * are legal (rounded to the nearest ms); non-finite, negative, or >100y are
  * not. `positive` additionally requires at least 1ms (leases, extensions).
@@ -65,7 +78,7 @@ export function durationToMs(
 ): number {
   if (typeof seconds !== 'number' || !isFiniteNumber(seconds) || seconds < 0) {
     throw new TrustedRangeError(
-      `${name} must be a finite non-negative number of seconds, got ${seconds}`,
+      `${name} must be a finite non-negative number of seconds, got ${refusedValue(seconds)}`,
     )
   }
   const ms = round(seconds * 1000)
@@ -82,7 +95,7 @@ export function durationToMs(
 export function requireEpochMs(name: string, epochMs: number): number {
   if (!isSafeInteger(epochMs) || epochMs < 0 || epochMs > MAX_EPOCH_MS) {
     throw new TrustedRangeError(
-      `${name} must be an integer epoch-ms in [0, ${MAX_EPOCH_MS}], got ${epochMs}`,
+      `${name} must be an integer epoch-ms in [0, ${MAX_EPOCH_MS}], got ${refusedValue(epochMs)}`,
     )
   }
   return epochMs
@@ -117,7 +130,7 @@ export const MAX_RUN_ORDINAL = MAX_COUNT + INFRA_RETRY_CAP
 export function requirePositiveInt(name: string, value: number, min = 1): number {
   if (!isSafeInteger(value) || value < min || value > MAX_COUNT) {
     throw new TrustedRangeError(
-      `${name} must be an integer in [${min}, ${MAX_COUNT}], got ${value}`,
+      `${name} must be an integer in [${min}, ${MAX_COUNT}], got ${refusedValue(value)}`,
     )
   }
   return value

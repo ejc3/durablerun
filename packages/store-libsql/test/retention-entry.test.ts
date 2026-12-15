@@ -9,7 +9,14 @@ import { openTestDb } from '../src/testing.js'
  * policy's windows, the parent the unit's key names, and the proof that the stamp is a
  * stored instant. Those are the barrier's inputs. Whoever can hand a purge's builder
  * inputs of their own choosing has no barrier in front of them, so the package's entry
- * hands out nothing that builds a purge from them. The port is the one way in.
+ * hands out no builder of a purge. A store's own port is the one way in for a caller that
+ * holds a port.
+ *
+ * The entry does hand out the factory of the port, and the factory takes a dialect. A
+ * caller that writes a dialect of its own chooses the clock of the batch and the proof of
+ * a stored stamp, and can delete a task whose window has not passed. Such a caller holds
+ * a raw executor, which deletes any row, and is outside what the barrier holds. The state
+ * below stays kept even so: the parent is read from the unit's key by the builder.
  */
 describe('the entry of core, asked for a purge the port refuses', () => {
   it('builds no batch that deletes a child that completed a moment ago under a parent that is still running', async () => {

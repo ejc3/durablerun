@@ -204,11 +204,13 @@ describe('one walk is one pass', () => {
       endedAtMs: 1,
       keptBy: (there) => (there.has('holder') ? ['noRunHoldsTheOutcome'] : []),
     }
+    // A child that its age keeps as well as its parent. Its parent goes, and its age stays.
     const young: Unit = {
       taskId: 'young-child',
       endedAtMs: 2,
       idempotencyKey: childSpawnKey('parent', 'step'),
-      keptBy: () => ['endedAWindowAgo', 'parentCannotRunAgain'],
+      keptBy: (there) =>
+        there.has('parent') ? ['endedAWindowAgo', 'parentCannotRunAgain'] : ['endedAWindowAgo'],
     }
     // A child whose parent stands, and is no candidate of this walk.
     const underALiveParent: Unit = {
@@ -224,16 +226,64 @@ describe('one walk is one pass', () => {
       'mutation-verdict:behavior:purge-walk-tries-again-what-a-held-outcome-kept',
     ).toEqual({
       taken: ['holder', 'parent', 'held'],
+      // The walk took the young child's parent, so it reads the child again and reports
+      // what still keeps it, and not the parent it took.
       kept: [
-        ['young-child', ['endedAWindowAgo', 'parentCannotRunAgain']],
+        ['young-child', ['endedAWindowAgo']],
         ['under-a-live-parent', ['parentCannotRunAgain']],
       ],
       gone: [],
-      examined: 6,
+      examined: 7,
       more: false,
-      // What an outcome's holder kept is tried again after a take. What its age keeps is
-      // not, though its parent went, and neither is the child of a parent that stands.
-      tried: { held: 2, 'young-child': 1, 'under-a-live-parent': 1, holder: 1, parent: 1 },
+      // What an outcome's holder kept is tried again after a take, and so is the child of
+      // a parent the walk took. The child of a parent that stands is not, and after its
+      // second try neither is the young child, which no purge can free.
+      tried: { held: 2, 'young-child': 2, 'under-a-live-parent': 1, holder: 1, parent: 1 },
+    })
+  })
+
+  it('reports no reason it made untrue itself, when it reached its end: a unit kept by its parent and by a condition no purge frees, and the same walk run again says the same', async () => {
+    const overTheCap = (holder: PurgeBarrierCondition, by: string): Unit => ({
+      taskId: `kept-by-${by}`,
+      endedAtMs: 1,
+      ...(holder === 'parentCannotRunAgain' ? { idempotencyKey: childSpawnKey(by, 'step') } : {}),
+      keptBy: (there) =>
+        there.has(by) ? [holder, 'withinTheCheckpointCap'] : ['withinTheCheckpointCap'],
+    })
+    const shown = async (unit: Unit, by: string) => {
+      const queue = queueOf([unit, free(by, 2)])
+      const first = await purgeWalk(queue.port, Q, POLICY, { limit: 10, execute: true })
+      const again = await purgeWalk(queue.port, Q, POLICY, { limit: 10, execute: true })
+      return { first: said(first), again: said(again) }
+    }
+    const reported = (taskId: string, by: string) => ({
+      // Two first looks, and a second try of the kept unit after the take.
+      first: {
+        taken: [by],
+        kept: [[taskId, ['withinTheCheckpointCap']]],
+        gone: [],
+        examined: 3,
+        more: false,
+      },
+      again: {
+        taken: [],
+        kept: [[taskId, ['withinTheCheckpointCap']]],
+        gone: [],
+        examined: 1,
+        more: false,
+      },
+    })
+    expect(
+      {
+        parent: await shown(overTheCap('parentCannotRunAgain', 'parent'), 'parent'),
+        holder: await shown(overTheCap('noRunHoldsTheOutcome', 'holder'), 'holder'),
+        waiter: await shown(overTheCap('noWaitOnTheOutcome', 'waiter'), 'waiter'),
+      },
+      'mutation-verdict:behavior:purge-walk-reports-no-reason-it-made-untrue',
+    ).toEqual({
+      parent: reported('kept-by-parent', 'parent'),
+      holder: reported('kept-by-holder', 'holder'),
+      waiter: reported('kept-by-waiter', 'waiter'),
     })
   })
 
@@ -254,6 +304,48 @@ describe('one walk is one pass', () => {
       examined: 2,
       more: false,
     })
+  })
+
+  it('tries again a unit that a unit it lists as gone had kept: a parent another purger takes, a parent whose purge is delivered twice, and the holder of an outcome', async () => {
+    const heldBy = (holder: string): Unit => ({
+      taskId: 'kept',
+      endedAtMs: 1,
+      keptBy: (there) => (there.has(holder) ? ['noRunHoldsTheOutcome'] : []),
+    })
+    /** A port over `units` whose purge of `leaver` answers that no unit was there. */
+    const walked = async (units: readonly Unit[], leaver: string, how: 'another' | 'twice') => {
+      const queue = queueOf(units)
+      const port: Retention = {
+        ...queue.port,
+        purgeUnit: async (name, unit, policy) => {
+          if (unit.taskId !== leaver) return queue.port.purgeUnit(name, unit, policy)
+          // Another purger takes the unit before this purge, or this purge is delivered
+          // twice and the second answer is the one read.
+          if (how === 'another') queue.there.delete(leaver)
+          else await queue.port.purgeUnit(name, unit, policy)
+          return queue.port.purgeUnit(name, unit, policy)
+        },
+      }
+      const first = await purgeWalk(port, Q, POLICY, { limit: 10, execute: true })
+      return { first: said(first), left: [...queue.there.keys()] }
+    }
+    // The kept unit is listed first, and what keeps it leaves the queue after that look.
+    const went = (leaver: string) => ({
+      first: { taken: ['kept'], kept: [], gone: [leaver], examined: 3, more: false },
+      left: [],
+    })
+    expect(
+      {
+        another: await walked(
+          [childOf('parent', 'kept', 1), free('parent', 2)],
+          'parent',
+          'another',
+        ),
+        twice: await walked([childOf('parent', 'kept', 1), free('parent', 2)], 'parent', 'twice'),
+        holder: await walked([heldBy('holder'), free('holder', 2)], 'holder', 'twice'),
+      },
+      'mutation-verdict:behavior:purge-walk-counts-a-gone-unit-among-those-that-left',
+    ).toEqual({ another: went('parent'), twice: went('parent'), holder: went('holder') })
   })
 })
 
@@ -321,6 +413,34 @@ describe('what bounds a walk', () => {
       },
       { taken: ['child'], kept: [], gone: [], examined: 1, more: false },
     ])
+  })
+
+  it('costs the square of a chain in which each unit is kept by the one listed after it: 20 units take 210 purges and 190 reads of the barrier', async () => {
+    const chain = ids(20, 'link').map(
+      (taskId, index, all): Unit => ({
+        taskId,
+        endedAtMs: index,
+        keptBy: (there) => {
+          const next = all[index + 1]
+          return next !== undefined && there.has(next) ? ['noRunHoldsTheOutcome'] : []
+        },
+      }),
+    )
+    const queue = queueOf(chain)
+    const walked = await purgeWalk(queue.port, Q, POLICY, { limit: 100, execute: true })
+    // Only the last unit goes at the first looks. Each round of second tries then looks
+    // at every unit still kept and takes the last of them: 20 + 19 + ... + 1 looks.
+    expect({
+      taken: walked.taken.length,
+      examined: walked.examined,
+      more: walked.more,
+      calls: queue.calls,
+    }).toEqual({
+      taken: 20,
+      examined: 210,
+      more: false,
+      calls: { purgeCandidates: 1, purgeUnit: 210, purgeAdmission: 190 },
+    })
   })
 
   it('refuses a limit that is no positive whole number, before any call', async () => {
@@ -399,6 +519,47 @@ describe('a call of the port that fails', () => {
         notKnown: [],
         failed: ['purgeAdmission', 'b'],
         left: ['b', 'c'],
+      },
+    })
+  })
+})
+
+describe('a unit whose purge was not answered', () => {
+  it('ends the walk with what it kept still listed as kept and more to do, and the walk run again takes what it kept, whether its purge had committed or not', async () => {
+    const shown = async (committed: boolean) => {
+      // The purge of the child is the first sent, and its parent's is the second.
+      const queue = queueOf([childOf('parent', 'child', 1), free('parent', 2)], {
+        call: 'purgeUnit',
+        occurrence: 2,
+        committed,
+      })
+      const first = await purgeWalk(queue.port, Q, POLICY, { limit: 10, execute: true })
+      const left = [...queue.there.keys()]
+      const again = await purgeWalk(queue.port, Q, POLICY, { limit: 10, execute: true })
+      return {
+        first: { ...said(first), notKnown: first.outcomeNotKnown.map(({ taskId }) => taskId) },
+        left,
+        again: said(again).taken,
+        leftAfter: [...queue.there.keys()],
+      }
+    }
+    // The parent may have gone, so it is a unit that left. The walk stops at its purge,
+    // and the try it owes the child is the next walk's.
+    const first = {
+      taken: [],
+      kept: [['child', ['parentCannotRunAgain']]],
+      gone: [],
+      examined: 2,
+      more: true,
+      notKnown: ['parent'],
+    }
+    expect({ committed: await shown(true), notCommitted: await shown(false) }).toEqual({
+      committed: { first, left: ['child'], again: ['child'], leftAfter: [] },
+      notCommitted: {
+        first,
+        left: ['child', 'parent'],
+        again: ['parent', 'child'],
+        leftAfter: [],
       },
     })
   })

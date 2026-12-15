@@ -348,8 +348,9 @@ PR5.2d merged on 2026-11-07, and PR5.4 on 2026-11-08. Each of the twelve has
 the postmortem of its reviews under `postmortems/`. PR5.5 had two reviews,
 the second of its first fold alone. They found 18 things, none HIGH and two
 MEDIUM, and `postmortems/pr5.5-milestone-close-review.md` holds them. No
-review follows its last fold: it was tested again and nobody has read it, as
-the postmortem says. PR5.5 also added
+review read its last fold before it merged: it was tested again. One read
+followed on 2026-11-08 and found 16 things, and PR5.5b answers them. PR5.5
+also added
 to CI's MySQL job the five test files that run once for each selected
 dialect and that the job did not run: four of the CLI, `drive-twin.test.ts`,
 `drill.test.ts`, `purge-twin.test.ts` and `selftest.test.ts`, and
@@ -358,8 +359,11 @@ and 44 cite the four, lines 38 and 39 for each dialect, and DESIGN.md section
 3.12 says the fifth holds on every selected dialect. CI's verify job ran them
 on libSQL and PostgreSQL, and no job ran them on MySQL, where they passed on
 2026-11-08 before the change. The job's list is written by hand, so a case of
-`enrollment.test.ts` now finds every test file that runs once for each
-selected dialect, by what it imports, and requires the list to hold it. No
+`enrollment.test.ts` now finds the test files that take the selection of
+dialects, by what each imports or reads of the selection's variable, and
+requires the job that runs the script to be handed each. It finds no file
+that reaches the selection only through a helper of another file, which the
+options below record. No
 milestone was current when this one completed. The live week, the milestone
 above, was named on 2026-11-08. The maintainer's live week on the
 deployed alpha is receipt M1, outside the numbered lines of this milestone and
@@ -829,7 +833,10 @@ line 44's checker accepts it.
     `DRIVEN_BY_A_DUE_RANGE`, and its four windows, the four legs of `queue-status` that read runs and
     deadlines, its three legs of live tasks and the three of `aged-tasks` in
     `A_DUE_RANGE_ALONE`, each
-    bounded by its LIMIT, and it excuses the five walks of `table-rows` by name.
+    with the LIMIT its text holds, and it excuses the five walks of `table-rows` by name.
+    That LIMIT bounds what a window reads. It bounds what an engine's leg reads only
+    beside rows the engine takes: the leg reads every row the engine refuses until it has
+    the limit and one row to answer.
     `packages/store-postgres/test/query-plans.test.ts` pins the index each
     statement reaches its rows through, and
     `packages/store-mysql/test/query-plans.test.ts` holds the rows each batch
@@ -960,8 +967,12 @@ line 44's checker accepts it.
     completion event. The model's actions are ledgered in the no-batch form
     (`Purge -- the purge batch lands in PR5.2c2`), because the spec ledger
     refuses a quoted label that no store sends. PR5.2c2 turns them into
-    mappings, as it since has, and each invariant names its executable twin. Red: deleting any
-    conjunct of Purge's guard while TLC stays green fails the mutant check. This
+    mappings, as it since has, and each invariant names its executable twin. Red: deleting a
+    conjunct of Purge's guard that states one of B1 to B5 while TLC stays green
+    fails the mutant check, and each of those conjuncts has a mutant. The one
+    other conjunct, `~purging`, is the whole-unit probe's own switch: it is
+    false in every pass configuration, it states no part of the barrier, and no
+    mutant names it. This
     is met. The maintainer approved the two contract changes of DESIGN.md
     section 3.12 on 2026-10-03, which that pull request waited for. `pnpm verify:tla` finds no error on four
     configurations: the parent in the child's queue, in another queue, no parent
@@ -1023,8 +1034,10 @@ line 44's checker accepts it.
     ending put it" is generated for each of the 21 write labels and the three
     terminal states, 63 cells a dialect, and the cell of `retry-task` over a
     failed task expects the stamp at the instant of the revival. Each cell holds
-    that the label's batch reached the ended task, and three more cells replay a
-    parent's spawn of a child that has ended.
+    that the label's batch was sent once the task had ended: by the call that
+    names the ended task, and for the three sweep labels, which name no task, by
+    a sweep of its queue, whose batch holds nothing of the ended task. Three
+    more cells replay a parent's spawn of a child that has ended.
     `packages/conformance/src/retention-rows.ts` holds the three conditions as
     `retentionViolations`, the fourth checker `engineHistoryViolations` runs:
     `task-without-a-run`, `spawn-memo-without-its-task` and
@@ -1399,10 +1412,11 @@ and the assurance machinery. Of the five pieces of that machinery one was
 built after all: exit test line 37 holds the gauges of `stats` to a count of
 the dump on every state its fuzz walks leave. The other four are not built.
 The rest are the options below, each with the event that brings it back. The
-last five options are not non-goals: a move PR5.4 did not make, a check
+last six options are not non-goals: a move PR5.4 did not make, a check
 that PR5.5's read of DESIGN.md sections 3.11 and 3.12 found narrower than the
 sentences it stands behind, the words of two refusals that PR5.5 left as
-they are, a case PR5.5 added that reads less than the property it holds, and a
+they are, a case PR5.5 added that reads less than the property it holds, a
+unit the purge keeps for a run that nothing reads, and a
 difference between a model and the code that PR5.5 found and did not change.
 
 - An audit trail of who cancelled, retried or emitted. The engine records no
@@ -1483,13 +1497,36 @@ difference between a model and the code that PR5.5 found and did not change.
   code, which PR5.5 does not change. Trigger: the next change to the messages
   of those commands.
 - Holding the MySQL job's list to the files a job runs. The case PR5.5 added
-  to `enrollment.test.ts` reads the import statements of each test file and
-  the list in `dialect-conformance.sh`. The property is which test files run
-  their cases for a dialect, and which of them a job runs. The case finds no
-  file that reaches the selection through a namespace import or a helper, and
-  none that reads the variable through a bracket. Trigger: a test file that
-  runs once for each dialect found outside the MySQL job while the case
-  passes.
+  to `enrollment.test.ts` read the import statements of each test file with a
+  regular expression, and the list in `dialect-conformance.sh`. PR5.5b reads
+  each file's syntax tree instead (`per-dialect-files.ts`): a named import, a
+  namespace import whose member is read, a dynamic import, and a read of the
+  selection's variable with a dot, a bracket or a destructuring, and no
+  comment or string. It reads from the workflow which jobs run the script, and
+  a file is run when each of those jobs is handed it. Cases hold each shape
+  of the reader, and a registered mutation holds each condition of the case.
+  The property is which test files run their cases for a dialect, and which
+  of them a job runs. What is still not held: a file that reaches the
+  selection only through a helper of another file, as a function of a shared
+  module that reads the selection for it, a file that reads the selection as
+  a member of a module it holds from an awaited `import()`, which was run and
+  passes the case, and a job that is handed a path and runs none of its
+  tests. Trigger: a test file that runs once for each dialect
+  found outside the MySQL job while the case passes.
+- A unit the purge keeps for a run that nothing reads. The purge keeps a
+  child's unit while a run holds the child's outcome in its wake columns (B3
+  of `specs/Retention.tla`, the condition `noRunHoldsTheOutcome`, which
+  `purge` reports as `outcome-held`). A run that has ended holds them for as
+  long as its own unit stays. So a task that awaited another task's child,
+  was woken with the child's outcome and then failed keeps the child's unit
+  for ever under the default policy, which keeps failed tasks, and no replay
+  reads the child through that run. The read of PR5.2a's last fold found it
+  on 2026-11-08, and PR5.5b changed nothing for it. Letting such a unit go is
+  a change to the purge's barrier: the model first, where TLC holds the other
+  eight properties with B3 deleted and `CarrierKeepsEvent` unchecked, then
+  the row checker's rule that a payload on a run has its event
+  (`payload/event-missing`). Trigger: a `purge` on a deployed queue that
+  keeps units as `outcome-held` whose holders have all ended.
 - `specs/Scheduler.tla` and what a sleep's suspension leaves on a run. Done
   by PR5.7 of the milestone above, on the maintainer's word of 2026-11-08.
   The model's `SleepSuspend`, `VoluntaryChain` and `CompleteRun` left
@@ -6975,16 +7012,24 @@ these three things; nothing else in the system does I/O, time, or randomness.
     so a change to PostgreSQL's or MySQL's copy is held by the conformance cases on that
     dialect and by no mutation. Trigger: a fourth file of this shape, batch checkers that
     read trees, or the next change to one of those fragments.
-  - Option for the stream an answer prints on, not built, with its trigger: make it part of
-    the answer's type, so that an answer which does not exit 0 cannot be built without
-    saying whether it is the snapshot its command exists to print or a refusal. Today a
-    handler marks a snapshot by hand, and `inspect`'s is the only one. Text mode cases
-    hold four answers to their stream: the snapshot of `inspect` at exit 10 on stdout, a
-    task that is not there on stderr, every store command on a database a newer build
-    migrated on stderr with the recorded version it names, and `migrate` without `--yes`
-    on stderr with the versions it would apply. No case reads the stream of any other
-    refusal in text mode. Trigger: the second command that prints a snapshot when it does
-    not exit 0.
+  - The stream an answer prints on is part of the answer's type, built in PR5.5b. An
+    answer that does not exit 0 cannot be built without saying whether it is the snapshot
+    its command exists to print or a refusal: the type requires the word, and the
+    typecheck refuses an answer that leaves it out. The mark a handler set by hand on a
+    snapshot is gone, and with it the rule that an answer with no mark is a refusal.
+    `src/main.ts` writes the word at 29 places: 6 say `snapshot`, one for each command
+    that prints one (`inspect`, `explain`, `stuck`, `stats`, `purge` and `selftest`), and
+    23 say `refusal`. A case of the CLI counts them in the source and holds these three
+    numbers. Text mode cases in one file hold each of the six snapshots on stdout at an
+    exit that is not 0, a refusal of each of the six commands on stderr, and the refusal
+    `result` and `checkpoints` give for a row the decoders refuse on stderr. The lines an
+    answer brings of its own print by the same rule as its rendered view. No answer that
+    does not exit 0 brings lines of its own today, so no case reaches that. The type does
+    not know which word is true: a refusal that says `snapshot` passes the typecheck, and
+    only a case that reads its stream fails it. This entry gave the type as an option
+    that was not built and said `inspect`'s snapshot was the only one. The read of this
+    pull request's last fold on 2026-11-08 found six commands with one, so the option's
+    trigger was met.
   - Option for the events of a snapshot, not built, with its trigger: key the events a
     task's runs and waits name by queue and name, and name the queue in a corrupt entry of
     an event. Today they are keyed by name alone, which is exact while a task's runs and
@@ -7063,7 +7108,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
     timeout and no cancellation deadline ends is `stuck`; `woken-unclaimed` says what its
     rows hold and whether the event exists; one function says what is not readable, for
     `inspect`'s exit and `explain`'s cause alike; and three statements say what the code
-    does. No review follows this fold: each fix was checked by running what it changes.
+    does. Nobody had read this fold when it merged: each fix was checked by running what it
+    changes. One read followed it on 2026-11-08. It found nine things, one of them MEDIUM, and
+    PR5.5b answers them.
   - Measured while building, and left as they are. The store's port lets `reschedule`,
     `suspendRun` and `awaitEvent` park a claim that was never activated, which no worker of
     this repository does. `explain` reads such a run with no wait as `never-started`, and
@@ -7231,9 +7278,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
     sentence for that. The windows replaced it and the sentence is taken back. A window
     is bounded by its LIMIT: on libSQL the window of pending runs took 0.2 ms beside
     2,000 due runs and beside 20,000, where the negated read had taken 13 ms and 114 ms.
-    An engine's leg is bounded by its LIMIT beside rows the engine takes, and reads past
-    each row the engine refuses that stands ahead of what it answers, as the claim's own
-    candidate read does. Beside 20,000 due runs that a claim refuses and one it admits,
+    An engine's leg is bounded by its LIMIT beside rows the engine takes, and reads every
+    row the engine refuses until it has the limit and one row to answer, behind what it
+    answers as well as ahead of it, as the claim's own candidate read does. Beside 20,000 due runs that a claim refuses and one it admits,
     the engine's leg of pending runs took 49 ms where the window took 0.2 ms. DESIGN.md
     section 3.11 gives the four measurements.
   - What a window does not see. A window is the limit and two rows deep. A row the
@@ -7256,8 +7303,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
     when a window of deadlines is left out (R8), and corrects the doc of `UnadmittedRun`
     (R9). It wires each leg through one descriptor that holds the id column, the id and
     the decoder together (R5), and the option for the three store files names the
-    `overdue` wiring and `DEADLINES_PASSED` (R4). No review follows the last fold: each
-    change was checked by running it.
+    `overdue` wiring and `DEADLINES_PASSED` (R4). No review read the last fold before it
+    merged: each change was checked by running it. One read followed on 2026-11-08 and
+    found 15 things, three of them already corrected on main, and PR5.5b answers them.
   - Option for the legs of what the engine does not take, not built, with its trigger
     (R3): one statement to a leg, a derived table of the oldest rows by the instant alone
     under a LIMIT, with the engine's predicate selected beside each row as a value. Every
@@ -7378,8 +7426,8 @@ these three things; nothing else in the system does I/O, time, or randomness.
     reads integers.
   - Option for a number a double cannot hold in a hosted route's JSON, not built, with its
     trigger: `enqueue` and `emit` of the CLI refuse a document that holds a number which is
-    not finite once it is read, reads as zero and is not zero as written, or is an integer
-    a double cannot hold in any spelling. The hosted routes parse
+    not finite once it is read, reads as zero and is not zero as written, or is two to the
+    53rd or more and would be stored in other digits, in any spelling. The hosted routes parse
     and write a document with the same two functions and refuse neither, so a task
     enqueued over HTTP with `1e400` in its parameters holds `null` there. The check would
     move into the function that parses a task's JSON, for every caller. Trigger: the first
@@ -7399,7 +7447,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
     DESIGN.md section 3.10 says what makes the sparing cancel safe on each dialect, and a
     race case holds the outcome on three: with the completion-event lock left out of the
     cancel by hand it fails on PostgreSQL and passes on MySQL, and the section says both.
-    Half of every fuzz walk's cancels now spare a saga, with a check and a floor. The
+    The fuzz walks now send a cancel that spares a saga, about one cancel in five, with a
+    check after each one the store answered true and a floor over a shard that one
+    cancelled a task. The
     registry holds six more mutations.
   - Option for the retry guard's computing conjuncts, not built, with its trigger: a
     conjunct that computes with counters repeats its range conjuncts inside its own CASE,
@@ -7484,13 +7534,16 @@ these three things; nothing else in the system does I/O, time, or randomness.
     label, are generated from the shapes the corpus declares, with an inventory case and
     four more paths; the `record-task-done` cells record the outcome of a task the engine
     ended; a cell swallows only the two refusals of a claim that is gone and holds that the
-    label reached the ended task; the call shape "of a child" runs over an ended child; the
+    label's batch was sent once the task had ended, which for a sweep is a sweep of its
+    queue and names nothing of the task; the call shape "of a child" runs over an ended
+    child; the
     sentence about the NULL plant says what each case read; and the comments of
     specs/Retention.tla name the twins as built. Built though they count 0: one builder each
     for a hand-written task row and run row, and the label type used where it was spelled
     out. What was not built is in the options below, each with its trigger. No review
-    follows the fold, which changes no product code: each change was checked by running it
-    and by a planted defect.
+    read the fold before it merged, which changes no product code: each change was checked
+    by running it and by a planted defect. One read followed on 2026-11-08 and found 14
+    things, none in engine code, and PR5.5b answers them.
   - Option for the helper's first case, not built, with its trigger: rename "names a defect
     of each of its three checkers", which the helper outgrew when it gained a fourth. A
     registered verdict names its case by title, and the base gate grades this pull request
@@ -7515,7 +7568,13 @@ these three things; nothing else in the system does I/O, time, or randomness.
     not only of every shape. It changes core and the corpus's format. PR5.2c2 added a
     batch to core and to the corpus and did not build it: no statement of `purge-unit`
     ends a task, so the surface gained no statement to ask a case of. Trigger: a batch
-    shape that holds two statements that can end a task.
+    shape that holds two statements that can end a task. No check observes that shape
+    arriving, and two rules of core stand in its way today. `run` refuses a statement that
+    ends a task unless a follow-on of its batch records the completion event under that
+    statement's stamp, and `addTaskDone` names that follow-on `event`, so a second one in
+    a batch is refused as a duplicate statement name. A batch with two such statements
+    therefore takes a change of `addTaskDone` first, and that change is where this is
+    built.
   - The option for the cells, built by PR5.2c2, whose barrier grid builds a saga-failed
     task: a fourth pre-state, a task that failed with a saga, which `retry-task` refuses.
     Every write label is held over it, and the cells of `retry-task` hold a completed, a
@@ -7620,8 +7679,10 @@ these three things; nothing else in the system does I/O, time, or randomness.
     check, and takes one reading of every argument now; and the limit of a listing, with
     the refusal of options that are no object, had no case and has one, with a registered
     mutation. The fourth, a second count of a unit's checkpoints, counts 0 and is the
-    option below. No review follows the fold: each change was checked by running it, and
-    each new case was seen failing, by its red commit or under its registered mutation.
+    option below. No review read the fold before it merged: each change was checked by
+    running it, and each new case was seen failing, by its red commit or under its
+    registered mutation. One read followed on 2026-11-08 and found 10 things, and PR5.5b
+    answers them.
   - Option for the unit's read, not built, with its trigger: count a unit's checkpoints
     once. A purge counts them in the compare-and-set's cap check, where the count stops
     one row past the cap, and again, unbounded, in the read of the unit the deletes are
@@ -7725,24 +7786,33 @@ these three things; nothing else in the system does I/O, time, or randomness.
     oracle must let go each unit the command printed, with its rows, and leave the dump
     taken after, and a run that says no more remain may leave no unit the model lets go.
     The fault matrix arms a fault at the listing or at a purge in the walk that purges,
-    runs that walk again, and holds what the report says of the unit in doubt.
+    and holds what the report says of the unit in doubt. It also ran that walk again, in
+    the actor the crash had killed, whose every later call the simulation rejects: on
+    libSQL all 660 second purges failed at their first listing having examined nothing,
+    so no cell ran a purge after a faulted purge. PR5.5b runs the second purge in a new
+    actor and holds what it examines.
   - Option for a second try of only the units a take could have freed by a held outcome,
-    not built, with its trigger. A unit kept only by a held outcome or a wait is tried
-    again after any take at all, because the walk does not know whose outcome a run holds.
-    Measured over a port held in memory: 600 units whose outcome a standing run holds and
-    one free unit behind them cost one walk 7 listings, 1,201 purges and 1,200 reads of the
-    barrier, where 601 and 600 are needed. It sends more batches and takes nothing wrong.
+    not built, with its trigger. A unit kept by a held outcome or a wait is tried
+    again after any unit left at all, because the walk does not know whose outcome a run
+    holds. Measured over a port held in memory: 600 units whose outcome a standing run holds
+    and one free unit behind them cost one walk 7 listings, 1,201 purges and 1,200 reads of
+    the barrier, where 601 and 600 are needed. The worst case is the square of the
+    candidates: a chain of 200 units, each kept by the one listed after it, cost one walk
+    20,100 purges and 19,900 reads (PR5.5b measured it, and DESIGN.md section 3.11 states
+    it). It sends more batches and takes nothing wrong.
     Trigger: a run an operator reports as slow on a queue of units kept by a held outcome.
-  - Option for text output that no value can forge a line of, not built, with its trigger.
-    In text mode a string prints as it is, so a line break in a value an operator typed
-    writes lines of the report: `sizes --queue` with a queue name of three lines prints
-    `finished: true` and `more: false` as lines of their own, and `inspect` of a task id
-    with a line break prints its second line as a field, on stderr. `--json` is not
-    affected. The cursor of `purge --after` was a third such value, and went with the flag.
-    Escaping in the one text printer is not a few lines, because the message of a usage
-    error carries a line break by design and prints through it. Trigger: a text report
-    that a program reads, or a value that reaches a report from anyone but the operator
-    who typed the command line.
+  - Text output that no value can forge a line of was an option here, with its trigger.
+    PR5.5b built it. In text mode a string printed as it is, so a line break in a value
+    an operator typed wrote lines of the report: `sizes --queue` with a queue name of
+    three lines printed `finished: true` and `more: false` as lines of their own, and
+    `inspect` of a task id with a line break printed its second line as a field, on
+    stderr. `--json` was not affected. The cursor of `purge --after` was a third such
+    value, and went with the flag. `purge --queue` was a fourth, which this pull request
+    added with the verb and which stayed: this entry did not name it. Escaping in the one
+    text printer was not a few lines, because the message of a usage error carried a line
+    break by design and printed through it. The trigger was a text report that a program
+    reads, or a value that reaches a report from anyone but the operator who typed the
+    command line.
   - The case of a week's turns runs a control week of its own on each dialect, because a
     control is shared within one test file and the case is in a file of its own, where it
     runs on every selected dialect. Its one test took 8.3 seconds on libSQL, 14.6 on
@@ -7786,8 +7856,9 @@ these three things; nothing else in the system does I/O, time, or randomness.
   - The one review found seventeen things, four of them MEDIUM, and a narrow re-review of
     its fold found thirteen more, two of them MEDIUM and every one made by the fold.
     `postmortems/pr5.2d-purge-verb-review.md` holds both rounds, and 21 count. No review
-    follows the second fold, which is the last: it was tested again and nobody has read
-    it, as the postmortem says.
+    read the second fold, which is the last, before it merged: it was tested again. One
+    read followed on 2026-11-08 and found 14 things, two of them MEDIUM, and PR5.5b
+    answers them.
 - **PR5.4 the recurring workflow, alpha.1 in the loop, and the receipt checker**: DONE (#124).
   Exit test line 44 of the operable alpha milestone, which says what was built and which
   cases hold it. `periodic-digest` joins the hosted example, a week of it runs on the
@@ -7916,8 +7987,8 @@ these three things; nothing else in the system does I/O, time, or randomness.
     labels for the CLI and the tests, under PR3.3e. Two change nothing: three fixes of
     the fold that had a plant and no red commit, as the fold was told it may, and a
     step's line that prints its own call's labels beside the label that failed. No review
-    follows that last fold: it was tested again and nobody has read it, as the postmortem
-    says.
+    read that last fold before it merged: it was tested again. One read followed on
+    2026-11-08 and found 10 things, and PR5.5b answers them.
   - One more finding, after both rounds, from a read of DESIGN.md against the code: the
     24th. `selftest` printed a text a database answered under `found` with no `--reveal`:
     a state as an operator's read answers it, which is the text the row stores, and an id
@@ -7929,11 +8000,39 @@ these three things; nothing else in the system does I/O, time, or randomness.
     of `selftest` and of the opener, twenty-two by cases of the week receipt's checker,
     and seven by cases of the week's workflow.
 
-- **PR5.5b the reads of last folds**: TODO. Outside the exit test of the live week
+- **PR5.5b the reads of last folds**: DONE. Outside the exit test of the live week
   milestone. Each of the twelve pull requests of the operable alpha merged with a last fold
-  that no review followed. One review reads each of those folds but PR5.0's, the last
-  three on 2026-11-08. This pull request fixes what the reads find, adds the postmortem
-  that records them, and corrects the sentences that say nobody read those folds.
+  that no review followed. One review read each of those folds on 2026-11-08, all but
+  PR5.0's, which changed only the record of a plan. This pull request answers ten of the
+  eleven reads, and another pull request answers the read of PR5.3a's fold. The ten found
+  124 things, none HIGH and 15 MEDIUM. This pull request fixes or corrects 96 of them,
+  lists 17 that it does not change, counts 9 that need no change and names 2 that other
+  pull requests own. `postmortems/pr5.5b-last-fold-reads.md` has a section a read and a row
+  a finding. The entries below and the ten postmortems that said nobody read those folds
+  now say that one read followed.
+  - Eight fixes have a red commit before them. A first `purge --execute` left behind a
+    child whose parent it had listed as gone, and the walk now counts a unit as having
+    left however it left. The retention port refused an object, where it reads a number or
+    a string, with an error of no kind it names. `explain` called a task stuck that its own
+    timeout moves. `enqueue` and `emit` stored a large number with a fraction as another
+    number. `cancel` exited as a failure after the store had cancelled the task. A cancel
+    whose switch to spare a saga was misspelt halted the rollback. `retry` told a completed
+    task it holds a row that no engine path writes. The eighth is the fault matrix, below.
+  - The fault matrix ran a purge again after a crash in 660 cells. The actor the crash
+    had killed sent that second purge, the simulation rejects every later call of a
+    crashed actor, and each of the 660 failed at its first listing having examined
+    nothing. A new actor sends it now, as an operator's second command is a new process.
+    All 660 are answered: 404 examine at least one candidate and purge 2,272 units between
+    them, and 256 find nothing left to examine. The cell's judge requires both.
+  - An answer of the CLI that does not exit done says in its type whether it is a snapshot
+    or a refusal, and the mark a handler set by hand is gone. One function writes every
+    line of a text report. A window's statement of `stuck` reads one row past the window.
+    Two clauses of the retention model that no property holds have an executable twin each
+    outside the model.
+  - The registry holds 1678 mutations where main held 1604: 74 registered on the guards
+    this pull request adds or found unheld, and 26 aimed again.
+  - Two comments of `specs/Scheduler.tla` described the purge as not built. They say what
+    it does now.
 - **PR5.6 a store's refusal of a credential, typed**: DONE. Exit test line 45 of the live
   week milestone, which says what was built and which cases hold it. Core gains
   `StoreAccessRefusedError` for a store that refuses the credential it was given or what

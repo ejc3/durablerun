@@ -674,6 +674,47 @@ export function sagaConformance(dialect: string, makeFixture: StoreFixtureFactor
       }
     })
 
+    it('a cancellation whose options hold a member the port does not name is refused, and one whose switch answers another value when it is read again spares the saga', async () => {
+      // A switch that is misspelt reads as the switch left out, so a cancel its caller meant
+      // to spare a saga would halt the rollback. It is the caller's mistake and is refused
+      // before anything is sent.
+      const misspelt = await rollingBack(f)
+      const before = await snapshot(f.raw)
+      const refusal = await f.store
+        .cancelTask(Q, misspelt.taskId, { unlessSagaBegun: true } as never)
+        .then(
+          (cancelled) => `answered ${cancelled}`,
+          (error: unknown) => (error instanceof Error ? error.name : String(error)),
+        )
+      expect(
+        {
+          refusal,
+          wroteNothing: isDeepStrictEqual(await snapshot(f.raw), before),
+          task: (await taskRow(f, misspelt.taskId))?.state,
+        },
+        'mutation-verdict:behavior:port-cancel-options-hold-only-what-the-port-names',
+      ).toEqual({ refusal: 'InvalidDurableStringError', wroteNothing: true, task: 'running' })
+      // The cancel with no options halts it, which ends the pass before the next task's.
+      expect(await f.store.cancelTask(Q, misspelt.taskId)).toBe(true)
+      // The store acts on the switch the check read. An accessor that answers true to the
+      // check and another value to a second read asked for the saga to be spared.
+      const shifting = await rollingBack(f)
+      let reads = 0
+      const options = {
+        get unlessSagaBegan() {
+          return reads++ === 0 ? true : (1 as never)
+        },
+      }
+      expect(
+        {
+          cancelled: await f.store.cancelTask(Q, shifting.taskId, options),
+          task: (await taskRow(f, shifting.taskId))?.state,
+          reads,
+        },
+        'mutation-verdict:behavior:port-cancel-acts-on-the-switch-the-check-read',
+      ).toEqual({ cancelled: false, task: 'running', reads: 1 })
+    })
+
     // The same cancel when the saga begins BESIDE it, which is what the option is for.
     // The failure that begins the saga is held open at the task's row, and the sparing
     // cancel is issued while it is open. What keeps the cancel from halting that saga

@@ -266,7 +266,18 @@ export function requirePortString(name: PortStringName, raw: unknown): void {
   if (rule === 'identifier') requireIdentifiersFit({ [name]: raw })
 }
 
-/** `where` is the place in the call, as a refusal shows it: `spawn[3].childOf`. */
+/**
+ * The one refusal of a value that is no object where the port takes an object: null, an
+ * array and every value of another kind. `where` is the place in the call, as the refusal
+ * shows it: `spawn[3].childOf`.
+ */
+function requireObject(where: string, value: unknown): asserts value is object {
+  if (typeof value !== 'object' || value === null || isArray(value)) {
+    throw new InvalidDurableStringError(`${where} must be an object`)
+  }
+}
+
+/** `where` is the place in the call, as a refusal shows it. */
 function requireNamed(named: NamedStrings | undefined, value: unknown, where: string): void {
   if (named === null || named === undefined) return
   if (typeof named !== 'string' && hasOwn(named, '?')) {
@@ -285,9 +296,7 @@ function requireNamed(named: NamedStrings | undefined, value: unknown, where: st
   // An options object. One that is passed is an object: null, an array and every other
   // value are refused. Read as an object such a value has no member, so whatever may be
   // left out would seem to have been, and the entry would go on as if `{}` had been passed.
-  if (value !== undefined && (typeof value !== 'object' || value === null || isArray(value))) {
-    throw new InvalidDurableStringError(`${where} must be an object`)
-  }
+  if (value !== undefined) requireObject(where, value)
   // One the port requires that was left out has every string in it left out.
   const properties = objectKeys(named)
   for (let index = 0; index < properties.length; index++) {
@@ -306,8 +315,18 @@ function requireNamed(named: NamedStrings | undefined, value: unknown, where: st
  * the caller passed or left out.
  */
 export function requirePortStrings(method: PortMethod, args: readonly unknown[]): void {
+  heldArguments(method, args)
+}
+
+/**
+ * The check, and the arguments an entry is called with after it. They are the caller's,
+ * but for the options of `cancelTask`, which are the switches the check read: an entry
+ * that read the caller's object again could be answered another value than the check was.
+ */
+function heldArguments(method: PortMethod, args: readonly unknown[]): readonly unknown[] {
   requireArguments(PORT_STRINGS[method], method, args)
-  if (method === 'cancelTask') requireSwitches('cancelTask[2]', CANCEL_SWITCHES, args[2])
+  if (method !== 'cancelTask') return args
+  return [args[0], args[1], requireSwitches('cancelTask[2]', CANCEL_SWITCHES, args[2])]
 }
 
 /**
@@ -320,22 +339,33 @@ const CANCEL_SWITCHES: Readonly<Record<keyof CancelOptions, 'boolean'>> = freeze
 })
 
 /**
- * Hold an options object of switches. It may be left out, and so may each switch. One that
- * is passed is an object, and a switch that is passed is a boolean. A store asks whether a
- * switch is `true`, so any other value there would read as the switch left off: a caller
- * that passed `1` or `'true'` for `unlessSagaBegan` asked for a saga to be spared, and the
- * cancel would have halted it. The table of strings above names no string here, which is
- * why these options have a check of their own.
+ * Hold an options object of switches, and return the switches it read. The object may be
+ * left out, and so may each switch. One that is passed is an object, and a switch that is
+ * passed is a boolean. A store asks whether a switch is `true`, so any other value there
+ * would read as the switch left off: a caller that passed `1` or `'true'` for
+ * `unlessSagaBegan` asked for a saga to be spared, and the cancel would have halted it. A
+ * member the table does not name is refused for the same reason: a switch that is misspelt
+ * would read as the switch left off. The table of strings above names no string here,
+ * which is why these options have a check of their own.
+ *
+ * What is returned holds each switch as it was read, once, and nothing else. It has no
+ * prototype and is frozen, so the entry that is handed it reads what this check read.
  */
 function requireSwitches(
   where: string,
   switches: Readonly<Record<string, 'boolean'>>,
   value: unknown,
-): void {
-  if (value === undefined) return
-  if (typeof value !== 'object' || value === null || isArray(value)) {
-    throw new InvalidDurableStringError(`${where} must be an object`)
+): Readonly<Record<string, boolean>> | undefined {
+  if (value === undefined) return undefined
+  requireObject(where, value)
+  const passed = objectKeys(value)
+  for (let index = 0; index < passed.length; index++) {
+    const name = passed[index]
+    if (name !== undefined && !hasOwn(switches, name)) {
+      throw new InvalidDurableStringError(`${where}.${name} is not an option the port takes`)
+    }
   }
+  const read = createObject(null) as Record<string, boolean>
   const names = objectKeys(switches)
   for (let index = 0; index < names.length; index++) {
     const name = names[index]
@@ -344,7 +374,9 @@ function requireSwitches(
     if (member !== undefined && typeof member !== 'boolean') {
       throw new InvalidDurableStringError(`${where}.${name} must be a boolean`)
     }
+    if (member !== undefined) read[name] = member
   }
+  return freeze(read)
 }
 
 /** Hold a call's arguments to the names one row of a table gives them, in order. */
@@ -427,9 +459,14 @@ export const RETENTION_METHODS: readonly RetentionMethod[] = freeze(
  * The one check of the strings a call of the retention port carries, as
  * `requirePortStrings` is of a store call's. Core's implementation of the port puts it in
  * front of every method.
+ *
+ * The options of a listing may not be left out: they hold its limit, which is no string,
+ * so the table cannot require them. They are required here, by the refusal the table's
+ * walk gives options that are no object, so a caller meets one refusal for both.
  */
 export function requireRetentionStrings(method: RetentionMethod, args: readonly unknown[]): void {
   requireArguments(RETENTION_STRINGS[method], method, args)
+  if (method === 'purgeCandidates') requireObject('purgeCandidates[2]', args[2])
 }
 
 /** Every method the table names, which is every method of the port. */
@@ -481,8 +518,9 @@ export abstract class HeldPort {
         )
       }
       const checked = (...args: unknown[]): unknown => {
+        let held: readonly unknown[]
         try {
-          requirePortStrings(method, args)
+          held = heldArguments(method, args)
         } catch (error) {
           return rejected(error)
         }
@@ -493,7 +531,7 @@ export abstract class HeldPort {
         if (typeof called !== 'function') {
           return rejected(new TrustedTypeError(`the store no longer defines ${method}`))
         }
-        return apply(called as (...entryArgs: unknown[]) => unknown, this, args)
+        return apply(called as (...entryArgs: unknown[]) => unknown, this, held)
       }
       // An accessor with a getter and no setter, which cannot be defined again. A class
       // field that would replace an entry, an assignment, and a redefinition each throw,

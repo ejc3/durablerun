@@ -409,7 +409,7 @@ async function faultSurface(
   const labels = recording.sent().map((batch) => batch.label)
   for (const label of labels) expect(declaresLabel(spec, label), `${verb} sent ${label}`).toBe(true)
   let cases = 0
-  for (const site of sitesOf(labels)) {
+  for (const [sending, site] of sitesOf(labels).entries()) {
     for (const fault of only === undefined ? CLI_FAULTS : [only.fault]) {
       const where = `${dialect} ${verb} from ${scenario.name}: ${fault} at ${site.label} #${site.occurrence}`
       const { db, line } = await prepared(dialect, verb, scenario)
@@ -424,7 +424,7 @@ async function faultSurface(
         )
         expect({ where, exit: hit.exit }, only?.marker ?? where).toEqual({
           where,
-          exit: exitCode(faultExit(spec, site.label, fault)),
+          exit: exitCode(faultExit(spec, site.label, fault, labels.slice(0, sending))),
         })
         expectNoSentinel(hit, where)
         if (spec.repeat === 'resumes') {
@@ -487,8 +487,8 @@ async function faultSurface(
  * for that fault, the batch is a read that follows a write the store answered: the write
  * stands, so the command exits as the table says, 0, and reports the refusal as not read.
  */
-function refusalExit(spec: CommandSpec, label: string): ExitName {
-  const unavailableBefore = faultExit(spec, label, 'crash-before')
+function refusalExit(spec: CommandSpec, label: string, sentBefore: readonly string[]): ExitName {
+  const unavailableBefore = faultExit(spec, label, 'crash-before', sentBefore)
   return unavailableBefore === 'unavailable' ? 'unauthorized' : unavailableBefore
 }
 
@@ -507,7 +507,7 @@ async function refusalSurface(
   const spec = COMMANDS[verb]
   const labels = await cleanLabels('libsql', verb, scenario)
   const met = { refused: 0, notRead: 0 }
-  for (const site of sitesOf(labels)) {
+  for (const [sending, site] of sitesOf(labels).entries()) {
     const where = `${verb} from ${scenario.name}: a refusal at ${site.label} #${site.occurrence}`
     const { db, line } = await prepared('libsql', verb, scenario)
     try {
@@ -517,7 +517,7 @@ async function refusalSurface(
         db.env,
         openerWrapping((real) => refusing(real, site)),
       )
-      const expected = refusalExit(spec, site.label)
+      const expected = refusalExit(spec, site.label, labels.slice(0, sending))
       const answer = JSON.parse(hit.stdout) as { error?: { kind?: string } }
       const asAnError = answer.error?.kind === REFUSED_KIND
       // The kind stands as a value somewhere in the answer of a read that did not happen.
@@ -551,6 +551,19 @@ describe('the CLI fault surface', () => {
     const cases = await faultSurface('libsql', 'result', scenario, {
       fault: 'crash-before',
       marker: 'mutation-verdict:behavior:cli-unavailable-store-exits-6',
+    })
+    expect(cases).toBeGreaterThan(0)
+  })
+
+  // cancel reads the task on both sides of its write under one label. The read before is a
+  // read, and its failure exits 6. The read after follows a cancellation the store answered,
+  // and its failure ends in exit 0 with the task cancelled.
+  it('a cancel that meets an unavailable store exits 6 at the read before the cancellation, and 0 at the read after it', async () => {
+    const [scenario] = SCENARIOS.cancel
+    if (scenario === undefined) throw new Error('cancel has no scenario')
+    const cases = await faultSurface('libsql', 'cancel', scenario, {
+      fault: 'crash-before',
+      marker: 'mutation-verdict:behavior:cli-cancel-read-after-the-write-fails-nothing',
     })
     expect(cases).toBeGreaterThan(0)
   })
@@ -602,8 +615,14 @@ describe('the CLI fault surface', () => {
         for (const verb of STORE_VERBS) {
           const spec = COMMANDS[verb]
           const sent = new Set<string>()
+          // A label a run sent after another, as the pair of the two.
+          const sentAfter: (readonly [string, string])[] = []
           for (const scenario of SCENARIOS[verb]) {
-            for (const label of await cleanLabels(dialect, verb, scenario)) sent.add(label)
+            const labels = await cleanLabels(dialect, verb, scenario)
+            for (const [sending, label] of labels.entries()) {
+              sent.add(label)
+              for (const first of labels.slice(0, sending)) sentAfter.push([first, label])
+            }
           }
           const declared = [
             ...spec.ports.flatMap((port) => port.labels),
@@ -614,6 +633,15 @@ describe('the CLI fault surface', () => {
               { verb, label, sent: [...sent].some((one) => meets(spec, label, one)) },
               'mutation-verdict:behavior:cli-every-declared-label-is-sent',
             ).toEqual({ verb, label, sent: true })
+          }
+          for (const [first, byLabel] of Object.entries(spec.faultsAfter ?? {})) {
+            for (const declaredAfter of Object.keys(byLabel)) {
+              const label = `${first} then ${declaredAfter}`
+              const met = sentAfter.some(
+                ([one, other]) => meets(spec, first, one) && meets(spec, declaredAfter, other),
+              )
+              expect({ verb, label, sent: met }).toEqual({ verb, label, sent: true })
+            }
           }
         }
       }, 120_000)

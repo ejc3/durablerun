@@ -119,20 +119,35 @@ export async function lastCatch(io: Io, body: () => Promise<number>): Promise<nu
   }
 }
 
-interface Answer {
-  readonly exit: ExitName
+interface Printed {
   readonly view: Record<string, unknown>
   /** Human lines that replace the generic rendering of the view. */
   readonly text?: readonly string[]
-  /**
-   * The view is the snapshot this command exists to print. A handler sets it by hand, and
-   * such an answer prints on stdout whatever the command exits with, so the exit code alone
-   * tells a script how it ended. Every other answer that did not exit `done` is a refusal
-   * and prints on stderr, one that names a fact about the store among them: the recorded
-   * schema version of a database outside the window, or the versions `migrate` would apply.
-   */
-  readonly holdsFacts?: true
 }
+
+/** An answer that exits `done`. It prints on stdout. */
+interface Done extends Printed {
+  readonly exit: 'done'
+}
+
+/** An exit that is not `done`. */
+type NotDoneExit = Exclude<ExitName, 'done'>
+
+/**
+ * An answer that does not exit `done` says which of two things it is, and cannot be built
+ * without saying. A snapshot is the view its command exists to print. It prints on stdout
+ * whatever the command exits with, so the exit code alone tells a script how it ended. A
+ * refusal prints on stderr, one that names a fact about the store among them: the recorded
+ * schema version of a database outside the window, or the versions `migrate` would apply.
+ * A command whose exit is computed says `snapshot` for every exit it has, `done` among
+ * them, and `emit` reads the word only where the exit is not `done`.
+ */
+interface NotDone extends Printed {
+  readonly exit: NotDoneExit
+  readonly holds: 'snapshot' | 'refusal'
+}
+
+type Answer = Done | NotDone
 
 interface Context {
   readonly invocation: Invocation
@@ -170,9 +185,11 @@ export async function main(
   } catch (error) {
     if (!(error instanceof UsageError)) throw error
     const verb = argv[0]
+    const { message, usage } = error
     return emit(io, argv.includes('--json'), verb ?? null, undefined, {
       exit: 'usage',
-      view: { error: { kind: 'usage', message: error.message } },
+      holds: 'refusal',
+      view: { error: { kind: 'usage', message, ...(usage === undefined ? {} : { usage }) } },
     })
   }
   const { spec } = invocation
@@ -183,7 +200,11 @@ export async function main(
     return emit(io, json, spec.verb, undefined, await tick(invocation, env, clock))
   }
   const usageAnswer = (kind: string, message: string): number =>
-    emit(io, json, spec.verb, undefined, { exit: 'usage', view: { error: { kind, message } } })
+    emit(io, json, spec.verb, undefined, {
+      exit: 'usage',
+      holds: 'refusal',
+      view: { error: { kind, message } },
+    })
   const url = env.DURABLERUN_STORE_URL
   if (url === undefined || url === '') {
     return usageAnswer('usage', 'set DURABLERUN_STORE_URL to the store to open')
@@ -259,10 +280,10 @@ function emit(
   if (store !== undefined) {
     document.dialect = { scheme: store.scheme, schemaWindow: store.window }
   }
-  const failed = answer.exit !== 'done'
+  // One rule picks the stream in text, for an answer's own lines as for its rendered view.
+  const print = answer.exit === 'done' || answer.holds === 'snapshot' ? io.out : io.err
   if (json) io.out(canonicalJson(document))
-  else if (answer.text !== undefined) io.out(`${answer.text.join('\n')}\n`)
-  else (failed && answer.holdsFacts !== true ? io.err : io.out)(humanText(document))
+  else print(answer.text === undefined ? humanText(document) : `${answer.text.join('\n')}\n`)
   return exitCode(answer.exit)
 }
 
@@ -305,9 +326,10 @@ type StoreFailureNotRead = Extract<
  * quote a stored value, so it prints only with `--reveal`, and so does the message of an
  * error the CLI does not expect. A port's refusal names only what the caller passed.
  */
-function failure(error: unknown, reveal: boolean): Answer {
-  const hidden = (kind: string, exit: ExitName): Answer => ({
+function failure(error: unknown, reveal: boolean): NotDone {
+  const hidden = (kind: string, exit: NotDoneExit): NotDone => ({
     exit,
+    holds: 'refusal',
     view: {
       error:
         reveal && error instanceof Error
@@ -321,10 +343,18 @@ function failure(error: unknown, reveal: boolean): Answer {
     return hidden(kind, exit)
   }
   if (isPortRefusal(error)) {
-    return { exit: 'refused', view: { error: { kind: 'refused', message: error.message } } }
+    return {
+      exit: 'refused',
+      holds: 'refusal',
+      view: { error: { kind: 'refused', message: error.message } },
+    }
   }
   if (error instanceof MissingDatabaseError) {
-    return { exit: 'schema', view: { error: { kind: 'not-initialized', message: error.message } } }
+    return {
+      exit: 'schema',
+      holds: 'refusal',
+      view: { error: { kind: 'not-initialized', message: error.message } },
+    }
   }
   return hidden('internal', 'internal')
 }
@@ -389,6 +419,7 @@ async function readableVersion(store: OpenedStore): Promise<number | Answer> {
   if (problem === null) return version
   return {
     exit: 'schema',
+    holds: 'refusal',
     view: { recordedSchemaVersion: version, error: { kind: 'schema', message: problem } },
   }
 }
@@ -424,6 +455,7 @@ function appliedBy(plan: readonly number[], to: number): number[] {
 function confirmationRequired(from: number, plan: readonly number[]): Answer {
   return {
     exit: 'usage',
+    holds: 'refusal',
     view: {
       from,
       wouldApply: plan,
@@ -441,6 +473,7 @@ const migrate: Handler = async ({ invocation, store, reveal, note }) => {
     const problem = windowProblem(from, store.window)
     return {
       exit: 'schema',
+      holds: 'refusal',
       view: { recordedSchemaVersion: from, error: { kind: 'schema', message: problem } },
     }
   }
@@ -466,7 +499,7 @@ const migrate: Handler = async ({ invocation, store, reveal, note }) => {
     const failed = failure(error, reveal)
     const to = await store.admin.schemaVersion().catch(() => null)
     const applied = to === null ? null : appliedBy(plan, to)
-    return { exit: failed.exit, view: { from, to, applied, ...failed.view } }
+    return { ...failed, view: { from, to, applied, ...failed.view } }
   }
   const to = await store.admin.schemaVersion()
   const applied = appliedBy(plan, to)
@@ -480,6 +513,7 @@ const migrate: Handler = async ({ invocation, store, reveal, note }) => {
 /** The refusal of a flag's value, which the parser took as text. Nothing was read. */
 const flagRefused = (message: string): Answer => ({
   exit: 'usage',
+  holds: 'refusal',
   view: { error: { kind: 'usage', message } },
 })
 
@@ -520,7 +554,7 @@ const checkpoints: Handler = async (context) => {
  * was refused and can quote a value the row holds, so it prints only with --reveal.
  */
 function unreadable(view: Record<string, unknown>, reason: string, reveal: boolean): Answer {
-  return { exit: 'unreadable', view: reveal ? { ...view, reason } : view }
+  return { exit: 'unreadable', holds: 'refusal', view: reveal ? { ...view, reason } : view }
 }
 
 /**
@@ -550,10 +584,12 @@ async function decoded<T>(
  * A read that follows a write the store has answered: what it read, or why it read nothing.
  * The write stands whatever the read meets. So an outage, a refused credential, a permanent
  * error of the store, a row the decoders refuse and a row that is gone are each an answer
- * here, and none fails the command: its caller is told what the write did, and that the
- * read did not happen.
- * Nothing of the error is kept, because a store's message can quote a stored value. Every
- * other error is thrown.
+ * here, and none of the five fails the command: its caller is told what the write did, and
+ * that the read did not happen. Nothing of the error is kept, because a store's message can
+ * quote a stored value. Every other error is thrown, and it fails the command after the
+ * write with the exit a failure of its kind has anywhere: `schema` for a schema the command
+ * does not read, and `internal` for an error no rule names. That answer does not say what
+ * the write did. The same command run again finds the write made.
  */
 async function readBack<T>(
   read: () => Promise<T | null>,
@@ -597,7 +633,11 @@ async function readTask({ invocation, store }: Context): Promise<ReadTask | Answ
 
 /** The answer for a task the queue does not hold. `message` quotes no value a user wrote. */
 function notFound(view: Record<string, unknown>, message: string): Answer {
-  return { exit: 'not-found', view: { ...view, error: { kind: 'not-found', message } } }
+  return {
+    exit: 'not-found',
+    holds: 'refusal',
+    view: { ...view, error: { kind: 'not-found', message } },
+  }
 }
 
 /** The answer for a task id the queue holds no task under. A task id prints. */
@@ -670,7 +710,8 @@ async function namedTask({ invocation, store }: Context): Promise<NamedTask | An
  * The facts print whole whatever they hold, on stdout. A row the decoders refuse, an
  * integer outside its bounds, or a state or status that is not the engine's own is printed
  * where it stands and the command exits `unreadable`, so a script does not read a corrupt
- * row as a clean answer.
+ * row as a clean answer. `notReadable` names each such thing by its field and the ids of
+ * its row, as `explain` does, and the exit is read from that list.
  */
 const inspect: Handler = async (context) => {
   const named = await namedTask(context)
@@ -684,10 +725,11 @@ const inspect: Handler = async (context) => {
     'result' in facts.outcome
       ? resultView(facts.outcome.result, reveal)
       : unreadable({ state: 'unreadable' }, facts.outcome.refused, reveal).view
+  const notReadable = whatIsNotReadable(facts)
   return {
-    exit: whatIsNotReadable(facts).length === 0 ? 'done' : 'unreadable',
-    holdsFacts: true,
-    view: { queue, taskId, ...factsView(facts, outcome, reveal) },
+    exit: notReadable.length === 0 ? 'done' : 'unreadable',
+    holds: 'snapshot',
+    view: { queue, taskId, ...factsView(facts, outcome, reveal), notReadable },
   }
 }
 
@@ -773,7 +815,7 @@ const explain: Handler = async (context) => {
   const { facts, diagnosis } = found
   return {
     exit: readUnreadableRow(diagnosis) ? 'unreadable' : 'done',
-    holdsFacts: true,
+    holds: 'snapshot',
     view: {
       queue,
       ...answerView(diagnosis, { queue, target: context.target, url: context.deployment }),
@@ -840,7 +882,7 @@ const stuck: Handler = async (context) => {
   const found = booleans['fail-if-any'] === true && listed > 0
   return {
     exit: notReadable > 0 ? 'unreadable' : found ? 'found' : 'done',
-    holdsFacts: true,
+    holds: 'snapshot',
     view: {
       queue,
       graceSeconds,
@@ -864,7 +906,7 @@ const stats: Handler = async (context) => {
   const status = await context.store.operator.queueStatus(queue)
   return {
     exit: status.corrupt.length > 0 ? 'unreadable' : 'done',
-    holdsFacts: true,
+    holds: 'snapshot',
     view: { queue, ...statsView(status) },
   }
 }
@@ -882,6 +924,7 @@ const sizes: Handler = async (context) => {
 /** The refusal of a write that was not confirmed: what it would do, and that nothing was changed. */
 const notConfirmed = (view: Record<string, unknown>, message: string): Answer => ({
   exit: 'usage',
+  holds: 'refusal',
   view: { ...view, error: { kind: 'confirmation-required', message } },
 })
 
@@ -891,11 +934,12 @@ const notConfirmed = (view: Record<string, unknown>, message: string): Answer =>
  * run made and makes no second one, and says so with `created: false`. The task it found
  * is then read for the name it is stored under, which prints beside whether it is the name
  * this call passed. Its stored parameters are not compared, and the answer says so: no
- * read selects a task's parameters. The spawn has answered by then, so that read fails
- * nothing. When the task cannot be read back, the answer is still `created: false` with
- * the task's id, `taskNameMatches` is `unknown`, which is no mismatch, and
- * `storedTaskNotRead` says why: the store was unavailable, refused its credential or
- * answered with a permanent error, the row is one a read refuses, or the task is gone.
+ * read selects a task's parameters. The spawn has answered by then, so that read goes
+ * through `readBack`. When the store is unavailable, refuses its credential or answers a
+ * permanent error, the row is one a read refuses, or the task is gone, the answer is still
+ * `created: false` with the task's id: `taskNameMatches` is `null`, which says neither a
+ * match nor a mismatch, and `storedTaskNotRead` says why. Any other error of that read
+ * fails the command, as `readBack` says.
  */
 const enqueue: Handler = async (context) => {
   const { invocation, store, reveal } = context
@@ -931,6 +975,7 @@ const enqueue: Handler = async (context) => {
     }
     return {
       exit: 'refused',
+      holds: 'refusal',
       view: {
         ...named,
         error: {
@@ -953,7 +998,7 @@ const enqueue: Handler = async (context) => {
       view: {
         ...view,
         storedTaskName: null,
-        taskNameMatches: 'unknown',
+        taskNameMatches: null,
         storedTaskNotRead: stored.notRead,
         storedParams: 'not-compared',
       },
@@ -986,6 +1031,7 @@ const emitEvent: Handler = async (context) => {
   if (isReservedEventName(eventName)) {
     return {
       exit: 'refused',
+      holds: 'refusal',
       view: {
         event: eventName,
         error: {
@@ -1056,9 +1102,15 @@ const emitEvent: Handler = async (context) => {
  * Beside the outcome `cancelled`, `sagaBegan` is of that later read, so it is true of the
  * task this call cancelled: `sagaBegan: true` there means the cancellation halted a
  * rollback where it stood. A saga that began between the first read and the call shows
- * there, where the first read would have said no saga began. That read
- * follows a write the store answered, and a failure of it exits as any read's does: the
- * task is cancelled, and the command run again reports `already-cancelled`.
+ * there, where the first read would have said no saga began. When the port answered true,
+ * that read follows a write the store answered, so it goes through `readBack`: a task that
+ * cannot be read then, for one of the five reasons `readBack` answers, is still answered
+ * `cancelled` with exit 0, with `sagaBegan: null` and why it was not read in `taskNotRead`.
+ * Any other error of that read fails the command, as `readBack` says. A rollback the call
+ * halted is not live at the read after it, so beside `cancelled` the `rollback` facts are
+ * those of the read before the call, and they print when that read found the task rolling
+ * back. When the port answered false nothing was written, and a failure of the read that
+ * would say why exits as any read's does.
  */
 const cancel: Handler = async (context) => {
   const { invocation, store, reveal } = context
@@ -1097,8 +1149,19 @@ const cancel: Handler = async (context) => {
   }
   const asked: CancelOptions = haltRollback ? {} : { unlessSagaBegan: true }
   const cancelled = await store.scheduler.cancelTask(queue, taskId, asked)
+  if (cancelled) {
+    const after = await readBack(() => store.operator.taskFacts(queue, taskId))
+    const read =
+      'value' in after
+        ? namedAt(after.value)
+        : { ...namedAt(null), sagaBegan: null, taskNotRead: after.notRead }
+    // The task is cancelled at the read after, so a rollback this call halted is of the
+    // read before.
+    const halted =
+      before !== null && rollingBack(before) ? { rollback: rollbackFacts(before, reveal) } : {}
+    return { exit: 'done', view: { ...read, ...halted, outcome: 'cancelled' } }
+  }
   const after = await store.operator.taskFacts(queue, taskId)
-  if (cancelled) return { exit: 'done', view: { ...namedAt(after), outcome: 'cancelled' } }
   if (after === null) return noSuchTask(queue, taskId)
   const named = namedAt(after)
   const state = after.task.state
@@ -1122,6 +1185,7 @@ const cancel: Handler = async (context) => {
       : ['not-cancelled', 'the task is live, and nothing its rows show refuses it: run it again']
   return {
     exit: 'refused',
+    holds: 'refusal',
     view: {
       ...named,
       state: stateView(state, reveal),
@@ -1190,6 +1254,7 @@ const retry: Handler = async (context) => {
   const refusal = retryRefusal(taskId, admission)
   return {
     exit: 'refused',
+    holds: 'refusal',
     view: {
       ...named,
       state: stateView(admission.state, reveal),
@@ -1238,10 +1303,14 @@ const sweep: Handler = async (context) => {
 /**
  * The batch a call of the retention port sends, by which a failure names the call it
  * stopped at. The command table declares each call the verb makes with its label, and this
- * reads that one declaration.
+ * reads that one declaration. A call the table does not declare has no second name here:
+ * it is a defect of the table, and the command ends as one.
  */
-const purgeLabel = (call: keyof CliRetention): string =>
-  COMMANDS.purge.ports.find((port) => port.call === `retention.${call}`)?.labels[0] ?? call
+const purgeLabel = (call: keyof CliRetention): string => {
+  const label = COMMANDS.purge.ports.find((port) => port.call === `retention.${call}`)?.labels[0]
+  if (label === undefined) throw new Error(`the command table declares no batch of ${call}`)
+  return label
+}
 
 /**
  * The refusal of a command that reads only the build's own schema version, or null at that
@@ -1260,6 +1329,7 @@ async function notAtTheBuildsVersion(
       `the schema is recorded at version ${recorded}, and ${needs(store.window.newest)}`
     return {
       exit: 'schema',
+      holds: 'refusal',
       view: { ...named, recordedSchemaVersion: recorded, error: { kind: 'schema', message } },
     }
   }
@@ -1281,9 +1351,12 @@ async function notAtTheBuildsVersion(
  * that read, which is a unit another purge took or this call delivered twice.
  *
  * One run is one pass from the oldest candidate. A pass takes what it frees: a unit kept
- * only by a unit the same run then purges is tried again and goes with it. `--limit` is the
+ * only by a unit the same run then purges, or lists as gone, is tried again and goes in
+ * that run, and a unit something else keeps as well is read again, so a run that reached
+ * its end prints no reason it made untrue. `--limit` is the
  * most units a run takes, and its one bound: nothing bounds the candidates it examines but
- * the queue, and `examined` prints how many it looked at. `finished` says every call was
+ * the queue, nor its second tries, whose worst case is the square of the candidates, and
+ * `examined` prints how many looks it took. `finished` says every call was
  * answered. `more` is false only when the run reached its end: every candidate was
  * examined and no kept unit was owed another try. When the limit stopped it short, the
  * same command line run again takes what it left.
@@ -1319,6 +1392,7 @@ const purge: Handler = async (context) => {
   if (status.fakeClock) {
     return {
       exit: 'usage',
+      holds: 'refusal',
       view: {
         ...named,
         error: {
@@ -1354,7 +1428,7 @@ const purge: Handler = async (context) => {
     if (!holdsAUnit) return answer
     return {
       exit: answer.exit,
-      holdsFacts: true,
+      holds: 'snapshot',
       view: {
         ...report,
         finished: false,
@@ -1399,6 +1473,22 @@ const purge: Handler = async (context) => {
  * does, and a call that answered otherwise exits `failed`. Running it again on the same
  * queue is refused once a task was written: the next run takes another queue.
  */
+/**
+ * How a selftest ends over a store that kept no record of the batches a step sent. The
+ * bin's opener keeps one for selftest, so this is reached only by an opener that does not.
+ */
+const NO_RECORD_OF_WHAT_WAS_SENT: Answer = {
+  exit: 'internal',
+  holds: 'refusal',
+  view: {
+    error: {
+      kind: 'internal',
+      message:
+        'the store kept no record of the batches a step sent, so selftest cannot say what any label answered. This is a defect of the CLI',
+    },
+  },
+}
+
 const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
   const queue = invocation.strings.queue ?? ''
   const reports: StepReport[] = []
@@ -1432,14 +1522,31 @@ const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
           .map((batch) => batch.label),
       ),
     ]
+    let outcome: { readonly found: string | null } | { readonly error: unknown }
     try {
-      const found = await check()
+      outcome = { found: await check() }
+    } catch (error) {
+      outcome = { error }
+    }
+    // A floor: every step that answers sent at least the batch of its own call. One that
+    // answered and left nothing in the record ran over a store that keeps none, and a report
+    // read from an empty record says every label was not sent and passes. That is a defect of
+    // the opener, and the run ends as one. A step that threw may have sent nothing, and ends
+    // as its error does.
+    if ('found' in outcome && store.sent().length === sentBefore) {
+      ended.stopped = NO_RECORD_OF_WHAT_WAS_SENT
+      reports.push({ ...named, result: 'failed' })
+      return
+    }
+    if ('found' in outcome) {
+      const { found } = outcome
       if (found === null) reports.push({ ...named, result: 'ok' })
       else {
         ended.answeredOtherwise = [...port.labels, ...answeredUnder()]
         reports.push({ ...named, result: 'unexpected', found })
       }
-    } catch (error) {
+    } else {
+      const { error } = outcome
       const failed = failure(error, reveal)
       // The last batch this step sent, which need not be its own call's.
       const last = store.sent().slice(sentBefore).at(-1)
@@ -1463,17 +1570,15 @@ const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
         return
       }
       ended.stopped = failed
-      // An error with a name of its own and no batch that failed was raised from an answer
-      // the store gave, such as a schema version it does not read. The labels the step was
-      // answered under are then not ok, and they are what the step names.
-      const answered = last?.answered === false ? [] : answeredUnder()
+      // The batch the store failed is where the step failed. With none failed, the error
+      // has a name of its own and was raised from an answer the store gave, such as a
+      // schema version it does not read: the labels the step was answered under are then
+      // not ok, and they are what the step names.
+      const failedBatch = last?.answered === false ? last.label : null
+      const answered = failedBatch === null ? answeredUnder() : []
       if (answered.length > 0) ended.answeredOtherwise = answered
-      reports.push({
-        ...named,
-        result: 'failed',
-        ...(last?.answered === false ? { failedAt: last.label } : {}),
-        ...(answered.length > 0 ? { failedAt: answered.join(' or ') } : {}),
-      })
+      const failedAt = failedBatch ?? (answered.length > 0 ? answered.join(' or ') : null)
+      reports.push({ ...named, result: 'failed', ...(failedAt === null ? {} : { failedAt }) })
     }
   }
   // The two reads the refusals rest on are calls the table declares too, so each has its
@@ -1507,6 +1612,7 @@ const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
   if (holdsARow) {
     return {
       exit: 'usage',
+      holds: 'refusal',
       view: {
         queue,
         ...sizesView(rows),
@@ -1524,7 +1630,7 @@ const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
   const passed = stopped === null && !unexpected
   return {
     exit: stopped !== null ? stopped.exit : unexpected ? 'failed' : 'done',
-    holdsFacts: true,
+    holds: 'snapshot',
     view: {
       queue,
       runId,
@@ -1568,13 +1674,18 @@ async function tick(
     token: env.DURABLERUN_TICK_TOKEN,
   })
   if ('refused' in request) {
-    return { exit: 'usage', view: { error: { kind: request.kind, message: request.refused } } }
+    return {
+      exit: 'usage',
+      holds: 'refusal',
+      view: { error: { kind: request.kind, message: request.refused } },
+    }
   }
   const sentTo = { url: request.endpoint, timeoutSeconds: seconds }
   const outcome = await postTick(request, seconds * 1000, clock)
   if (outcome.kind === 'timed-out' || outcome.kind === 'unreachable') {
     return {
       exit: 'unavailable',
+      holds: 'refusal',
       view: {
         ...sentTo,
         error: {
@@ -1593,8 +1704,9 @@ async function tick(
   if (status === 200 && body !== undefined)
     return { exit: 'done', view: { ...sentTo, status, tick: body } }
   const code = routerErrorCode(body)
-  const refused = (exit: ExitName, kind: string, message: string): Answer => ({
+  const refused = (exit: NotDoneExit, kind: string, message: string): Answer => ({
     exit,
+    holds: 'refusal',
     view: { ...sentTo, status, ...(code === undefined ? {} : { code }), error: { kind, message } },
   })
   if (status === 401 || status === 403) {

@@ -564,13 +564,13 @@ const SOAK_PASS_LIMIT = 1_000
 
 /**
  * One pass of the purge: core's one walk, which is the pass an operator's `purge` runs. It
- * is applied until it lets nothing more go, within bounds no pass of the week reaches, and
- * a pass that stopped at one fails the week.
+ * is applied until it lets nothing more go, under a limit no pass of the week reaches, and
+ * a pass that its limit stopped fails the week.
  */
 async function purgePass(retention: HeldRetention, policy: RetentionPolicy): Promise<PurgedUnit[]> {
   const walked = await purgeWalk(retention, Q, policy, { limit: SOAK_PASS_LIMIT, execute: true })
   if (walked.failed !== null) throw walked.failed.error
-  if (walked.more) throw new Error('soak: a pass stopped at a bound of the walk')
+  if (walked.more) throw new Error('soak: a pass stopped at its limit')
   return walked.taken.map(({ candidate, rows }) => {
     if (rows === null) throw new Error(`soak: the purge of ${candidate.taskId} answered no rows`)
     return { taskId: candidate.taskId, rows }

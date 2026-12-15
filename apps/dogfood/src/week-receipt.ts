@@ -272,6 +272,14 @@ const PURGE_REFUSED_UNDER_A_TEST_CLOCK: PurgeRead = Object.freeze({
   underATestClock: true,
 })
 
+/**
+ * What a purge of a day is not, when it ended before it reached a unit on anything but a
+ * failure of the store or a test clock: a schema version the build does not read, a defect
+ * of the program, a command line it refused.
+ */
+const NOT_A_RUN_OF_A_PURGE =
+  'a run of a purge: it ended before it reached a unit, on no failure of the store, so it deleted nothing and its report is left out of the day'
+
 export function readPurge(value: unknown, queue: string): PurgeRead | null {
   const failedOn = kindOfPurgeThatReachedNoUnit(value, queue)
   if (failedOn !== null) {
@@ -366,17 +374,19 @@ function readWeek(receipt: Json): { read: WeekRead } | { malformed: string[] } {
     return fallback
   }
   const queue = isText(receipt.queue) ? receipt.queue : missing('queue is not a name', '')
-  /** A list read item by item: each item that does not read is named, and left out. */
+  /** A list read item by item. `isNot` says what an item that cannot be read is not, in words. */
   const listOf = <T>(
     name: string,
     value: unknown,
-    what: string,
+    isNot: string | ((item: unknown) => string),
     readOne: (item: unknown) => T | null,
   ): T[] => {
     if (!Array.isArray(value)) return missing(`${name} is not a list`, [])
     return value.flatMap((item, index) => {
       const one = readOne(item)
-      return one === null ? missing(`${name}[${index}] is not ${what}`, []) : [one]
+      if (one !== null) return [one]
+      const what = typeof isNot === 'string' ? isNot : isNot(item)
+      return missing(`${name}[${index}] is not ${what}`, [])
     })
   }
 
@@ -384,9 +394,17 @@ function readWeek(receipt: Json): { read: WeekRead } | { malformed: string[] } {
     if (!isRecord(value)) return missing(`${name} is not a sample`, null)
     const stats = readStats(value.stats, queue)
     const sizes = readSizes(value.sizes, queue)
+    // A purge that ended before it reached a unit is a document the checker knows. When
+    // it cannot be read as a run, the refusal says that it is one, and what to do with it.
     const purges = withPurges
-      ? listOf(`${name}.purges`, value.purges, 'a purge report of the queue', (report) =>
-          readPurge(report, queue),
+      ? listOf(
+          `${name}.purges`,
+          value.purges,
+          (report) =>
+            kindOfPurgeThatReachedNoUnit(report, queue) === null
+              ? 'a purge report of the queue'
+              : NOT_A_RUN_OF_A_PURGE,
+          (report) => readPurge(report, queue),
         )
       : []
     if (stats === null) malformed.push(`${name}.stats is not a stats report of the queue`)

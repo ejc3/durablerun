@@ -239,8 +239,7 @@ const WRITTEN_WITH_EVERY_ROW: PersistedIntegerBounds = PERSISTED_INTEGER_NEVER_N
  * dialect's catalog. It is built once. A persisted integer of one of those tables that no
  * statement builder names stops this module loading. The integers of `drivers` are not
  * here, because no statement builder names that table, and a read of one would be refused
- * where it asks below. The second half of the check in the loop is for the type checker: a
- * key of `fields` always has a value.
+ * where it asks below.
  */
 const SCHEMA_STORES_NULL = ((): Readonly<Record<string, boolean>> => {
   const stores = createObject(null) as Record<string, boolean>
@@ -250,10 +249,9 @@ const SCHEMA_STORES_NULL = ((): Readonly<Record<string, boolean>> => {
       STORE_TABLE_COLUMNS[table]
     const fields: Readonly<Record<string, { readonly field: string }>> =
       PERSISTED_INTEGER_BOUNDS[table]
-    for (const column of objectKeys(fields)) {
+    for (const [column, bounds] of Object.entries(fields)) {
       const spec = columns[column]
-      const bounds = fields[column]
-      if (spec === undefined || bounds === undefined) {
+      if (spec === undefined) {
         throw new TypeError(`no statement builder names the column ${table}.${column}`)
       }
       stores[bounds.field] = spec.nullable
@@ -601,14 +599,6 @@ function reportTime(b: FencedBatch, ran: FencedResult, corrupt: CorruptInteger[]
 }
 
 /**
- * The rows of one list whose instant is at least `agedMs` behind database time, oldest
- * first, up to the limit, each with how far behind its instant is. A list is read oldest
- * first and one row past the limit, so the rows `agedMs` admits are the first of what was
- * read, and `atLeast` says exactly whether more exist. A row whose instant is not readable
- * is listed whatever `agedMs` is, and so is every row when database time is not: nothing
- * says such a row is newer than that.
- */
-/**
  * Whether an instant is at least `agedMs` behind database time. One that is not readable
  * is taken to be, and so is every instant when database time is not: nothing says such a
  * row is newer than that.
@@ -616,6 +606,14 @@ function reportTime(b: FencedBatch, ran: FencedResult, corrupt: CorruptInteger[]
 const agedAt = (at: number | null, nowMs: number | null, agedMs: number): boolean =>
   at === null || nowMs === null || at <= nowMs - agedMs
 
+/**
+ * The rows of one list whose instant is at least `agedMs` behind database time, oldest
+ * first, up to the limit, each with how far behind its instant is. A list is read oldest
+ * first and one row past the limit, so the rows `agedMs` admits are the first of what was
+ * read, and `atLeast` says exactly whether more exist. A row whose instant is not readable
+ * is listed whatever `agedMs` is, and so is every row when database time is not: nothing
+ * says such a row is newer than that.
+ */
 function agedBy<Row>(
   read: readonly Row[],
   instantOf: (row: Row) => number | null,
@@ -736,28 +734,39 @@ const sortsBefore = (row: Placed, other: Placed): boolean =>
   (absentLast(row.at, other.at) || byCodePoints(row.id, other.id)) < 0
 
 /**
- * One kind of row a leg lists, a run or a task: the column of a row read that holds its id,
- * the id of a row decoded, and the decoder, held together, so that a leg cannot be wired to
- * read the ids of one column and compare the places of another.
+ * One kind of row a leg lists, a run or a task: the decoder of a row read, and the id of a
+ * row decoded. A window row's id is taken from the row its decoder made, so a leg has no
+ * column of ids to name apart from the decoder, and cannot read the ids of one column and
+ * compare the places of another.
  */
 interface OwedKind<Id, Row extends Id & { readonly dueAtMs: number | null }> {
-  readonly idColumn: 'run_id' | 'task_id'
   idOf(row: Id): string
   decode(row: SqlRow, corrupt: CorruptInteger[]): Row
 }
 
+/** How many rows a window examines: the limit and two more. */
+const windowRows = (limit: number): number => limit + 2
+
+/**
+ * How many rows a window's statement reads: the rows the window examines and one more,
+ * which is not examined and says whether a row lies past the window.
+ */
+const windowRead = (limit: number): number => windowRows(limit) + 1
+
 /**
  * The rows of a window that the engine does not take. `read` is the oldest rows by a leg's
- * instant alone, as many as the limit and two more. `taken` is what the engine's own
- * statement answered for the same instant, oldest first and one row past the limit. A row
- * read that `taken` does not hold is one the engine refuses when `taken` holds every row
- * the engine would take, or when the row sorts before the last row of `taken`: had the
- * engine admitted it, its statement would have answered it ahead of that one. A row that
- * sorts after the last of a full `taken` is not settled, and neither are rows past a read
- * that came back full. `unexamined` says that such a row could be one the leg lists:
- * `aged` is the leg's own test of the grace, and rows past a full read sort after its last
- * row, so they are old enough only when that row is. A row that is not settled is not
- * decoded into `corrupt`: the leg does not list it.
+ * instant alone: the window, which is as many as the limit and two more, and one row past
+ * it. `taken` is what the engine's own statement answered for the same instant, oldest
+ * first and one row past the limit. A row of the window that `taken` does not hold is one
+ * the engine refuses when `taken` holds every row the engine would take, or when the row
+ * sorts before the last row of `taken`: had the engine admitted it, its statement would
+ * have answered it ahead of that one. A row of the window that sorts after the last of a
+ * full `taken` is not settled, and neither is a row past the window. `unexamined` says
+ * that such a row could be one the leg lists: `aged` is the leg's own test of the grace,
+ * and every row past the window sorts after the one row read past it, so one of them is
+ * old enough only when that row is. A window that holds every row there is has no row
+ * past it, however many rows it holds. A row that is not settled is not decoded into
+ * `corrupt`: the leg does not list it.
  */
 function notTaken<Id, Row extends Id & { readonly dueAtMs: number | null }>(
   read: readonly SqlRow[],
@@ -771,30 +780,28 @@ function notTaken<Id, Row extends Id & { readonly dueAtMs: number | null }>(
     id: kind.idOf(row),
     at: row.dueAtMs,
   })
-  const held = new Map(taken.map((row) => [kind.idOf(row), row.dueAtMs]))
+  const held = new Set(taken.map((row) => kind.idOf(row)))
   const lastTaken = taken[taken.length - 1]
   const last = taken.length > limit && lastTaken !== undefined ? placeOf(lastTaken) : undefined
   const rows: Row[] = []
-  let unsettled = false
-  let endsAt: number | null = null
-  for (const raw of read) {
-    const id = stringFrom(raw[kind.idColumn])
-    if (held.has(id)) {
-      endsAt = held.get(id) ?? null
-      continue
-    }
+  let unexamined = false
+  for (let at = 0; at < read.length; at++) {
+    const raw = read[at]
+    if (raw === undefined) continue
     const its: CorruptInteger[] = []
     const row = kind.decode(raw, its)
-    endsAt = row.dueAtMs
-    if (last === undefined || sortsBefore(placeOf(row), last)) {
+    const inTheWindow = at < windowRows(limit)
+    if (inTheWindow && held.has(kind.idOf(row))) continue
+    if (inTheWindow && (last === undefined || sortsBefore(placeOf(row), last))) {
       rows.push(row)
       corrupt.push(...its)
-    } else if (aged(row.dueAtMs)) {
-      unsettled = true
+      continue
     }
+    // Not settled: a row of the window behind the last row of a full leg, or the one row
+    // read past the window.
+    if (aged(row.dueAtMs)) unexamined = true
   }
-  const past = read.length > limit + 1 && aged(endsAt)
-  return { rows, unexamined: unsettled || past }
+  return { rows, unexamined }
 }
 
 async function stuckRuns(
@@ -810,7 +817,7 @@ async function stuckRuns(
   // instant to the clock as it reads it, so a row a window read as owed is owed when the
   // engine's leg is read, and a row the leg does not answer was not left out for its time.
   const window = (rows: SqlFragment, dueAt: RunInstant) =>
-    overdueRunsWindowRead({ limit: limit + 2, rows, dueAt })
+    overdueRunsWindowRead({ limit: windowRead(limit), rows, dueAt })
   b.readTree('window-pending', window(overdue.pendingRuns(queue), 'available_at_ms'))
   b.readTree(
     'window-sleeping',
@@ -825,7 +832,7 @@ async function stuckRuns(
   const deadlineWindows = overdue.passedDeadlines(queue).map((rows, leg) => {
     b.readTree(
       `window-deadlines-${leg}`,
-      overdueTasksWindowRead({ limit: limit + 2, rows }),
+      overdueTasksWindowRead({ limit: windowRead(limit), rows }),
       OPERATOR_REPORT_DRIFT,
     )
     return `window-deadlines-${leg}`
@@ -890,7 +897,6 @@ async function stuckRuns(
   const byTask = (task: { readonly taskId: string }): string => task.taskId
   /** A run of a window, from the run's own row: the instant is the one its leg is read by. */
   const runsOwed = (dueAt: PersistedIntegerBounds) => ({
-    idColumn: 'run_id' as const,
     idOf: byRun,
     decode: (row: SqlRow, into: CorruptInteger[]) => {
       const runId = stringFrom(row.run_id)
@@ -901,7 +907,6 @@ async function stuckRuns(
   })
   /** A task of a window of deadlines. */
   const tasksOwed = {
-    idColumn: 'task_id' as const,
     idOf: byTask,
     decode: (row: SqlRow, into: CorruptInteger[]) => {
       const taskId = stringFrom(row.task_id)

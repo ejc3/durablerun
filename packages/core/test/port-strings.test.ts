@@ -286,6 +286,17 @@ describe('a value where an options object belongs', () => {
       refusalOf(() => requirePortStrings('cancelTask', ['q', 't', options]))
     const noBoolean = 'cancelTask[2].unlessSagaBegan must be a boolean'
     const noObject = 'cancelTask[2] must be an object'
+    // A member the port does not name is refused: a switch that is misspelt would read as
+    // the switch left off.
+    expect({
+      'a misspelt switch': cancel({ unlessSagaBegun: true }),
+      'the switch and one more member': cancel({ unlessSagaBegan: true, force: true }),
+      'a member that is undefined': cancel({ unlessSagaBegun: undefined }),
+    }).toEqual({
+      'a misspelt switch': 'cancelTask[2].unlessSagaBegun is not an option the port takes',
+      'the switch and one more member': 'cancelTask[2].force is not an option the port takes',
+      'a member that is undefined': 'cancelTask[2].unlessSagaBegun is not an option the port takes',
+    })
     expect({
       'a number for the switch': cancel({ unlessSagaBegan: 1 }),
       'a string for the switch': cancel({ unlessSagaBegan: 'true' }),
@@ -361,6 +372,49 @@ describe('a store that extends the held port', () => {
     expect(call).toBe(store.answer)
     expect(reached).toEqual([['q', 'w', options]])
     expect(reached[0]?.[2]).toBe(options)
+  })
+
+  it('hands a cancel the switches the check read, each read once, and never the object the caller passed', async () => {
+    const handed: unknown[][] = []
+    class Cancelling extends HeldPort {
+      cancelTask(...args: unknown[]): Promise<boolean> {
+        handed.push(args)
+        return Promise.resolve(true)
+      }
+    }
+    for (const method of Object.keys(PORT_STRINGS)) {
+      if (method !== 'cancelTask')
+        Object.defineProperty(Cancelling.prototype, method, { value: () => Promise.resolve() })
+    }
+    const cancelling = new Cancelling() as Cancelling & SchedulerStore
+    let reads = 0
+    const shifting = {
+      get unlessSagaBegan() {
+        return reads++ === 0 ? true : (1 as never)
+      },
+    }
+    await cancelling.cancelTask('q', 't', shifting)
+    await cancelling.cancelTask('q', 't', { unlessSagaBegan: false })
+    await cancelling.cancelTask('q', 't', {})
+    await cancelling.cancelTask('q', 't')
+    expect({
+      reads,
+      handed,
+      theCallersObject: handed[0]?.[2] === shifting,
+      frozen: Object.isFrozen(handed[0]?.[2]),
+      prototype: Object.getPrototypeOf(handed[0]?.[2]),
+    }).toEqual({
+      reads: 1,
+      handed: [
+        ['q', 't', Object.assign(Object.create(null), { unlessSagaBegan: true })],
+        ['q', 't', Object.assign(Object.create(null), { unlessSagaBegan: false })],
+        ['q', 't', Object.create(null)],
+        ['q', 't', undefined],
+      ],
+      theCallersObject: false,
+      frozen: true,
+      prototype: null,
+    })
   })
 
   it('checks a method that a subclass defines again', async () => {

@@ -1183,16 +1183,16 @@ export function operatorQueueReadsConformance(
         expect(
           (await reads.stuckRuns('another-queue', { graceSeconds: 0, limit: 10 })).dueNotAdmitted,
         ).toEqual(found(unadmitted(doomed, 'pending', START, LATER)))
-        // The gauges count both leases and the deadline: a gauge applies none of the
+        // The gauges count both leases and the three deadlines: a gauge applies none of the
         // sweep's admission.
         const status = await reads.queueStatus(Q)
         expect({
           runningRunsLapsed: status.gauges.runningRunsLapsed,
           tasksPastTheirDeadline: status.gauges.tasksPastTheirDeadline,
         }).toEqual({ runningRunsLapsed: exactly(2), tasksPastTheirDeadline: exactly(3) })
-        // The sweep fails the run it can take, and no move comes to the other two rows.
+        // The sweep fails the run it can take, and no move comes to the other four rows.
         const reached = nothingReached()
-        await finderAgainstTheEngine(f, 'beside two rows no sweep takes', 'not-swept', reached)
+        await finderAgainstTheEngine(f, 'beside four rows no sweep takes', 'not-swept', reached)
         expect(reached).toEqual({
           ...nothingReached(),
           claimTimeouts: 1,
@@ -1206,6 +1206,60 @@ export function operatorQueueReadsConformance(
           deadlineNotCancelled: after.deadlineNotCancelled,
           leaseLapsed: after.leaseLapsed.rows,
         }).toEqual({ lapsedNotReclaimed, deadlineNotCancelled, leaseLapsed: [] })
+      }))
+
+    it('says a deadline may be unexamined when its task sorts behind the last task of a full leg of the sweep, and lists it under a limit that reaches it', () =>
+      inWorld('queue-deadline-window', async (world) => {
+        const { f, at } = world
+        // A task a worker holds, with a deadline one second after the others'. Fixture-built:
+        // no engine path leaves a run in another queue than its task's, and the sweep's scan
+        // refuses a task that does not own every run of its id.
+        const refused = await spawn(f, 'refused')
+        await claimActivated(f.store, Q, 'w-refused')
+        await f.raw.batch('fixture:not-swept', [
+          {
+            sql: 'UPDATE tasks SET cancel_at_ms = ? WHERE task_id = ?',
+            args: [DEADLINE_AT + 1_000, refused.taskId],
+          },
+          {
+            sql: "UPDATE runs SET queue = 'another-queue' WHERE run_id = ?",
+            args: [refused.runId],
+          },
+        ])
+        // Three pending tasks the sweep cancels, with one deadline.
+        for (let n = 0; n < 3; n++) {
+          await spawn(f, 'cancelled', { cancellation: { maxDelaySeconds: 30 } })
+        }
+        await at(LATER)
+        const reads = f.operatorReadsOver(f.raw)
+        // With a limit of two the sweep's leg answers the three pending tasks and is full.
+        // The refused task is in a window, the sweep's leg does not hold it, and it sorts
+        // behind the last task the leg answers: the sweep could be about to take it, so it
+        // is not settled. A store that reads one window of deadlines to a state reads it
+        // alone in its window, which is far from full, so only this rule says so.
+        const short = await reads.stuckRuns(Q, { graceSeconds: 0, limit: 2 })
+        expect(
+          {
+            cancelOverdue: [short.cancelOverdue.rows.length, short.cancelOverdue.atLeast],
+            deadlineNotCancelled: short.deadlineNotCancelled,
+          },
+          'mutation-verdict:behavior:operator-finder-leaves-a-deadline-behind-a-full-leg-unexamined',
+        ).toEqual({
+          cancelOverdue: [2, true],
+          deadlineNotCancelled: { rows: [], atLeast: false, unexamined: true },
+        })
+        // A limit of three holds every task the sweep takes, so the task is one it refuses.
+        expect(
+          (await reads.stuckRuns(Q, { graceSeconds: 0, limit: 3 })).deadlineNotCancelled,
+        ).toEqual(
+          found({
+            taskId: refused.taskId,
+            taskName: 'refused',
+            state: 'running',
+            dueAtMs: DEADLINE_AT + 1_000,
+            lateByMs: LATER - DEADLINE_AT - 1_000,
+          }),
+        )
       }))
 
     it('does not list a run no claim admits that is younger than its window, and lists it once the runs ahead of it are taken', () =>
@@ -1228,7 +1282,7 @@ export function operatorQueueReadsConformance(
         const reads = f.operatorReadsOver(f.raw)
         const listed = found(unadmitted(behind, 'pending', START + 1_000, LATER))
         // With a limit of two the leg reads the three oldest due runs, all of which a claim
-        // takes, and the window reads four. The refused run is the fourth: it sorts after
+        // takes, and the window holds four. The refused run is the fourth: it sorts after
         // the last row of a leg that came back full, so it is not settled. It is not
         // listed, and the leg says that it left rows unexamined.
         const windowOfThree = await reads.stuckRuns(Q, { graceSeconds: 0, limit: 2 })

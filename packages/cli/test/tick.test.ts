@@ -9,8 +9,21 @@ import {
   VERBS,
 } from '../src/commands.js'
 import { exitCode } from '../src/exit.js'
-import { BODY_MAX_BYTES, TICK_PATH, deploymentOrigin, tickRequest } from '../src/http.js'
-import { TICK_TOKEN, dropping, neverEnding, onDeployment, serving } from './hosted.js'
+import {
+  BODY_MAX_BYTES,
+  ROUTES_OWN_500_CODES,
+  TICK_PATH,
+  deploymentOrigin,
+  tickRequest,
+} from '../src/http.js'
+import {
+  TICK_TOKEN,
+  dropping,
+  hostedDeployment,
+  neverEnding,
+  onDeployment,
+  serving,
+} from './hosted.js'
 import { BIN, type JsonAnswer, QUEUE, ROOT, runCli } from './support.js'
 
 /**
@@ -333,12 +346,71 @@ describe('tick --url against a hosted router on the loopback address', () => {
     }
   }, 60_000)
 
-  it("exits 7 for a 500 that carries a hosted route's error body, whatever its code, and 6 for a 500 that carries none", async () => {
+  it('is answered each of the two codes a hosted route gives a 500 by the router itself, and exits 7 for each', () =>
+    onDeployment('libsql', 'tick-route-500', new Map(), async (db) => {
+      // The router as a deployment mounts it, but for one dependency that fails in a way
+      // the route does not class as an outage.
+      const failing = {
+        // An authorization plugin whose answer is no decision. One that throws is a 503.
+        authorization_invalid: await hostedDeployment(db, new Map(), {
+          authorization: (() => ({ kind: 'perhaps' })) as never,
+        }),
+        // An id source that throws where the pass asks it for a claim token.
+        internal_error: await hostedDeployment(db, new Map(), {
+          ids: {
+            uuidv7: () => '00000000-0000-7000-8000-000000000000',
+            token: () => {
+              throw new Error('no token')
+            },
+          },
+        }),
+      }
+      try {
+        const said: Record<string, unknown> = {}
+        for (const [code, deployment] of Object.entries(failing)) {
+          const run = await tick(['--url', deployment.url, '--json'], envOf(deployment))
+          said[code] = [
+            deployment.answers.map((answer) => [answer.status, JSON.parse(answer.body)]),
+            run.exit,
+            run.answer?.error?.kind,
+            run.answer?.code,
+          ]
+        }
+        const permanent = exitCode('permanent')
+        expect(
+          said,
+          'mutation-verdict:behavior:cli-tick-holds-the-codes-the-router-gives-a-500',
+        ).toEqual({
+          authorization_invalid: [
+            [[500, { error: 'authorization_invalid' }]],
+            permanent,
+            'deployment-error',
+            'authorization_invalid',
+          ],
+          internal_error: [
+            [[500, { error: 'internal_error' }]],
+            permanent,
+            'deployment-error',
+            'internal_error',
+          ],
+        })
+        // The list the CLI holds names these two codes and no other.
+        expect([...ROUTES_OWN_500_CODES].sort()).toEqual(Object.keys(failing).sort())
+      } finally {
+        for (const deployment of Object.values(failing)) await deployment.close()
+      }
+    }))
+
+  it('exits 7 for a 500 that carries one of the two codes a hosted route gives a 500, and 6 for any other 500', async () => {
     const answers = {
       internal: await answering(500, '{"error":"internal_error"}'),
       authorization: await answering(500, '{"error":"authorization_invalid"}'),
-      // A code this build does not know, in the shape a hosted route answers in.
+      // A code this build does not know, in the shape a hosted route answers in: a later
+      // build of the route, or a gateway in front of it that answers in the same shape.
       aLaterCode: await answering(500, '{"error":"a_code_of_a_later_build"}'),
+      aGateway: await answering(500, '{"error":"upstream_timeout"}'),
+      // A code the route has, which it gives no 500.
+      notA500Code: await answering(500, '{"error":"service_unavailable"}'),
       // No body of a hosted route: a platform's page, and a JSON object with no code.
       aPage: await answering(500, 'the function crashed'),
       anotherObject: await answering(500, '{"message":"upstream failed"}'),
@@ -367,7 +439,9 @@ describe('tick --url against a hosted router on the loopback address', () => {
       ).toEqual({
         internal: [permanent, 'deployment-error', 'internal_error', true, false],
         authorization: [permanent, 'deployment-error', 'authorization_invalid', true, false],
-        aLaterCode: [permanent, 'deployment-error', 'a_code_of_a_later_build', true, false],
+        aLaterCode: [outage, 'deployment-unavailable', 'a_code_of_a_later_build', false, false],
+        aGateway: [outage, 'deployment-unavailable', 'upstream_timeout', false, false],
+        notA500Code: [outage, 'deployment-unavailable', 'service_unavailable', false, false],
         aPage: [outage, 'deployment-unavailable', undefined, false, false],
         anotherObject: [outage, 'deployment-unavailable', undefined, false, false],
         unavailable: [outage, 'deployment-unavailable', 'service_unavailable', false, false],
