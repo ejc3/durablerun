@@ -106,6 +106,8 @@ interface DriveOptions {
   readonly overANetwork?: boolean
   /** The suspension of a pass waits this many turns of the event loop before it reaches the store. */
   readonly parkTurns?: number
+  /** Turns of the event loop an event a pass emits waits before it reaches the store: on the first pass, and on each later one. */
+  readonly emitTurns?: { readonly first: number; readonly later: number }
   /** Runs as a pass of `main` starts, with what answers when the store has answered every call the pass has made. */
   readonly asAPassStarts?: (settled: () => Promise<void>) => void
 }
@@ -157,6 +159,11 @@ function storeOfAPass(
     },
     setCheckpoint: async (call) => {
       if (options.overANetwork) await f.clock.yieldTurn()
+      return inTurn(call)
+    },
+    emitEvent: async (call) => {
+      const emits = firstPass ? options.emitTurns?.first : options.emitTurns?.later
+      for (let turns = emits ?? 0; turns > 0; turns--) await f.clock.yieldTurn()
       return inTurn(call)
     },
     suspendRun: async (call) => {
@@ -1076,6 +1083,68 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
         await f.close()
       }
     })
+
+    /**
+     * A flow the context cannot see. The asking flow emits an event and then makes the await,
+     * and an emit takes no number and is no call the context counts, so while the emit is
+     * unanswered the pass reads as one with nothing else pending. The noting flow's step
+     * failed on the first pass and is new on the pass the event wakes, and two steps beside
+     * each other separate it from its own call under the name both flows use. Whatever the
+     * emit takes, the pass of the wake and the pass after it hand each flow the row it stored.
+     */
+    for (const emits of [0, 1, 3, 6, 12, 30]) {
+      for (const overANetwork of [false, true]) {
+        it(`a flow that emits before its await, the emit ${emits} turns from the store${overANetwork ? ' and each checkpoint write one' : ''}, beside a flow whose step is new on the pass an event wakes: the pass after the wake's hands each flow the row it stored`, async () => {
+          const f = await open(makeFixture, `wake-answer an emit ${emits} ${overANetwork}`)
+          let down = true
+          try {
+            const run = await drive(
+              f,
+              async (ctx) => {
+                const asking = (async () => {
+                  await ctx.emitEvent('request', '{}')
+                  await ctx.awaitEvent('go')
+                  return ctx.step('rec', () => 'the asking flow')
+                })()
+                const noting = (async () => {
+                  try {
+                    await ctx.step('notify', () => {
+                      if (down) throw new Error('down')
+                    })
+                  } catch {
+                    return 'skipped'
+                  }
+                  const noted = async (name: string, turnsBefore: number) => {
+                    await turns(turnsBefore)
+                    return ctx.step(name, () => name)
+                  }
+                  await Promise.all([noted('p', 0), noted('q', 4)])
+                  return ctx.step('rec', () => 'the noting flow')
+                })()
+                const both = await Promise.all([asking, noting])
+                await ctx.sleepFor(10)
+                return both
+              },
+              {
+                overANetwork,
+                emitTurns: { first: emits, later: emits },
+                actions: [
+                  goIsSentAt20(f, () => {
+                    down = false
+                  }),
+                ],
+              },
+            )
+            expect(
+              run.result,
+              'what each flow was handed: right is its own, in both places',
+            ).toEqual(['the asking flow', 'the noting flow'])
+          } finally {
+            await f.close()
+          }
+        })
+      }
+    }
 
     /**
      * What the rule does not reach, pinned as the engine has it today (DESIGN.md §3.2, the
