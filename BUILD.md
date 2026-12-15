@@ -1490,16 +1490,19 @@ difference between a model and the code that PR5.5 found and did not change.
   none that reads the variable through a bracket. Trigger: a test file that
   runs once for each dialect found outside the MySQL job while the case
   passes.
-- `specs/Scheduler.tla` and what a sleep's suspension leaves on a run. The
-  model's `SleepSuspend` leaves `wakeEvent` and `runPayload` unchanged, and
-  its comments say the implementation clears neither. The code clears them:
-  `reschedule` and `suspend` share one statement
-  (`packages/core/src/statements/suspend.ts`) that sets the wake columns to
-  NULL, and a regression case holds it, "a consumed event wake is cleared by
-  reschedule". The difference is older than this milestone, and PR5.5
-  changed nothing for it. Trigger: the next change to a suspension or to
-  `specs/Scheduler.tla`, or the maintainer's word. The word came on
-  2026-11-08, and PR5.7 of the milestone above is the change.
+- `specs/Scheduler.tla` and what a sleep's suspension leaves on a run. Done
+  by PR5.7 of the milestone above, on the maintainer's word of 2026-11-08.
+  The model's `SleepSuspend`, `VoluntaryChain` and `CompleteRun` left
+  `wakeEvent` and `runPayload` unchanged, and its comments said the
+  implementation clears neither. The code clears them: `reschedule` and
+  `suspend` share one statement (`packages/core/src/statements/suspend.ts`)
+  that sets the wake columns to NULL, and `complete` sets them to NULL too.
+  The three actions of the model clear them now, and its property
+  `WakeConsumedByItsPass` holds that they do. The regression case this entry
+  named, "a consumed event wake is cleared by reschedule", ran on libSQL
+  alone. It is retired: the cases under "a wake is consumed by the transition
+  that ends the pass it was handed to" in the conformance suite hold the same
+  on every dialect.
 
 **Held for the maintainer:** each of these is a supply or a decision that only
 the maintainer has, and no PR of this milestone made it. Supply: a Turso
@@ -8011,10 +8014,80 @@ these three things; nothing else in the system does I/O, time, or randomness.
   role with no USAGE on a schema on its search path. Both are answered as before this
   change. Named change: PR5.6b, after the week. PR5.6 holds what each is answered today by
   cases on a real server, and DESIGN.md section 3.2 says what the answers are.
-- **PR5.7 the model's wake fields**: TODO. Outside the exit test of the live week
-  milestone. `specs/Scheduler.tla` says a suspension, a chain and a completion leave a
-  run's wake fields as they were, and the code clears them. The model is brought to the
-  code under TLC, with its comments and its ledger.
+- **PR5.7 the model's wake fields**: DONE. Outside the exit test of the live week
+  milestone. `specs/Scheduler.tla` said a suspension, a chain and a completion leave a
+  run's wake fields as they were, and the stores clear them. The model now says what the
+  stores write at every transition that touches a wake. No store SQL and no engine
+  TypeScript changed.
+  - The model. `SleepSuspend`, `VoluntaryChain` and `CompleteRun` clear the wake through
+    one definition, `ConsumeWake`. `WakeConsumedByItsPass` holds that a run whose worker
+    was handed a wake holds none after the transition that ends that pass without
+    failing it. `PayloadAuthority` gains the clearing as a fourth channel.
+    `WakeEventAuthority` holds that a run's wake event changes in three ways only: a new
+    await, a successor's row coming into use, and the clearing. The header note says
+    which transitions clear a wake, which keep it and which carry it, and what that puts
+    on the SDK.
+  - The scope. A run parks on an event and later sleeps only with two hops, and no
+    configuration had two, which is why TLC passed the old model.
+    `specs/SchedulerWake.cfg` checks safety at two hops, and five vacuity probes witness
+    a woken run that sleeps, chains, completes, has its launch put off, and is reopened
+    after a lost launch. `scripts/tla.sh` lists the small configurations of the
+    scheduler model once, the ci scope and the full scope both run that list, and the
+    structure check refuses a `Scheduler*.cfg` that no scope runs. Three cases of
+    `tla-artifact.test.ts` hold each scope that reaches a wake to the four properties of
+    a wake, to the constant that reaches it, and to probes that run at the scope's own
+    constants. A fourth holds the ci scope, each small configuration and one liveness
+    group to those four properties, from one list.
+  - The executable twin. Four conformance cases, on every dialect, read what the next
+    claim hands after each transition: the four suspensions, a completion, a launch that
+    is put off, and the reopen of a lost launch. The last two run with a wake a timeout
+    left, which no payload property of the model reaches. The registry gains four
+    mutations, one for each case. Two libSQL-only regression cases that the new cases
+    cover on every dialect are retired.
+  - What the read of the code found outside the model. The SDK could lose a timeout that
+    a wake carried: a pass that was handed the timeout and suspended before saving it
+    left nothing for the next pass to read. No code changed here. PR5.9 fixed it, under
+    exit test line 46.
+  - The folds of two reviews (`postmortems/pr5.7-model-wake-fields-review.md`). The
+    first found 12 things, none a product defect: three MEDIUM and nine LOW, about what
+    the new scope and its probes held, a transition with no case, and sentences. The
+    second read the fold and found 12 more, all LOW: the fold's new property was held in
+    two of the five configurations that list it, and the rest are sentences, a name and
+    three limits of the checks. All 24 count.
+  - Option, not built, with its trigger: a mutant list for `Scheduler.tla`, as the side
+    models have. The mutants of this pull request were run by hand, and nothing re-runs
+    them. Trigger: the next property added to the scheduler model.
+  - Option, not built, with its trigger: a small configuration with both an
+    infrastructure retry and a hop. A claim-timeout successor that carries no wake
+    passes the four configurations of the ci scope, and only
+    `specs/SchedulerLiveness2.cfg`, which the full scope runs, refuses it. On the code
+    side the generated successor-carry cases hold that carry on every dialect. Trigger:
+    a change to `SweepClaimTimeout` or to what a successor copies.
+  - Option, not built, with its trigger: a case for the wake a second reopen keeps. A
+    reopen that keeps the wake the first time and clears it from the second on passes
+    all 3979 conformance cases on libSQL, and the one case it fails elsewhere reads the
+    text of a statement. Trigger: a change to the reopen statement.
+  - Option, not built, with its trigger: holding the full scope's launches and its heap
+    shares. A full scope that launches four of the five liveness groups, and a share of
+    the heap that is wrong at every budget but the one the case uses, both pass
+    `tla-artifact.test.ts`. So does a single target, which is what a nightly job runs,
+    made to run another group's file. Trigger: the next change to how `scripts/tla.sh`
+    splits its memory or launches its groups.
+  - Option, not built, with its trigger: a configuration with a second event. The
+    `AwaitMiss` arm of `WakeEventAuthority` has no mutant that it alone catches: with
+    one event an await that parks under another event than the wake it held is
+    unreachable, and `WaitIntegrity` refuses the await mutants first. Trigger: a change
+    to what an await writes over a wake its pass still holds.
+  - Option, not built, with its trigger: reading every `PROPERTY` block of a
+    configuration in `tla-artifact.test.ts`. It reads the first block, up to the first
+    comment or keyword line, so a property listed under a second block reads as not
+    listed. That refuses a correct file and passes no wrong one. Trigger: a
+    configuration with a second block, or with a comment inside one.
+  - Option, not built, with its trigger: comparing the specification a probe runs with
+    its scope's. `specs/ProbeNoWokenRunIsReopened.cfg` runs `Spec` where
+    `specs/SchedulerCI.cfg` runs `SpecFair`, and the test compares their constants
+    only. Fairness does not change what is reachable, so the probe is sound today.
+    Trigger: a change that makes the two specifications differ in `Init` or `Next`.
 - **PR5.9 a timeout handed to a pass is not lost**: DONE. Exit test line 46 of the live week
   milestone, which names the cases. The SDK loads a pass's checkpoints in one place,
   `replayCheckpoints`, and that place stores the answer of the wake the claim carried, under the

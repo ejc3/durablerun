@@ -88,6 +88,12 @@ if [[ "$meta" == */mutants/* ]]; then
       ;;
   esac
 fi
+if [[ -n "\${STUB_FAILING_CFG:-}" && "$cfg" == "$STUB_FAILING_CFG" ]]; then
+  printf '%s\\n' 'Error: Invariant Stub is violated.'
+  exit 12
+fi
+# TLC's count of states, which the full scope prints after safety.
+printf '%s\\n' '1 states generated, 1 distinct states found, 0 states left on queue.'
 printf '%s\\n' 'Model checking completed. No error has been found.'
 `,
   )
@@ -332,6 +338,15 @@ describe('TLA tool artifact', () => {
       expect(output).toContain('AlphaOther.cfg does not check what Alpha.cfg checks')
     })
 
+    it('fails when a configuration of the scheduler model is run by no scope', async () => {
+      const { output, status } = await runFixture({}, (files) => ({
+        ...files,
+        'SchedulerExtra.cfg': 'placeholder',
+      }))
+      expect(status, output).not.toBe(0)
+      expect(output).toContain('SchedulerExtra.cfg is run by no scope')
+    })
+
     it('takes a violated action property as a probe witness', async () => {
       const { output, status } = await runFixture({ STUB_PROBES_WITNESSED: 'action' })
       expect(status, output).toBe(0)
@@ -354,6 +369,168 @@ describe('TLA tool artifact', () => {
         javaLog.split('\n').find((entry) => entry.includes(`-config ${cfg}`))
       expect(line('AlphaProbeWitness.cfg')).toContain('-Xmx256m')
       expect(line('ProbeNoThing1.cfg')).toContain('-Xmx512m')
+    })
+  })
+
+  // Some guards of Scheduler.tla are reachable only at constants the main scopes do not
+  // have: a revival needs MaxRetries 1, and a run that was woken suspends again only at
+  // MaxHops 2. Each has a small configuration of its own, and a scope of the gate that
+  // stopped running one would leave what it reaches checked by nothing, with the gate green.
+  describe('the scopes of the scheduler model', () => {
+    const specs = join(repoRoot, 'specs')
+    // The gate lists the small configurations once. Every Scheduler*.cfg beside the specs
+    // that is not a main configuration is one of them, or the gate refuses to start.
+    const smallScopes = async () =>
+      (await readdir(specs))
+        .filter((file) => /^Scheduler.+\.cfg$/.test(file))
+        .filter((file) => !/^Scheduler(CI|Liveness[1-5])\.cfg$/.test(file))
+        .sort()
+    // Each case below launches the whole gate script several times, against the real specs
+    // with a checker that answers at once. A launch takes about a second alone and about two
+    // on a loaded host, so the cases have a limit of their own.
+    const SCOPE_LIMIT_MS = 120_000
+
+    async function runScope(scope: 'ci' | 'full', extra: Record<string, string> = {}) {
+      const root = await mkdtemp(join(tmpdir(), 'durablerun-tla-scope-'))
+      scratch.push(root)
+      const commands = await fakeCommands(root)
+      const result = runTla(repoRoot, commands, {
+        TLA_ONLY: '',
+        TLA_SCOPE: scope,
+        STUB_PROBES_WITNESSED: '1',
+        STUB_MUTANTS: 'caught',
+        ...extra,
+      })
+      const launches = (await readIfPresent(commands.javaLog)).split('\n')
+      const launchOf = (cfg: string) =>
+        launches.find((entry) => entry.includes(`-config ${cfg} Scheduler.tla`))
+      return {
+        // The Java heap a configuration was launched with, in MB, or undefined if it never ran.
+        heapOf: (cfg: string) => launchOf(cfg)?.match(/-Xmx(\d+)m/)?.[1],
+        output: `${result.stdout}\n${result.stderr}`,
+        ran: (await smallScopes()).filter((cfg) => launchOf(cfg) !== undefined),
+        status: result.status,
+      }
+    }
+
+    for (const scope of ['ci', 'full'] as const) {
+      it(
+        `the ${scope} scope runs each small configuration, and fails when one of them fails`,
+        async () => {
+          const small = await smallScopes()
+          expect(small).toContain('SchedulerWake.cfg')
+          const passing = await runScope(scope)
+          expect(passing.status, passing.output).toBe(0)
+          expect(passing.ran).toEqual(small)
+          for (const cfg of small) {
+            const failing = await runScope(scope, { STUB_FAILING_CFG: cfg })
+            expect(failing.status, `${cfg}: ${failing.output}`).not.toBe(0)
+            expect(failing.output, cfg).toContain('Invariant Stub is violated')
+          }
+        },
+        SCOPE_LIMIT_MS,
+      )
+    }
+
+    it(
+      'the full scope gives the revival liveness check a share of its own',
+      async () => {
+        const { heapOf, output, status } = await runScope('full', { TLA_HEAP_MB: '8192' })
+        expect(status, output).toBe(0)
+        // Safety has a quarter of the budget, and the revival's liveness check half of that:
+        // an eighth, 1024 MB of 8192, of which the Java heap is half. A third small
+        // configuration takes nothing from it.
+        expect(heapOf('Scheduler.cfg')).toBe('1024')
+        for (const cfg of await smallScopes()) expect(heapOf(cfg), cfg).toBe('512')
+      },
+      SCOPE_LIMIT_MS,
+    )
+
+    // What a transition does to a wake is four action properties, and every configuration
+    // that checks one checks the four: the ci scope, each small configuration, and one
+    // liveness group of the full scope, which is the only place a nightly target checks
+    // them. A configuration that dropped one would pass with a model that is wrong there.
+    const WAKE_PROPERTIES = [
+      'PayloadAuthority',
+      'WakeEventAuthority',
+      'SuccessorCarriesWake',
+      'WakeConsumedByItsPass',
+    ] as const
+    // A property about a wake has something to check only at a scope that reaches the
+    // wake, and a probe is its witness only at that scope's constants.
+    // WakeConsumedByItsPass needs a run that was woken to suspend again, and a deferral
+    // needs a woken run to chain on, each of which takes two hops. A lost-launch reopen
+    // of a woken run needs a launch that can be lost. A scope that stopped listing a
+    // property, or fell below the constant, would pass with a model that is wrong there,
+    // and a probe run at other constants would go on being witnessed beside it.
+    const WAKE_SCOPES = [
+      {
+        title:
+          'the wake scope checks that a wake is consumed at two hops, and its probes run at its constants',
+        scope: 'SchedulerWake.cfg',
+        reaches: { constant: 'MaxHops', atLeast: 2 },
+        probes: [
+          'ProbeNoWokenRunChains.cfg',
+          'ProbeNoWokenRunCompletes.cfg',
+          'ProbeNoWokenRunIsDeferred.cfg',
+          'ProbeNoWokenRunSleeps.cfg',
+        ],
+      },
+      {
+        title:
+          'a scope that can lose a launch checks that the reopen keeps the wake, and its probe runs at its constants',
+        scope: 'SchedulerCI.cfg',
+        reaches: { constant: 'RelaunchCap', atLeast: 1 },
+        probes: ['ProbeNoWokenRunIsReopened.cfg'],
+      },
+    ] as const
+    // The trimmed, non-empty lines after the line `from` matches, up to the next comment
+    // or section keyword.
+    const section = (text: string, from: RegExp) => {
+      const lines = text.split('\n')
+      const start = lines.findIndex((line) => from.test(line))
+      expect(start, `${from}`).toBeGreaterThanOrEqual(0)
+      const rest = lines.slice(start + 1)
+      const end = rest.findIndex((line) => /^(\\\*|[A-Z_]+\b)/.test(line))
+      return rest
+        .slice(0, end < 0 ? rest.length : end)
+        .map((line) => line.trim())
+        .filter(Boolean)
+    }
+    const wakePropertiesMissingFrom = async (cfg: string) => {
+      const listed = section(await readFile(join(specs, cfg), 'utf8'), /^PROPERTY$/)
+      return WAKE_PROPERTIES.filter((property) => !listed.includes(property))
+    }
+    for (const { title, scope, reaches, probes } of WAKE_SCOPES) {
+      it(title, async () => {
+        const constants = section(await readFile(join(specs, scope), 'utf8'), /^CONSTANTS$/)
+        expect(await wakePropertiesMissingFrom(scope), scope).toEqual([])
+        const prefix = `${reaches.constant} = `
+        const line = constants.find((entry) => entry.startsWith(prefix))
+        expect(Number(line?.slice(prefix.length)), `${scope} ${line}`).toBeGreaterThanOrEqual(
+          reaches.atLeast,
+        )
+        for (const probe of probes) {
+          expect(section(await readFile(join(specs, probe), 'utf8'), /^CONSTANTS$/), probe).toEqual(
+            constants,
+          )
+        }
+      })
+    }
+
+    it('the ci scope, each small configuration and one liveness group check every property of a wake', async () => {
+      for (const cfg of ['SchedulerCI.cfg', ...(await smallScopes())])
+        expect(await wakePropertiesMissingFrom(cfg), cfg).toEqual([])
+      const groups = (await readdir(specs)).filter((file) =>
+        /^SchedulerLiveness[1-5]\.cfg$/.test(file),
+      )
+      const missing = await Promise.all(groups.map(wakePropertiesMissingFrom))
+      expect(missing, groups.join(' ')).toContainEqual([])
+    })
+
+    it('every probe of a woken run belongs to one of the scopes held above', async () => {
+      const probes = (await readdir(specs)).filter((file) => /^ProbeNoWokenRun.+\.cfg$/.test(file))
+      expect(probes.sort()).toEqual(WAKE_SCOPES.flatMap((entry) => [...entry.probes]).sort())
     })
   })
 

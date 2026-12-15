@@ -106,9 +106,17 @@ export async function claimActivated(
   token: string,
   leaseSeconds = 60,
 ): Promise<ClaimedRun> {
-  const run = await claimOne(store, queue, token, leaseSeconds)
+  return activateClaimed(store, queue, await claimOne(store, queue, token, leaseSeconds))
+}
+
+/** Activate a run that a claim returned, failing the scenario when the activation does nothing. */
+export async function activateClaimed(
+  store: SchedulerStore,
+  queue: string,
+  run: ClaimedRun,
+): Promise<ClaimedRun> {
   const activated = await store.activate(queue, run.runId, run.claimToken, run.claimGen)
-  if (!activated) throw new Error(`expected to activate the run claimed by ${token}`)
+  if (!activated) throw new Error(`expected to activate the run claimed by ${run.claimToken}`)
   return activated
 }
 

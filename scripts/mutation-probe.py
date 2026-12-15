@@ -23718,6 +23718,72 @@ VERDICTS["a-pass-that-is-handed-no-wake-owes-its-first-turn-too"] = ExpectedVerd
     "mutation-verdict:behavior:a-pass-that-is-handed-no-wake-owes-its-first-turn-too",
 )
 
+# What a transition leaves of the wake a run holds (DESIGN.md S3.4, specs/Scheduler.tla's
+# WakeConsumedByItsPass, PayloadAuthority and WakeEventAuthority). The pass that was handed
+# a wake consumes it when it ends without failing. A launch deferral and the reopen of a
+# lost launch end no pass, and keep it. One condition for each statement that decides it,
+# and each is caught by a case every dialect runs.
+MUTATION_SPECS.extend(
+    (
+        (
+            "suspension-consumes-the-wake",
+            "packages/core/src/statements/suspend.ts",
+            "        ...CLEARED_WAKE_COLUMNS,\n",
+            "        // MUTATION: a suspension keeps the wake\n",
+            "a run that was woken and then sleeps keeps its wake columns, so the claim after the timer hands the worker the old wake again",
+        ),
+        (
+            "completion-consumes-the-wake",
+            "packages/core/src/statements/complete.ts",
+            "        ...CLEARED_WAKE_COLUMNS,\n",
+            "        // MUTATION: a completion keeps the wake\n",
+            "a completed run keeps the wake its worker was handed, so a run that ended still holds an event's payload",
+        ),
+        (
+            "launch-deferral-keeps-the-wake",
+            "packages/core/src/statements/claim-receipt.ts",
+            "      .set((eb) => parkAssignments(eb, binds.wakeAt))\n",
+            "      .set((eb) => ({ ...parkAssignments(eb, binds.wakeAt), wake_event: null, event_payload: null, wake_step: null }))\n",
+            "a build with no handler for the task defers the launch and clears the wake no worker was handed, so a timeout the run was woken by is forgotten and its await waits a whole timeout again",
+        ),
+        (
+            "lost-launch-reopen-keeps-the-wake",
+            "packages/core/src/statements/sweep.ts",
+            "        relaunch_count: eb('relaunch_count', '+', 1),\n",
+            "        relaunch_count: eb('relaunch_count', '+', 1),\n        wake_event: null,\n        event_payload: null,\n        wake_step: null,\n",
+            "the sweep reopens a run whose launch was lost and clears the wake no worker was handed, so a timeout the run was woken by is forgotten and its await waits a whole timeout again",
+        ),
+    )
+)
+VERDICTS["suspension-consumes-the-wake"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "scheduler conformance [libsql] events (the TLC-verified emit/await protocol) a wake is consumed by the transition that ends the pass it was handed to every suspension of the worker that was handed a wake clears it, and the next claim hands none",
+    "mutation-verdict:behavior:suspension-consumes-the-wake",
+    "packages/conformance/src/suite.ts",
+)
+VERDICTS["completion-consumes-the-wake"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "scheduler conformance [libsql] events (the TLC-verified emit/await protocol) a wake is consumed by the transition that ends the pass it was handed to completing clears the wake the worker was handed",
+    "mutation-verdict:behavior:completion-consumes-the-wake",
+    "packages/conformance/src/suite.ts",
+)
+VERDICTS["launch-deferral-keeps-the-wake"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "scheduler conformance [libsql] events (the TLC-verified emit/await protocol) a wake is consumed by the transition that ends the pass it was handed to a launch deferral ends no pass: it keeps the wake, and the next claim hands it again",
+    "mutation-verdict:behavior:launch-deferral-keeps-the-wake",
+    "packages/conformance/src/suite.ts",
+)
+VERDICTS["lost-launch-reopen-keeps-the-wake"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "scheduler conformance [libsql] events (the TLC-verified emit/await protocol) a wake is consumed by the transition that ends the pass it was handed to a lost launch ends no pass: the reopen keeps the wake, and the next claim hands it again",
+    "mutation-verdict:behavior:lost-launch-reopen-keeps-the-wake",
+    "packages/conformance/src/suite.ts",
+)
+
 MUTATIONS = [
     Mutation(
         *spec,
@@ -27701,7 +27767,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
             failures.append(
                 "the registry's MySQL access numbers differ from the executor's list"
             )
-        if len(MUTATIONS) != 1600:
+        if len(MUTATIONS) != 1604:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18

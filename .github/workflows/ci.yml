@@ -385,42 +385,18 @@ jobs:
                   for marker in markers
               )
               return repaired.replace(table, table + entries)
-          if digest == '43a9f93bdefc067cbca64b623f7964cc1ae4626efbaeae7cf389f0251d9cf7dc':
-              # The answer of a wake, stored before the task function runs, registers sixteen
-              # mutations: five of the loader that stores it, three of the context that takes only
-              # what the loader loaded, one of the number a sleep takes while a recorded result is
-              # unhanded, two of the turn every pass waits before its first numbered result, and
-              # five of the watch on the stores the SDK's tests build. Each has its own verdict
-              # marker, and each marker is newer than the base registry, so each is exempted there.
-              # Four base entries are re-aimed, because this tree rewrote the lines they find: the
-              # pass's read of its checkpoints, which is now the loader's, the line a rollback
-              # pass's await stops at, the number a sleep takes beside another call, and the line
-              # that says from where a beat judges a waiting call.
+          if digest == '091d940b104820e3fcb142f58955d70e9652c48ce15bb985ccf01e5b6bb9a6e9':
+              # Four mutations of what a transition leaves of the wake a run holds: a
+              # suspension that keeps it, a completion that keeps it, and a launch deferral
+              # and a reopen of a lost launch that clear it. Each is caught by a case of the
+              # conformance suite under its own verdict marker. Each marker is newer than
+              # the base registry, so each is exempted there. No base entry is re-aimed.
               repaired = exempt(previous, candidate, (
-                  "mutation-verdict:behavior:a-context-is-made-of-the-checkpoints-loaded-for-its-run",
-                  "mutation-verdict:behavior:a-context-is-made-only-of-loaded-checkpoints",
-                  "mutation-verdict:behavior:a-loaded-list-makes-one-context",
-                  "mutation-verdict:behavior:a-pass-hands-no-numbered-result-over-before-a-turn",
-                  "mutation-verdict:behavior:a-pass-that-is-handed-no-wake-owes-its-first-turn-too",
-                  "mutation-verdict:behavior:a-rollback-pass-stores-nothing-for-its-wake",
-                  "mutation-verdict:behavior:a-sleep-takes-a-number-while-a-recorded-result-is-unhanded",
-                  "mutation-verdict:behavior:a-wake-whose-answer-is-stored-is-left-alone",
-                  "mutation-verdict:behavior:the-answer-of-a-wake-is-stored-as-a-recorded-result",
-                  "mutation-verdict:behavior:the-answer-of-a-wake-is-stored-before-the-task-function-runs",
-                  "mutation-verdict:behavior:the-loader-adds-the-answer-of-a-wake-to-its-own-copy-of-the-list",
-                  "mutation-verdict:behavior:the-watch-fails-a-marker-under-another-number-than-the-next",
-                  "mutation-verdict:behavior:the-watch-fails-a-pass-that-ends-before-its-wake-is-answered",
-                  "mutation-verdict:behavior:the-watch-fails-a-pass-that-stores-another-answer-than-its-wake",
-                  "mutation-verdict:behavior:the-watch-fails-a-wait-registered-again-for-a-stored-answer",
-                  "mutation-verdict:behavior:the-watch-fails-an-answer-of-a-wake-stored-with-no-marker",
+                  "mutation-verdict:behavior:completion-consumes-the-wake",
+                  "mutation-verdict:behavior:launch-deferral-keeps-the-wake",
+                  "mutation-verdict:behavior:lost-launch-reopen-keeps-the-wake",
+                  "mutation-verdict:behavior:suspension-consumes-the-wake",
               ))
-              for name in (
-                  "a-wait-is-judged-by-the-results-handed-over-since-it-began",
-                  "order-marker-is-stored-for-a-sleep-pending-beside-a-call",
-                  "saga-sdk-await-is-frozen",
-                  "sdk-malformed-checkpoint-stops-pump",
-              ):
-                  repaired = reaim_entry(repaired, candidate, name)
           else:
               print('Base registry does not need the re-aim bridge.')
               raise SystemExit(0)
