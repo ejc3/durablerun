@@ -272,9 +272,9 @@ jobs:
               ),
               (
                   'scripts/published-surface-v0.1.0-alpha.1.json',
-                  'dad0f5ca4450cf395c5c161d9626c2a85d43afb577eee573b952beb3cdbfeb4f',
                   '224dd070b486711207ac36e8e7c5947c67f3681314985fab495b200756903825',
-                  'FENCE_RELATIONS is recorded with the two relations a purge follows, and FencedBatch with the generated statements that take no set',
+                  '8eeaf047d571033ed089220d599dcdba8c8fcda1f4a27312c89824bc09ee91ce',
+                  'ReplayContext is recorded with the checkpoints its constructor takes, which are the list replayCheckpoints loaded for its run, and without the wake it no longer reads',
               ),
           )
           def sha(data):
@@ -385,63 +385,42 @@ jobs:
                   for marker in markers
               )
               return repaired.replace(table, table + entries)
-          if digest == '3b33b17acde617303a2e5bdd881fcb821243d9ad3cbad8411f252fb8dbdc2c3f':
-              # A store's refusal of a credential became a type of its own, and core holds the one
-              # table of the kinds of store failure. The worker's control, the contest of the
-              # self-concurrency surface and the CLI each tested the store's failure types in a
-              # chain of their own, and each now reads that table, so seven base entries follow
-              # their lines: an outage and a permanent answer as controls of a pass, the type check
-              # captured at load, which core's one function now makes, how a contest books a
-              # permanent answer, the exit of an outage, and a read that follows an answered write.
-              # Each is the mutant it was. This tree also registers fifty-six mutations the base
-              # predates: fifteen for the type, its table and what each consumer does with it, ten
-              # for the answer the libSQL executor keeps a refused status under, one for each of
-              # the twenty-three MySQL error numbers typed an access refusal, two for the list
-              # those numbers are held to, and six for the commit the week's workflow runs. Their
-              # cases carry twenty-eight verdict markers, because the twenty-three numbers share
-              # one marker and six others are caught under the marker of another. Each marker is
-              # exempted there.
-              repaired = previous
+          if digest == '43a9f93bdefc067cbca64b623f7964cc1ae4626efbaeae7cf389f0251d9cf7dc':
+              # The answer of a wake, stored before the task function runs, registers sixteen
+              # mutations: five of the loader that stores it, three of the context that takes only
+              # what the loader loaded, one of the number a sleep takes while a recorded result is
+              # unhanded, two of the turn every pass waits before its first numbered result, and
+              # five of the watch on the stores the SDK's tests build. Each has its own verdict
+              # marker, and each marker is newer than the base registry, so each is exempted there.
+              # Four base entries are re-aimed, because this tree rewrote the lines they find: the
+              # pass's read of its checkpoints, which is now the loader's, the line a rollback
+              # pass's await stops at, the number a sleep takes beside another call, and the line
+              # that says from where a beat judges a waiting call.
+              repaired = exempt(previous, candidate, (
+                  "mutation-verdict:behavior:a-context-is-made-of-the-checkpoints-loaded-for-its-run",
+                  "mutation-verdict:behavior:a-context-is-made-only-of-loaded-checkpoints",
+                  "mutation-verdict:behavior:a-loaded-list-makes-one-context",
+                  "mutation-verdict:behavior:a-pass-hands-no-numbered-result-over-before-a-turn",
+                  "mutation-verdict:behavior:a-pass-that-is-handed-no-wake-owes-its-first-turn-too",
+                  "mutation-verdict:behavior:a-rollback-pass-stores-nothing-for-its-wake",
+                  "mutation-verdict:behavior:a-sleep-takes-a-number-while-a-recorded-result-is-unhanded",
+                  "mutation-verdict:behavior:a-wake-whose-answer-is-stored-is-left-alone",
+                  "mutation-verdict:behavior:the-answer-of-a-wake-is-stored-as-a-recorded-result",
+                  "mutation-verdict:behavior:the-answer-of-a-wake-is-stored-before-the-task-function-runs",
+                  "mutation-verdict:behavior:the-loader-adds-the-answer-of-a-wake-to-its-own-copy-of-the-list",
+                  "mutation-verdict:behavior:the-watch-fails-a-marker-under-another-number-than-the-next",
+                  "mutation-verdict:behavior:the-watch-fails-a-pass-that-ends-before-its-wake-is-answered",
+                  "mutation-verdict:behavior:the-watch-fails-a-pass-that-stores-another-answer-than-its-wake",
+                  "mutation-verdict:behavior:the-watch-fails-a-wait-registered-again-for-a-stored-answer",
+                  "mutation-verdict:behavior:the-watch-fails-an-answer-of-a-wake-stored-with-no-marker",
+              ))
               for name in (
-                  'task-control-store-outage-auth',
-                  'task-control-store-typed-only',
-                  'task-control-ordinary-store-has-instance',
-                  'sdk-permanent-store-error-aborts-the-pass',
-                  'contest-books-a-permanent-store-error-as-an-outage',
-                  'cli-unavailable-store-exits-6',
-                  'cli-enqueue-answers-a-repeat-it-cannot-read-back',
+                  "a-wait-is-judged-by-the-results-handed-over-since-it-began",
+                  "order-marker-is-stored-for-a-sleep-pending-beside-a-call",
+                  "saga-sdk-await-is-frozen",
+                  "sdk-malformed-checkpoint-stops-pump",
               ):
                   repaired = reaim_entry(repaired, candidate, name)
-              repaired = exempt(repaired, candidate, (
-                  "mutation-verdict:behavior:cli-refused-credential-exits-4",
-                  "mutation-verdict:behavior:contest-books-a-refused-credential-as-an-outage",
-                  "mutation-verdict:behavior:hosted-answers-503-for-a-refused-credential",
-                  "mutation-verdict:behavior:libsql-401-is-an-access-refusal",
-                  "mutation-verdict:behavior:libsql-executor-client-types-as-a-bare-client",
-                  "mutation-verdict:behavior:libsql-fetch-is-taken-when-the-module-loads",
-                  "mutation-verdict:behavior:libsql-other-status-is-handed-on-as-it-came",
-                  "mutation-verdict:behavior:libsql-refused-answer-copies-no-reason-phrase",
-                  "mutation-verdict:behavior:libsql-refused-answer-is-handed-on-and-not-thrown",
-                  "mutation-verdict:behavior:libsql-refused-answer-is-handed-on-for-the-client-to-drop",
-                  "mutation-verdict:behavior:libsql-refused-answer-is-handed-on-unread",
-                  "mutation-verdict:behavior:libsql-refused-status-is-kept-under-every-body",
-                  "mutation-verdict:behavior:libsql-refused-status-is-read-before-message-text",
-                  "mutation-verdict:behavior:mysql-error-1045-is-an-access-refusal",
-                  "mutation-verdict:behavior:mysql-error-list-holds-the-account-refusals",
-                  "mutation-verdict:behavior:operable-week-workflow-fetches-the-whole-of-main",
-                  "mutation-verdict:behavior:operable-week-workflow-holds-the-pinned-commit-to-main",
-                  "mutation-verdict:behavior:operable-week-workflow-reads-back-the-commit-it-checked-out",
-                  "mutation-verdict:behavior:operable-week-workflow-refuses-a-commit-that-tracks-a-report-name",
-                  "mutation-verdict:behavior:operable-week-workflow-requires-a-full-commit-id",
-                  "mutation-verdict:behavior:operable-week-workflow-runs-the-pinned-commit",
-                  "mutation-verdict:behavior:postgres-missing-privilege-is-an-access-refusal",
-                  "mutation-verdict:behavior:postgres-refused-credential-class-is-an-access-refusal",
-                  "mutation-verdict:behavior:sdk-store-access-refusal-aborts-the-pass",
-                  "mutation-verdict:behavior:sdk-store-access-refusal-ends-the-pass-for-every-flow",
-                  "mutation-verdict:behavior:store-failure-kind-reads-every-type-of-the-table",
-                  "mutation-verdict:behavior:store-failure-kind-total-fallback",
-                  "mutation-verdict:behavior:week-receipt-reads-a-purge-a-refused-credential-stopped",
-              ))
           else:
               print('Base registry does not need the re-aim bridge.')
               raise SystemExit(0)

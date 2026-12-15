@@ -868,6 +868,12 @@ describe('a replay that skips recorded calls is not slowed by more than one beat
     ).toBeLessThanOrEqual(1)
     expect(seen.value).toEqual(['"P0"/S0', '"P2"/S2'])
   })
+
+  it('skips a flow between two that run, the later of the two started first', async () => {
+    const seen = await skipping('order-skip-middle-later-first', 3, [2, 0])
+    expect(seen.elapsedBeats).toBeLessThanOrEqual(1)
+    expect(seen.value).toEqual(['"P2"/S2', '"P0"/S0'])
+  })
 })
 
 describe('a rollback pass whose replay is held', () => {
