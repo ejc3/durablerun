@@ -304,6 +304,28 @@ describe('the record of what a command sent', () => {
         withTheRecord: [0, true],
       })
     }))
+
+  it('is not asked of a step that threw before it sent anything: the run ends as that error does, with the words of the error, over a store that keeps its record', () =>
+    onDb('selftest-threw-before-sending', async (db) => {
+      const refusing: StoreOpener = async (url, token, ids, options) => {
+        const opened = await openStore(url, token, ids, options)
+        const spawn = () => Promise.reject(new StoreUnavailableError('nothing was sent'))
+        return { ...opened, scheduler: { ...opened.scheduler, spawn } }
+      }
+      const run = await runCli([...line(db), '--reveal'], db.env, refusing)
+      const answer = report(run.stdout)
+      expect({
+        exit: run.exit,
+        result: (answer.steps ?? []).find((step) => step.result !== 'ok')?.result,
+        kind: answer.error?.kind,
+        words: (answer.error?.message ?? run.stdout).includes('nothing was sent'),
+      }).toEqual({
+        exit: exitCode('unavailable'),
+        result: 'failed',
+        kind: 'store-unavailable',
+        words: true,
+      })
+    }))
 })
 
 describe('what selftest says of a store that refuses one batch', () => {
