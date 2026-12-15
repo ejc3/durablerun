@@ -409,6 +409,49 @@ describe('stuck on libSQL', () => {
       }).toEqual({ dueUnclaimed: 1, rows: STUCK_DEFAULT_LIMIT, atLeast: true, unexamined: true })
     }))
 
+  it('says nothing is unexamined when its window holds every due run the queue has, and says it once one run more is due', () =>
+    onDb('stuck-window-holds-every-row', async (db) => {
+      const refuse = (but: string | null) =>
+        db.raw.batch('fixture:retry-strategy', [
+          {
+            sql: "UPDATE tasks SET retry_strategy = 'not json' WHERE task_id IS NOT ?",
+            args: [but],
+          },
+        ])
+      const window = async () => {
+        const found = await stuck(db, ['--grace', '0s'])
+        const leg = found.answer.dueNotAdmitted as unknown as {
+          rows: unknown[]
+          atLeast: boolean
+          unexamined: boolean
+        }
+        return {
+          dueUnclaimed: found.answer.dueUnclaimed.rows.length,
+          rows: leg.rows.length,
+          atLeast: leg.atLeast,
+          unexamined: leg.unexamined,
+        }
+      }
+      // One run a claim takes, and 21 it refuses: 22 due runs, which is as deep as a window
+      // under the default limit. Fixture-built: no engine path writes a retry strategy
+      // that is not JSON.
+      const admitted = await db.store.spawn(QUEUE, 'healthy', '{}')
+      for (let n = 0; n < STUCK_DEFAULT_LIMIT + 1; n++)
+        await db.store.spawn(QUEUE, 'poisoned', '{}')
+      await refuse(admitted.taskId)
+      await db.admin.setFakeNowEpochMs(NOW_MS + 3_600_000)
+      const whole = { rows: STUCK_DEFAULT_LIMIT, atLeast: true, unexamined: false }
+      // The window read every due run and settled each, and no run lies past it.
+      expect(await window()).toEqual({ ...whole, dueUnclaimed: 1 })
+      // The same 22, with every one of them a run a claim refuses.
+      await refuse(null)
+      expect(await window()).toEqual({ ...whole, dueUnclaimed: 0 })
+      // A twenty-third lies past the window, and the window says so.
+      await db.store.spawn(QUEUE, 'poisoned', '{}')
+      await refuse(null)
+      expect(await window()).toEqual({ ...whole, dueUnclaimed: 0, unexamined: true })
+    }))
+
   it('leaves nothing unexamined for a backlog too young for the grace', () =>
     onDb('stuck-window-young-backlog', async (db) => {
       for (let n = 0; n < STUCK_DEFAULT_LIMIT + 2; n++) await db.store.spawn(QUEUE, 'healthy', '{}')

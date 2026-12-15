@@ -432,7 +432,9 @@ describe('the CLI on every selected dialect', () => {
               verb: spec.verb,
               exit: text.exit,
               stdout: text.stdout,
-              namesTheVersion: text.stderr.includes('recordedSchemaVersion: '),
+              namesTheVersion: text.stderr.includes(
+                `recordedSchemaVersion: ${String(CURRENT_SCHEMA_VERSION + 1)}\n`,
+              ),
             }).toEqual({ verb: spec.verb, exit: 5, stdout: '', namesTheVersion: true })
           }
           expect(await db.dump()).toBe(before)

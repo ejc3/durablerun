@@ -84,6 +84,7 @@ describe('the stamp case of each path through a terminal batch can fail', () => 
     const { label, variant, ending } = stampCase
     it(`${label}/${variant}, ${ending.path}: a batch that leaves the stamp NULL, or where it was, is not what the case expects`, async () => {
       const unstamped = await endingStampCase(
+        'libsql',
         bent(label, { sql: `UPDATE tasks SET fence_at_ms = NULL WHERE ${ENDED}`, args: [] }),
         stampCase,
       )
@@ -91,6 +92,7 @@ describe('the stamp case of each path through a terminal batch can fail', () => 
       expect(unstamped.observed).not.toEqual(unstamped.expected)
 
       const stale = await endingStampCase(
+        'libsql',
         bent(label, {
           sql: `UPDATE tasks SET fence_at_ms = ? WHERE ${ENDED}`,
           args: [unstamped.expected.stampedBeforeAtMs],
@@ -102,6 +104,48 @@ describe('the stamp case of each path through a terminal batch can fail', () => 
         stampedAtMs: stale.expected.stampedBeforeAtMs,
       })
       expect(stale.observed).not.toEqual(stale.expected)
+    })
+  }
+})
+
+/**
+ * A fixture whose store sends, under one label, the batch it built with one more statement
+ * at its end, as a store would whose path compiled a statement list the corpus does not
+ * hold. The store is handed the answers of its own statements.
+ */
+const sendingOneStatementMore =
+  (label: string): StoreFixtureFactory =>
+  async (seed, options) => {
+    const f = await makeLibsqlFixture(seed, options)
+    const withOneMore = (db: SqlExecutor): SqlExecutor => ({
+      batch: async (name, statements, control) => {
+        if (name !== label) return db.batch(name, statements, control)
+        const answers = await db.batch(
+          name,
+          [...statements, { sql: 'SELECT 1', args: [] }],
+          control,
+        )
+        return answers.slice(0, statements.length)
+      },
+    })
+    return { ...f, storeOver: (db, buggify) => f.storeOver(withOneMore(db), buggify) }
+  }
+
+describe('the stamp case of each path holds the batch that was sent to the corpus', () => {
+  for (const stampCase of endingStampCases()) {
+    const { label, variant, ending } = stampCase
+    it(`${label}/${variant}, ${ending.path}: a batch that holds a statement the corpus does not is not what the case expects`, async () => {
+      const { observed, expected } = await endingStampCase(
+        'libsql',
+        sendingOneStatementMore(label),
+        stampCase,
+      )
+      // The task is ended and stamped as the case expects, so the batch is all that differs.
+      expect({ ...observed, sent: expected.sent }).toEqual(expected)
+      expect(
+        observed.sent,
+        'mutation-verdict:behavior:stamp-case-compares-the-batch-with-the-corpus',
+      ).toBe(`a batch under ${label} that is 0 of the shapes the corpus of libsql holds`)
     })
   }
 })
@@ -130,8 +174,8 @@ describe('the cell of each write label over an ended task can fail', () => {
           label,
           state,
         )
-        expect(observed.reachedTheEndedTask).toBe(false)
-        expect(expected.reachedTheEndedTask).toBe(true)
+        expect(observed.sentAfterTheTaskEnded).toBe(false)
+        expect(expected.sentAfterTheTaskEnded).toBe(true)
         expect(observed).not.toEqual(expected)
       })
     }

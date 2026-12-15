@@ -59,7 +59,7 @@ export const A_DUE_RANGE_ALONE: Readonly<
     boundedBy: 'its first row',
   },
   // The windows of an operator's read of what a move is owed to: the oldest rows by their
-  // instant alone, from the row's own table with nothing joined, up to two rows past the
+  // instant alone, from the row's own table with nothing joined, up to three rows past the
   // limit it was asked for. Each grows with what is owed by design, up to that limit.
   'stuck-runs/read#0': { ranges: [RUNS_DUE], boundedBy: 'LIMIT' },
   'stuck-runs/read#1': { ranges: [RUNS_DUE], boundedBy: 'LIMIT' },

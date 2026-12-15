@@ -1,12 +1,14 @@
 export {
   type ChildSpawnOptions,
   type ChildTask,
+  type ReplayCheckpoints,
   ReplayContext,
   type RollbackConfig,
   type RollbackHandler,
   type RollbackInput,
   type StepOptions,
   type TaskContext,
+  replayCheckpoints,
 } from './context.js'
 export {
   runClaimedRun,

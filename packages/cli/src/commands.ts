@@ -109,8 +109,16 @@ export interface CommandSpec {
   /** The exit a fault at a batch the command sends ends in, or null for no store. */
   readonly faults: Readonly<Record<CliFault, ExitName>> | null
   /** Batches whose faults end differently, by label, written as in `ports`. */
-  readonly faultsAt?: Readonly<Record<string, Readonly<Partial<Record<CliFault, ExitName>>>>>
+  readonly faultsAt?: FaultsByLabel
+  /**
+   * Batches whose faults end differently once the command has sent a batch of another
+   * label, by that label and then as `faultsAt`. It is for a label the command sends on
+   * both sides of its write, where only a fault after the write ends differently.
+   */
+  readonly faultsAfter?: Readonly<Record<string, FaultsByLabel>>
 }
+
+type FaultsByLabel = Readonly<Record<string, Readonly<Partial<Record<CliFault, ExitName>>>>>
 
 const OUTPUT_FLAGS = {
   json: { type: 'boolean', description: 'print one JSON document' },
@@ -237,6 +245,16 @@ const READ_FAULTS = {
  * fenced batch writes nothing, and the command reads what it finds.
  */
 const DRIVE_FAULTS = READ_FAULTS
+
+/**
+ * The faults at the read of a task that follows a write the store has answered. An outage
+ * at that read fails nothing: the command answers what the write did, and says the task
+ * was not read.
+ */
+const READ_BACK_FAULTS: FaultsByLabel = {
+  'task-facts': { 'crash-before': 'done', 'crash-after': 'done' },
+  'fake-clock': { 'crash-before': 'done', 'crash-after': 'done' },
+}
 
 /**
  * The exits of every command that opens a store. A store can refuse the credential it is
@@ -509,12 +527,9 @@ export const COMMANDS: Readonly<Record<Verb, CommandSpec>> = Object.freeze({
     ports: [SCHEMA_VERSION, SPAWN, TASK_FACTS],
     exits: DRIVE_EXITS,
     faults: DRIVE_FAULTS,
-    // That read follows a spawn the store has answered, so a fault at it fails nothing: the
-    // command answers the task the key found, and says its stored name was not read.
-    faultsAt: {
-      'task-facts': { 'crash-before': 'done', 'crash-after': 'done' },
-      'fake-clock': { 'crash-before': 'done', 'crash-after': 'done' },
-    },
+    // That read follows a spawn the store has answered, so an outage at it fails nothing:
+    // the command answers the task the key found, and says its stored name was not read.
+    faultsAt: READ_BACK_FAULTS,
   },
   emit: {
     verb: 'emit',
@@ -558,6 +573,10 @@ export const COMMANDS: Readonly<Record<Verb, CommandSpec>> = Object.freeze({
     ports: [SCHEMA_VERSION, TASK_FACTS, CANCEL_TASK],
     exits: [...DRIVE_EXITS, 'not-found'],
     faults: DRIVE_FAULTS,
+    // An outage at the read after a cancellation the store has answered fails nothing: the
+    // command answers `cancelled`, and says the task was not read. The read before it is a
+    // read.
+    faultsAfter: { 'cancel-task': READ_BACK_FAULTS },
   },
   retry: {
     verb: 'retry',
@@ -722,12 +741,25 @@ export function declaresLabel(spec: CommandSpec, label: string): boolean {
   return spec.ports.some((port) => port.labels.some((declared) => labelMatches(declared, label)))
 }
 
-/** The exit the command table declares for a fault at a batch with this label. */
-export function faultExit(spec: CommandSpec, label: string, fault: CliFault): ExitName {
+/**
+ * The exit the command table declares for a fault at a batch with this label, which the
+ * command sends after the batches with the labels of `sentBefore`.
+ */
+export function faultExit(
+  spec: CommandSpec,
+  label: string,
+  fault: CliFault,
+  sentBefore: readonly string[],
+): ExitName {
   if (spec.faults === null) throw new Error(`${spec.verb} opens no store, so no fault meets it`)
-  for (const [declared, exits] of Object.entries(spec.faultsAt ?? {})) {
-    const exit = labelMatches(declared, label) ? exits[fault] : undefined
-    if (exit !== undefined) return exit
+  const after = Object.entries(spec.faultsAfter ?? {})
+    .filter(([first]) => sentBefore.some((sent) => labelMatches(first, sent)))
+    .map(([, exits]) => exits)
+  for (const byLabel of [...after, spec.faultsAt ?? {}]) {
+    for (const [declared, exits] of Object.entries(byLabel)) {
+      const exit = labelMatches(declared, label) ? exits[fault] : undefined
+      if (exit !== undefined) return exit
+    }
   }
   return spec.faults[fault]
 }
@@ -768,9 +800,19 @@ export function usage(spec: CommandSpec): string {
   return parts.join(' ')
 }
 
-/** A command line the table does not accept. Nothing was opened. */
+/**
+ * A command line the table does not accept. Nothing was opened. `usage` is the usage line
+ * of the command that was named, and it is a field of its own: no message carries a line
+ * break, so the text printer can escape every one a value holds.
+ */
 export class UsageError extends Error {
   override readonly name = 'UsageError'
+  constructor(
+    message: string,
+    readonly usage?: string,
+  ) {
+    super(message)
+  }
 }
 
 export interface Invocation {
@@ -806,9 +848,7 @@ export function parseInvocation(argv: readonly string[]): Invocation {
       tokens: true,
     })
   } catch (error) {
-    throw new UsageError(
-      `${error instanceof Error ? error.message : String(error)}\nusage: ${usage(spec)}`,
-    )
+    throw new UsageError(error instanceof Error ? error.message : String(error), usage(spec))
   }
   // A flag given twice is refused, whatever its values: the parser would keep the last, and
   // a command line that names a window as a hundred years and then as an hour is not one
@@ -818,7 +858,8 @@ export function parseInvocation(argv: readonly string[]): Invocation {
     if (token.kind !== 'option') continue
     if (given.has(token.name)) {
       throw new UsageError(
-        `--${token.name} is given twice: a command line names each flag once\nusage: ${usage(spec)}`,
+        `--${token.name} is given twice: a command line names each flag once`,
+        usage(spec),
       )
     }
     given.add(token.name)
@@ -830,8 +871,9 @@ export function parseInvocation(argv: readonly string[]): Invocation {
   if (parsed.positionals.length !== taken.length) {
     throw new UsageError(
       instead === undefined
-        ? `${word} takes ${spec.positionals.length} argument(s), got ${parsed.positionals.length}\nusage: ${usage(spec)}`
-        : `${word} takes <${instead.positional}> or --${instead.flag}, one of them and not both\nusage: ${usage(spec)}`,
+        ? `${word} takes ${spec.positionals.length} argument(s), got ${parsed.positionals.length}`
+        : `${word} takes <${instead.positional}> or --${instead.flag}, one of them and not both`,
+      usage(spec),
     )
   }
   const args = Object.fromEntries(
@@ -845,7 +887,7 @@ export function parseInvocation(argv: readonly string[]): Invocation {
       if (typeof value === 'string') strings[name] = value
       else if (flag.required === true) {
         const hint = flag.missing === undefined ? '' : `. ${flag.missing}`
-        throw new UsageError(`${word} requires --${name}${hint}\nusage: ${usage(spec)}`)
+        throw new UsageError(`${word} requires --${name}${hint}`, usage(spec))
       }
     } else {
       booleans[name] = value === true

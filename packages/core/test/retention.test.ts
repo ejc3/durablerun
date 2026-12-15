@@ -285,7 +285,7 @@ describe('the builder of a purge', () => {
     for (const idempotencyKey of ['$spawn:', '$spawn:nonsense', '$spawn:9:short:site']) {
       expect(
         () => addUnitPurge(batch('purge-unit'), { ...UNIT, idempotencyKey }),
-        idempotencyKey,
+        'mutation-verdict:behavior:purge-builder-builds-nothing-for-a-key-that-names-no-parent',
       ).toThrow(/names no parent, so no purge is built/)
     }
     // A key of a caller's, a child's key and no key each name a parent or nobody.
@@ -306,8 +306,18 @@ describe("what core's entry exports of retention", () => {
       ...(await import('../src/retention-walk.js')),
       ...(await import('../src/unit-purge.js')),
     }
-    const exported = Object.keys(inside)
-      .filter((name) => name in entry)
+    // A function or an object is asked by identity, so one the entry exports under another
+    // name is found. A number or a string has no identity and is asked by its name.
+    const exported = Object.entries(inside)
+      .flatMap(([name, value]) =>
+        Object.entries(entry)
+          .filter(([as, held]) =>
+            typeof value === 'function' || (typeof value === 'object' && value !== null)
+              ? held === value
+              : as === name,
+          )
+          .map(([as]) => (as === name ? name : `${as} (is ${name})`)),
+      )
       .sort()
     // The walk and the size of its page are exported: the walk calls only the port.
     expect(exported, 'mutation-verdict:behavior:entry-exports-no-builder-of-a-purge').toEqual([

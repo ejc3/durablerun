@@ -111,6 +111,23 @@
 \*    in time, and no property here tells a delay from a correct purge.  The
 \*    barrier grid's completed and cancelled parent cells hold it.
 \*
+\* TWO CLAUSES OF THE ENGINE'S COPY THAT NO PROPERTY CAN HOLD: what
+\* HolderAttemptFails and HolderCancelled do to carry.  carry is this model's
+\* only record of what a run row holds.  An edit to either clause therefore
+\* changes what the model says the engine does, and not a guard of the purge:
+\* TLC passes with either clause changed, and no mutant names either clause.
+\* Each is held by its executable twin in the engine:
+\*  - HolderCancelled, by the barrier grid's cells past their window whose
+\*    holder is a run that holds the outcome.  The grid cancels that holder,
+\*    and each such cell expects the carried outcome to keep the unit.
+\*  - HolderAttemptFails, by the purge conformance case of a holder that is
+\*    woken with a child's outcome and fails an attempt.  Its successor
+\*    completes, and the child's purge is refused for the carried outcome
+\*    until the holder's own unit is purged.
+\* The same clause of HolderFails and of EnterRollback reaches no state that
+\* those two do not: with it changed in either, TLC finds the same number of
+\* states on all four pass configurations.
+\*
 \* NOT MODELED, and why that is sound or what bounds it:
 \*  - Units that await each other.  Only C is awaited here, and C is never a
 \*    holder.  Runs of two units that carry each other's outcomes need a
@@ -178,6 +195,11 @@
 \*   'claim' of a run whose timed wait came due -> Timeout  [receipt]
 \*   'suspend' of the woken run -> MoveOn  [cas-fenced]  (a later suspend
 \*     clears the wake columns, as complete does)
+\*   'reschedule' of the woken run -> MoveOn  [cas-fenced]  (it shares
+\*     suspend's statement, and clears the wake columns as suspend does)
+\*   'await-event' of the woken run that parks -> MoveOn  [cas-fenced]  (the
+\*     park of a later await writes that wait's name over the wake columns,
+\*     with no payload)
 \*   'fail' with a retry -> HolderAttemptFails  [cas-fenced]  (the failed run
 \*     keeps the wake columns, and the successor carries them)
 \*   'purge-unit' -> PurgeChild / PurgeHolder  [cas-fenced]  (the barrier is the
@@ -235,7 +257,11 @@ VARIABLES
   legacy,       \* ghost: C's latest ending was an older build's, which recorded nothing
   second,       \* ghost: a replay of P's spawn found C's key free and created a second child
   redelivered,  \* ghost: a producer redelivered C's key after C's unit went, and got a fresh task
-  purging       \* probe only: a purge deleted C's rows and not yet its task row
+  purging       \* probe only: a purge deleted C's rows and not yet its task row.
+                \* It is FALSE in every pass configuration, so the ~purging of
+                \* PurgeChild's guard is the whole-unit probe's own switch and
+                \* states no part of B1 to B5: it is the one conjunct of that
+                \* guard with no mutant.
 
 vars == <<st, saga, age, retries, cRuns, cCkpts, cEvent, spawned, memo, aw, carry,
           legacy, second, redelivered, purging>>
@@ -297,7 +323,10 @@ PMemo ==
 
 \* C's completion event and the waiters' wake, as follow-ons of its terminal
 \* batch.  First write wins: an event that exists is left alone.  A woken run
-\* carries C's outcome until complete or suspend clears it.
+\* carries C's outcome until a batch of its own clears the wake columns:
+\* complete, suspend, reschedule (which shares suspend's statement), or the
+\* park of a later await, which writes the later wait's name over them with
+\* no payload.
 Emit ==
   IF cEvent
   THEN UNCHANGED <<cEvent, aw, carry>>
@@ -407,7 +436,8 @@ Timeout(x) ==
   /\ aw' = [aw EXCEPT ![x] = "timedout"]
   /\ UNCHANGED <<st, saga, age, retries, cRuns, cCkpts, cEvent, spawned, memo, carry, legacy, second, redelivered, purging>>
 
-\* The run that carries C's outcome suspends again, which clears the columns.
+\* The run that carries C's outcome parks again, which clears the columns: by
+\* suspend or reschedule, or by a later await that finds no event.
 MoveOn(x) ==
   /\ Running(x) /\ carry[x] = "live"
   /\ carry' = [carry EXCEPT ![x] = "none"]

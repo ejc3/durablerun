@@ -17,6 +17,7 @@ import { LibsqlExecutor, LibsqlSchedulerStore, LibsqlStoreAdmin } from '@durable
 import { describe, expect, it } from 'vitest'
 import { type ChildTask, type TaskContext, type TaskRegistry, runClaimedRun } from '../src/index.js'
 import { LONGEST_NAME_BUILT, roomOf } from './name-rooms.js'
+import { watchingWakes } from './worker-harness.js'
 
 const Q = 'q'
 
@@ -136,6 +137,8 @@ interface ProgramOp {
   namedAfterAttempt?: boolean
   /** A group's calls, in the order the task writes them. */
   members?: ProgramOp[]
+  /** How the task awaits a group's calls. Left out, it joins them with `Promise.all`. */
+  joined?: Joining
   /** Flows: each is ops run one after the other, and all of them are started together. */
   flows?: ProgramOp[][]
   /** A call whose refusal the task catches, and answers 'caught' for. */
@@ -200,6 +203,38 @@ const group = <Op>(...members: Op[]) => ({
   nameIndex: 0,
   members,
 })
+
+/**
+ * The ways a task awaits calls it started together, other than `Promise.all`: one at a time
+ * in the order it started them, or the last one first. Which call the task awaits first is
+ * which rejection it sees first, and so which call's suspension ends a pass.
+ */
+type Joining = 'awaited in the order started' | 'awaited last first'
+
+/** A group's answers by position, awaited as the group says. */
+async function joined<T>(how: Joining | undefined, started: Promise<T>[]): Promise<T[]> {
+  if (how === undefined) return Promise.all(started)
+  // A call can reject before the task awaits it, so each rejection is taken up at once, and
+  // the task still meets it where it awaits the call.
+  for (const call of started) call.catch(() => {})
+  const order = [...started.keys()]
+  if (how === 'awaited last first') order.reverse()
+  const answers: T[] = []
+  for (const at of order) answers[at] = await (started[at] as Promise<T>)
+  return answers
+}
+
+/** A sleep and an await that times out, started in either order and joined as `how` says. */
+const sleepAndTimeout = (d: Drawing, sleepFirst: boolean, how?: Joining): ProgramOp[] => {
+  const sleep = drawn(d, { kind: 'sleep', sleepSeconds: sleepSeconds(d.rng) })
+  const timeout = drawn(d, {
+    kind: 'await-timeout',
+    eventName: `never${d.at}`,
+    timeoutSeconds: 20,
+  })
+  const members = sleepFirst ? [sleep, timeout] : [timeout, sleep]
+  return [how === undefined ? group(...members) : { ...group(...members), joined: how }]
+}
 
 /** The grammar's recipes, which a shape draws as the random ops do. */
 const sleepSeconds = (rng: Rng): number => 5 + rng.int(20)
@@ -307,6 +342,29 @@ const PROGRAM_SHAPES = {
     group(
       drawn(d, { kind: 'await-external', eventName: externalEvent(d.at) }),
       drawn(d, { kind: 'step' }),
+    ),
+  ],
+  // The pass that is handed a timeout is ended by another flow of the task: by the sleep's
+  // suspension, in both orders the two calls can be written in, and by an await that parks
+  // the run. The store takes the wake off the run there, so the timeout is stored before the
+  // task function runs, and every store of this file is watched for that (`watchingWakes`).
+  'a sleep and then an await that times out': (d) => sleepAndTimeout(d, true),
+  'an await that times out and then a sleep': (d) => sleepAndTimeout(d, false),
+  'a sleep and then an await that times out, the sleep awaited first': (d) =>
+    sleepAndTimeout(d, true, 'awaited in the order started'),
+  'a sleep and then an await that times out, the await awaited first': (d) =>
+    sleepAndTimeout(d, true, 'awaited last first'),
+  'an await that times out and then a sleep, the await awaited first': (d) =>
+    sleepAndTimeout(d, false, 'awaited in the order started'),
+  'an await that times out and then a sleep, the sleep awaited first': (d) =>
+    sleepAndTimeout(d, false, 'awaited last first'),
+  'an await that times out beside a flow that parks the run on another event': (d) => [
+    flowsOf(
+      [
+        drawn(d, { kind: 'await-external', eventName: externalEvent(d.at) }),
+        drawn(d, { kind: 'await-timeout', eventName: `never${d.at}b`, timeoutSeconds: 20 }),
+      ],
+      [drawn(d, { kind: 'await-timeout', eventName: `never${d.at}`, timeoutSeconds: 20 })],
     ),
   ],
   'a step named after the attempt, on an attempt that fails and on the one after it': (d) => [
@@ -574,7 +632,8 @@ function programHandler(ops: ProgramOp[], watch?: Watch) {
       // are observed by position too, each flow's answers in the order it got them.
       const answers =
         op.kind === 'group'
-          ? await Promise.all(
+          ? await joined(
+              op.joined,
               (op.members ?? []).map((member, position) => call(member, index, position)),
             )
           : op.kind === 'flows'
@@ -820,7 +879,8 @@ async function runProgram(
         return length === undefined ? id : id.padEnd(length, 'x')
       },
     }
-    const real = new LibsqlSchedulerStore(raw, ids)
+    const watched = watchingWakes(new LibsqlSchedulerStore(raw, ids))
+    const real = watched.store
     let calls = 0
     const store = new Proxy(tamper(real), {
       get(target, prop, receiver) {
@@ -915,6 +975,7 @@ async function runProgram(
       'read',
     )
     expect(await engineHistoryViolations(raw)).toEqual([])
+    expect(watched.violations, 'what a pass owed the wake it was handed').toEqual([])
     const [counted, measured, named] = await raw.batch(
       't',
       [
@@ -1015,7 +1076,7 @@ function inventoryOf(ops: readonly ProgramOp[]): string[] {
 
 const NAMED_AFTER_THE_ATTEMPT = 'a step named after the attempt'
 /** What a program can hold beside a kind of call and a shape. */
-const OTHER_HOLDINGS = ['group', 'fail-once', NAMED_AFTER_THE_ATTEMPT]
+const OTHER_HOLDINGS = ['group', 'flows', 'fail-once', NAMED_AFTER_THE_ATTEMPT]
 
 const flowsOf = (...flows: ProgramOp[][]): ProgramOp => ({
   kind: 'flows',
@@ -1095,6 +1156,19 @@ const FLOW_PROGRAMS: Record<string, { ops: ProgramOp[]; gap: KnownGap }> = {
     ],
   },
 }
+
+/**
+ * Promise turns that two flows take between a wait and a step, the awaiting flow's and then
+ * the sleeping flow's: none, the same, and more on either side.
+ */
+const TURNS_BEFORE_A_STEP: (readonly [number, number])[] = [
+  [0, 0],
+  [0, 2],
+  [1, 3],
+  [3, 6],
+  [2, 0],
+  [6, 1],
+]
 
 /**
  * Flows that make calls under a name they share. A repeated name is numbered in the order
@@ -1350,6 +1424,66 @@ const ORDERED_FLOW_PROGRAMS: Record<string, { ops: ProgramOp[]; answers: string[
       ),
     ],
   },
+  // The pass that is handed the timeout hands it to the awaiting flow while the sleeping flow
+  // suspends the run, so the awaiting flow records first, on that pass and on every later one.
+  'a flow that sleeps and a flow that awaits an event that times out, each then recording in a step under one name':
+    {
+      answers: ['number:42', 'timeout:never', 'string:plain'],
+      ops: [
+        flowsOf(
+          [inAFlow({ kind: 'sleep', sleepSeconds: 5 }), inAFlow({ kind: 'step', name: 'record' })],
+          [
+            inAFlow({ kind: 'await-timeout', eventName: 'never', timeoutSeconds: 20 }),
+            inAFlow({ kind: 'step', name: 'record' }, 1),
+          ],
+        ),
+      ],
+    },
+  'the same two flows, the awaiting one written first': {
+    answers: ['timeout:never', 'string:plain', 'number:42'],
+    ops: [
+      flowsOf(
+        [
+          inAFlow({ kind: 'await-timeout', eventName: 'never', timeoutSeconds: 20 }),
+          inAFlow({ kind: 'step', name: 'record' }, 1),
+        ],
+        [inAFlow({ kind: 'sleep', sleepSeconds: 5 }), inAFlow({ kind: 'step', name: 'record' })],
+      ),
+    ],
+  },
+  ...Object.fromEntries(
+    TURNS_BEFORE_A_STEP.flatMap(([awaiter, sleeper]) => {
+      const sleeping = [
+        inAFlow({ kind: 'sleep', sleepSeconds: 5 }),
+        inAFlow({ kind: 'wait', hops: sleeper }),
+        inAFlow({ kind: 'step', name: 'record' }),
+      ]
+      const awaiting = [
+        inAFlow({ kind: 'await-timeout', eventName: 'never', timeoutSeconds: 20 }),
+        inAFlow({ kind: 'wait', hops: awaiter }),
+        inAFlow({ kind: 'step', name: 'record' }, 1),
+      ]
+      // The sleep after the flows makes one more pass replay both from what they stored.
+      const andThenASleep = inAFlow({ kind: 'sleep', sleepSeconds: 5 })
+      const turns = `the awaiting flow ${awaiter} turns and the sleeping flow ${sleeper} turns before its step, and then a sleep`
+      return [
+        [
+          `a flow that sleeps and a flow that awaits an event that times out, ${turns}`,
+          {
+            answers: ['number:42', 'timeout:never', 'string:plain'],
+            ops: [flowsOf(sleeping, awaiting), andThenASleep],
+          },
+        ],
+        [
+          `a flow that awaits an event that times out and a flow that sleeps, ${turns}`,
+          {
+            answers: ['timeout:never', 'string:plain', 'number:42'],
+            ops: [flowsOf(awaiting, sleeping), andThenASleep],
+          },
+        ],
+      ]
+    }),
+  ),
 }
 
 /**
@@ -1421,18 +1555,26 @@ async function everyFaultPointKeepsEachFlowsResult(
   ops: ProgramOp[],
   answers: string[],
   tamper: (store: SchedulerStore) => SchedulerStore = (store) => store,
+  /** What a fault point that ends otherwise says first, for a case a registered mutation names. */
+  marker?: string,
 ): Promise<number> {
   const reference = await runProgram(ops, `flows-${label}`, 0, { tamper })
   expect(JSON.parse(reference.result ?? 'null'), `${label}: the run with no fault`).toEqual(answers)
   let runs = 1
   for (const call of everyCall(reference.calls)) {
     for (const fault of ['outage'] as const) {
+      // A task that failed has no result, so the comparison below says so, with the call.
       const run = await landing(fault, () =>
-        runProgram(ops, faultSeed(`flows-${label}-${call}`, fault), call, { fault, tamper }),
+        runProgram(ops, faultSeed(`flows-${label}-${call}`, fault), call, {
+          fault,
+          tamper,
+          ends: 'either',
+        }),
       )
-      expect(JSON.parse(run.result ?? 'null'), `${label}: ${fault} at call ${call}`).toEqual(
-        answers,
-      )
+      expect(
+        [run.state, JSON.parse(run.result ?? 'null')],
+        `${marker === undefined ? '' : `${marker}: `}${label}: ${fault} at call ${call}`,
+      ).toEqual(['completed', answers])
       runs++
     }
   }
@@ -1646,6 +1788,13 @@ describe('context-method enrollment (the inventory gate)', () => {
         'two sleeps, which run one after the other',
         'a sleep beside a step',
         'an await beside a step',
+        'a sleep and then an await that times out',
+        'an await that times out and then a sleep',
+        'a sleep and then an await that times out, the sleep awaited first',
+        'a sleep and then an await that times out, the await awaited first',
+        'an await that times out and then a sleep, the await awaited first',
+        'an await that times out and then a sleep, the sleep awaited first',
+        'an await that times out beside a flow that parks the run on another event',
         'a step named after the attempt, on an attempt that fails and on the one after it',
         'a step and then a step, which the engine refuses',
         'a step and then a sleep, which the engine refuses',
@@ -1673,6 +1822,20 @@ describe('context-method enrollment (the inventory gate)', () => {
         'flows that each await a child, spawn another under one task name and await it, in a loop of two rounds',
         'flows that each await an event and then run steps under names of their own',
         'flows whose work between a result and the next call takes a different number of promise turns',
+        'a flow that sleeps and a flow that awaits an event that times out, each then recording in a step under one name',
+        'the same two flows, the awaiting one written first',
+        'a flow that sleeps and a flow that awaits an event that times out, the awaiting flow 0 turns and the sleeping flow 0 turns before its step, and then a sleep',
+        'a flow that awaits an event that times out and a flow that sleeps, the awaiting flow 0 turns and the sleeping flow 0 turns before its step, and then a sleep',
+        'a flow that sleeps and a flow that awaits an event that times out, the awaiting flow 0 turns and the sleeping flow 2 turns before its step, and then a sleep',
+        'a flow that awaits an event that times out and a flow that sleeps, the awaiting flow 0 turns and the sleeping flow 2 turns before its step, and then a sleep',
+        'a flow that sleeps and a flow that awaits an event that times out, the awaiting flow 1 turns and the sleeping flow 3 turns before its step, and then a sleep',
+        'a flow that awaits an event that times out and a flow that sleeps, the awaiting flow 1 turns and the sleeping flow 3 turns before its step, and then a sleep',
+        'a flow that sleeps and a flow that awaits an event that times out, the awaiting flow 3 turns and the sleeping flow 6 turns before its step, and then a sleep',
+        'a flow that awaits an event that times out and a flow that sleeps, the awaiting flow 3 turns and the sleeping flow 6 turns before its step, and then a sleep',
+        'a flow that sleeps and a flow that awaits an event that times out, the awaiting flow 2 turns and the sleeping flow 0 turns before its step, and then a sleep',
+        'a flow that awaits an event that times out and a flow that sleeps, the awaiting flow 2 turns and the sleeping flow 0 turns before its step, and then a sleep',
+        'a flow that sleeps and a flow that awaits an event that times out, the awaiting flow 6 turns and the sleeping flow 1 turns before its step, and then a sleep',
+        'a flow that awaits an event that times out and a flow that sleeps, the awaiting flow 6 turns and the sleeping flow 1 turns before its step, and then a sleep',
       ],
     })
   })
@@ -1843,6 +2006,7 @@ describe('replay equivalence (generated programs x fault points x adversarial va
           program.ops,
           program.answers,
           network ? overANetwork : undefined,
+          'mutation-verdict:behavior:a-pass-hands-no-numbered-result-over-before-a-turn',
         )
       }, 300_000)
     }
@@ -2451,7 +2615,8 @@ async function runSagaProgram(
   try {
     const admin = new LibsqlStoreAdmin(raw)
     await admin.migrate()
-    const real = new LibsqlSchedulerStore(raw, seededIdSource(new Rng(seed)))
+    const watched = watchingWakes(new LibsqlSchedulerStore(raw, seededIdSource(new Rng(seed))))
+    const real = watched.store
     let calls = 0
     const methods: string[] = []
     const store = new Proxy(tamper(real), {
@@ -2513,6 +2678,7 @@ async function runSagaProgram(
       'read',
     )
     expect(await engineHistoryViolations(raw)).toEqual([])
+    expect(watched.violations, 'what a pass owed the wake it was handed').toEqual([])
     const undos = effects.log.filter((line) => line.startsWith('undo:'))
     return {
       calls,

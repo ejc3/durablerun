@@ -339,7 +339,10 @@ export async function week(consumer: string, dir: string): Promise<string> {
      * and past the operator's cancel. The README has the start sample taken after that
      * moment, so the rows a task gains from it on are the ones the start sample lacks.
      */
-    const injected = new Map<string, { cause: string; taken: WeekRows | null; most: WeekRows }>()
+    const injected = new Map<
+      string,
+      { cause: string; rows: { taken: WeekRows; most: WeekRows } | null }
+    >()
     const unitRows = async (taskId: string): Promise<WeekRows> =>
       purgeOracle(await dumpOf(file), now, QUEUE, { taskId }, WINDOWS).rows
     const inject = async (taskId: string, cause: string): Promise<void> => {
@@ -348,22 +351,23 @@ export async function week(consumer: string, dir: string): Promise<string> {
         answer.cause === 'pending-due-unclaimed',
         `explain named ${String(answer.cause)} for an injected task alpha.1 had not taken`,
       )
-      injected.set(taskId, { cause, taken: null, most: await unitRows(taskId) })
+      injected.set(taskId, { cause, rows: null })
     }
     const measureTheInjected = async (): Promise<void> => {
-      for (const [taskId, rows] of injected) {
+      for (const [taskId, task] of injected) {
         const held = await unitRows(taskId)
-        if (rows.taken === null) {
+        if (task.rows === null) {
           const answer = await cli(file, ['explain', taskId, '--queue', QUEUE])
           must(
-            answer.cause === rows.cause,
-            `explain named ${String(answer.cause)} for an injected task after the period's passes, and alpha.1 was to have taken it as ${rows.cause}`,
+            answer.cause === task.cause,
+            `explain named ${String(answer.cause)} for an injected task after the period's passes, and alpha.1 was to have taken it as ${task.cause}`,
           )
-          rows.taken = held
-          rows.most = held
+          task.rows = { taken: held, most: held }
+          continue
         }
-        rows.most = Object.fromEntries(
-          QUEUE_TABLES.map((table) => [table, Math.max(rows.most[table], held[table])]),
+        const { most } = task.rows
+        task.rows.most = Object.fromEntries(
+          QUEUE_TABLES.map((table) => [table, Math.max(most[table], held[table])]),
         ) as WeekRows
       }
     }
@@ -470,13 +474,15 @@ export async function week(consumer: string, dir: string): Promise<string> {
       QUEUE_TABLES.map((table) => [
         table,
         Math.max(
-          ...[...injected.values()].map((rows) => rows.most[table] - (rows.taken?.[table] ?? 0)),
+          ...[...injected.values()].map(({ rows }) =>
+            rows === null ? 0 : rows.most[table] - rows.taken[table],
+          ),
         ),
       ]),
     )
     must(
       injected.size === 2 &&
-        [...injected.values()].every((rows) => rows.taken !== null) &&
+        [...injected.values()].every(({ rows }) => rows !== null) &&
         isDeepStrictEqual(beyondTheTaking, { ...WEEK_INJECTED_UNIT_ROWS }),
       `the injected tasks came to hold ${JSON.stringify(beyondTheTaking)} beyond their rows once alpha.1 had taken them, and the week receipt allows ${JSON.stringify(WEEK_INJECTED_UNIT_ROWS)}`,
     )

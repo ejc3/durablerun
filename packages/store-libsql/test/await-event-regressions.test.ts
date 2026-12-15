@@ -95,14 +95,16 @@ describe('awaitEvent review regressions', () => {
   })
 
   it('a stale invocation cannot recreate a wait on a run left sleeping under the same step', async () => {
-    // Codex re-review (round 3): a run left sleeping by a preserve reschedule
-    // carries its wake_step but has no wait row. A stale awaitEvent with a
-    // consumed token must NOT recreate the wait — the registration is fenced
-    // on the live claim token, not the (non-unique) wake_step.
+    // Codex re-review (round 3): a run left sleeping by a deferred launch,
+    // which keeps the wake, carries its wake_step but has no wait row. A
+    // stale awaitEvent with a consumed token must NOT recreate the wait: the
+    // registration is fenced on the live claim token, not the (non-unique)
+    // wake_step.
     const f = await fixture('stale')
     await insertTask(f.raw, 't1', 'sleeping', null)
-    // Run sleeping under wake_step '$await:go', owned by a dead reschedule
-    // stamp (NOT the caller's token below), timed-out (event_payload NULL).
+    // Run sleeping under wake_step '$await:go', owned by the stamp of a
+    // deferral that is over (NOT the caller's token below), timed-out
+    // (event_payload NULL).
     await f.raw.batch(
       'setup',
       [

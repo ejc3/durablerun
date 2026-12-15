@@ -456,6 +456,178 @@ One invocation executes one claimed run to its next suspension point:
   a database was created with. The SDK reads the list into a map and depends
   on no order. The order is still the port's contract, because a worker in
   another language reads the same list.
+- **The answer a wake carries is stored before the task function runs.** A
+  claim that an emitted event or the timeout of an await made due hands its
+  pass a wake (§3.3), and that pass is the only one that is handed it: the
+  transition that ends the pass takes the wake off the run (`suspendRun`,
+  `reschedule`, `complete`), and an await that parks the run puts its own in
+  its place. A task of several flows can end a pass by any of them. An answer
+  that is stored only when the await that registered the wait is called, and
+  its write lands, can therefore be lost: a sleep started beside the await
+  suspends the run first, or another flow's await parks it. A payload survives
+  that, because the await registers again and reads the event's row. A timeout
+  does not, because no row holds it: the await waited a second time, and it
+  answered an event that was emitted after it had timed out. Measured before
+  the rule, on a task that joins `ctx.sleepFor(100)` and
+  `ctx.awaitEvent('go', { timeoutSeconds: 30 })` under one `Promise.all`, the
+  sleep started first, and whose first pass registered the await: the await
+  was answered by an event emitted at 140 seconds, and with no event it timed
+  out at 160 seconds and not at 30. The same two calls with the sleep awaited
+  first lost the timeout too. With the await started first it timed out at 30.
+
+  Which suspension that first pass takes is a race between two calls of the
+  store, and it is no part of the loss. The pass sends both, and the store
+  takes one. A store in the worker's process answers the await's batch first,
+  which parks the run, and refuses the sleep's `suspendRun`. A store that is a
+  round trip away can take the sleep's first. A first pass that the sleep
+  suspends never registered the await. The await registers when the sleep is
+  over, at 100 seconds, and times out at 130 with no wake lost: that is the
+  rule of two suspensions started together (below), where the first ends the
+  pass and the other counts from the pass that reaches it.
+
+  A first pass whose own await parked the run answers `lease-lost` today. The
+  store refuses the sleep's suspension as it refuses a lost lease, and the
+  worker answers by the refusal. The run and the task are right after it: the
+  run sleeps on the await with its wait registered, no attempt and no
+  infrastructure retry is counted, and nothing is swept or launched again. Two
+  things read the answer. The inline launcher reports that the pass ended
+  `crashed`, and the dogfood runtime counts it as a failure of the
+  infrastructure. So the answer is a wrong label on a pass, with no durable
+  state wrong. `wake-answer.test.ts` pins it as a known boundary, and BUILD.md
+  names the change after which such a pass answers `suspended` (PR5.9b).
+
+  The rule: the answer a wake carries is durable before the pass that was
+  handed it can suspend, complete, fail or park. The worker meets it in one
+  place and not beside each ending. It loads a pass's checkpoints through
+  `replayCheckpoints`, which stores the answer of a wake the claim carried: an
+  order marker `$order:<n>` with the next number, and then the await's memo
+  under the wake's step, each a lease-fenced checkpoint write. The task
+  function runs after both, so no way a pass ends comes first, and a way added
+  later is covered without being named. The context reads no wake. The await
+  finds its memo, as a replay does, and is handed it in its turn, on this pass
+  and on every later one: after every result recorded before it, and ahead of
+  what the pass produces once the task function has made the await. What the
+  pass produces before the task function reaches the await is taken further
+  down. Every pass owes one turn of the event loop
+  before the first numbered result it hands over, whether or not it was handed
+  a wake, for two reasons. The first is the pass of the wake. The await that
+  owns the answer used to store it first, so the flows beside it had a store
+  call's time before its flow went on, and a step one of them was running had
+  ended. Without the turn, after an outage, the awaiting flow's next call can
+  land while that step's body still runs, and the task fails on the refusal of
+  a call made inside a step (the known gap below). The second is the pass
+  after it. The pass of the wake stores what follows the answer in the order
+  the flows reach their next calls behind that turn. A later pass that handed
+  the same number over with no turn first let the awaiting flow reach its next
+  call two promise turns after its await, ahead of a flow that needed more, and
+  two flows that share a step name were each handed the other's row. So a
+  number is handed over under one rule on every pass: behind a turn of the
+  event loop, by which every call that follows a result with no number by
+  promise turns alone has been made. The replay-equivalence harness holds the
+  turn with an outage at every store call of two such flows, and
+  `wake-answer.test.ts` holds it with one more pass after the wake's, over
+  either first suspension, either start order, and each flow 0 to 6 promise
+  turns from its step. The memo
+  sits under the step of the await that registered the wait, which no other
+  await has, so one await never answers
+  with another's wake. Two passes store nothing. One is a pass whose
+  checkpoints already hold the step: a run that follows a failed one is handed
+  the same wake again (§3.4, the event-wake disposition). The other is a pass
+  of a task that is rolling back, whose forward phase is frozen (§3.10), and
+  whose runs carry the wake on. The store refuses a step of such a task as it
+  refuses a lost lease, so a rollback pass that tried to store the answer
+  would end there. A write that is refused or that fails ends the
+  pass as any store call of the pass does, before the task function runs, and
+  the run still carries the wake for the pass after it. The cost is one more
+  checkpoint for each wake, the marker, also in a task that makes one call at
+  a time. It is a second call of the store before the task function runs,
+  because the port stores one checkpoint a call, and one more row that every
+  later pass of the task reads. Every wake pays it, because
+  whether the await will be beside another call is not known before
+  the task function runs, and a memo with no marker would be handed over as
+  soon as its call is made, ahead of results that a pass which ended early had
+  already handed to other flows. A task function may make another call before
+  it reaches the await the wake answers: a step that failed on the pass before
+  and is made again, or a step named after the attempt. A result the pass
+  produces waits behind every recorded number, and the answer's number is one
+  of them, which no call has asked for until the task function makes the await.
+  So a pass that makes a new call ahead of that await holds its claim until one
+  beat of the heartbeat, half of the lease, gives the number up. It does so on
+  the pass that is handed the wake, also in a task that makes one call at a
+  time, and on a later pass that is handed none, such as a later attempt. Two
+  or more such calls made beside each other are recorded after the answer, so
+  every later pass that makes them before the await waits a beat again. Before
+  the answer had a number none of these waited. Nothing is lost, repeated or
+  handed to another flow by the wait, and `wake-answer.test.ts` pins each shape
+  as a known gap. The engine does not give the number up sooner, because it
+  cannot see that no flow is on its way to the await. A flow is visible to it
+  only inside a call that takes a number. One that waits for an `emitEvent` or
+  for a timer of its own is not, and a pass that handed a new result over ahead
+  of the answer while such a flow was about to make the await would have one
+  order where the pass after it has the other. A task function that no longer makes
+  the await a wake answers has a recorded number nobody asks for, and a pass
+  waits one beat for it before it hands over a recorded result with a higher
+  number (below).
+
+  The SDK holds its own worker to the one place. A `ReplayContext` is made
+  only of a `ReplayCheckpoints` list. Only `replayCheckpoints` makes one, for
+  the run it loaded it for, and the constructor throws a `TypeError` for a
+  list that was read any other way, loaded for another run, or used for a
+  context already. What the constructor checks is narrow: the list object is
+  the one the loader returned for that run object, once. It does not read what
+  the list holds, and it does not know the store or the queue the list was
+  loaded from. So the SDK's worker, which loads and builds in one place,
+  cannot replay from checkpoints that were read without the answer of its
+  wake, and other code that builds a context by hand is held less. Three
+  false negatives of that structure are written and run in
+  `wake-answer.test.ts`. A worker that decoded its claim without the wake:
+  the loader stores nothing for it, and the context takes the list. A list
+  that was emptied after it was loaded: the context takes it, and its await
+  registers a second wait for an answer that is stored. A list loaded through
+  another store for the same run object: the context takes it, and its task
+  is handed an answer the store of the pass does not hold. The watch below
+  fails each of the three passes.
+
+  What holds it. `wake-answer.test.ts` joins the sleep and the await six ways:
+  either call started first, and the two joined by `Promise.all`, awaited in
+  the order started, or awaited last first. Where the first pass asks the
+  store for both suspensions the case fixes which one lands, by holding one
+  call until the other has been answered, so it says the same on every
+  dialect, and it runs on each selected dialect. Each joining runs with no
+  event, with one emitted while the run sleeps and with one emitted after.
+  Where the await registered first it must answer its timeout at 30 seconds,
+  stored by the pass that was handed it. Where the sleep suspended first it
+  must time out at 130, or be answered at 100 by an event emitted before
+  that. The file also runs an await of a child beside the sleep, an await
+  beside a flow that parks the run on another event, and flows that share a
+  step name behind the sleep and behind the await. It runs what does not lose
+  a wake, and says so: a payload, a pass that fails, a pass that completes
+  without its await, a pass that loses its lease, and a pass whose task is
+  cancelled. Every store a test of the SDK builds is watched (`watchingWakes`,
+  in `worker-harness.ts`, and one case reads the test files to hold that):
+  from the activation's answer the watch knows the wake a claim was handed,
+  and it fails the test when that claim makes any other call that carries its
+  token before the wake's answer is stored, or stores another answer, or when
+  a wait is registered again for an answer that is stored. It fails the test
+  too when the answer is stored with no order marker before it that names the
+  wake's step, or when that marker is stored under another number than one
+  more than the highest among the checkpoints the pass read. Every call that
+  stores something of a task or ends a pass carries the claim's token, so the
+  watch names the few calls that may come first and no ending. The
+  replay-equivalence harness draws a sleep and an await that times out
+  started together, in both orders and under each of the three joinings, and
+  an await that times out beside a flow that parks the run, which it did not
+  draw before: its timed-out awaits were made one call after another, and no
+  group or flow held one. It does not draw an await of a child that times out
+  beside a sleep, which the written case holds. The watch has two false
+  negatives. One is a pass that stores the answer and a later pass that waits
+  again under another step, which the watch cannot tie to the first:
+  `wake-answer.test.ts` writes that pass and shows the watch pass it. The
+  other is a pass whose task function runs before the answer is stored and
+  makes no call under the claim in that time. The watch reads the calls of the
+  port and nothing else, so it cannot tell that the task function ran. The
+  case that reads the list of calls of one pass holds that: the marker and the
+  answer are stored before the task function runs.
 - Runs the registered task handler with `ctx`: `step(name, fn)` (memoize→execute→
   `set_checkpoint` upsert which also extends the lease), `sleepFor/sleepUntil`
   (throw Suspend CARRYING the sleep marker; the runtime lands marker + park in
@@ -1010,7 +1182,10 @@ One invocation executes one claimed run to its next suspension point:
     never refused this way.
   - Every other group is admitted, and replays the same on every schedule: two
     awaits of one event, two spawns, two awaits of children, two sleeps, and a
-    sleep or an await with a step started AFTER it.
+    sleep or an await with a step started AFTER it. What follows a group is
+    ordered as the next point says, with two exceptions that it names: a sleep
+    made while another flow is between calls, and an `emitEvent` in a flow that
+    shares a step or task name with another.
   - **The order results reach the task in.** Two calls that are pending together
     can be answered in either order, and the order decides which call the task
     makes next. A step name is numbered in the order its calls arrive (`record`,
@@ -1030,7 +1205,9 @@ One invocation executes one claimed run to its next suspension point:
       the key of the result it names. Numbers are taken in the order results
       become ready, and results reach the task in number order. A call that was
       alone stores nothing, so a task that makes one call at a time stores no
-      marker and makes the store calls it made.
+      marker and makes the store calls it made, with one exception: the answer
+      of a wake is stored with a marker before the task function runs (above),
+      whether or not its await turns out to be alone.
     - **The write order.** A marker is stored before the result it names. A
       marker whose result never landed names nothing, is ignored, and its number
       is not used again. A call that began alone and was joined while its result
@@ -1045,12 +1222,29 @@ One invocation executes one claimed run to its next suspension point:
       waits for a turn of the event loop (the clock's `yieldTurn`), so that what
       the task does with a result, up to its next durable call, finishes before
       the next result arrives, as it did in a first pass when a store call
-      separated them. A sleep made beside another call has its number stored
-      ahead of the park.
+      separated them. The first number of a pass waits for a turn too, on every
+      pass. A memo with no number is handed over as soon as its call is made, so
+      the first turn of a pass holds those memos and the chains behind them,
+      whatever their length, and each later turn holds one numbered result. A
+      pass that handed its first number over in its first turn ordered the chain
+      behind it against the others by their length, where the pass that stored
+      what came next had a store call or the answer of a wake before that
+      number: a sleep beside an await that timed out, then a step under one
+      name in each flow, was replayed with the two rows swapped by the pass
+      after the wake's. A sleep made beside another call has its number stored
+      ahead of the park. So has a sleep made while a result that an earlier
+      pass recorded has yet to reach the task, whether or not that result's
+      call has been made: the flow that is handed it goes on while the pass
+      suspends, and what it stores before the park lands is read by the next
+      pass after the sleep. Without the number, a flow that slept first, beside
+      a flow whose await had timed out, was handed the step row that flow had
+      stored under a name they share.
     - **A wait that cannot end.** A result waits only for calls that the first
       pass made and answered earlier, and a task function that is a function of
       its parameters, its attempt and its results makes them again in that
-      order, so the wait ends. A task function that is not, such as one that
+      order, so the wait ends. One number is recorded with no call answered
+      under it, the answer of a wake (above), and the end of this point takes
+      it. A task function that is not, such as one that
       names a step after `ctx.attempt` or after the clock beside another call, or
       one that runs fewer flows on a later attempt, can be recorded waiting for a
       call that it never makes. Whether a call will be made is not something the
@@ -1058,9 +1252,21 @@ One invocation executes one claimed run to its next suspension point:
       no pending call and may still make it. So the release is a fact of the
       heartbeat and not of the event loop. The pass's heartbeat beats at half the
       lease, and a beat that finds a call waiting, and no result handed over
-      since that wait began, gives up on every number of an earlier pass that
-      nobody has asked for, the first at once and each next as it comes to the
-      head. Giving up hands nothing over, so it is no sign of life, and the bound
+      since the turn that followed the last recorded result ended, gives up on
+      every number of an earlier pass that nobody has asked for, the first at
+      once and each next as it comes to the head. By the end of that turn every
+      call the result led to has been made, so a call that still waits is behind
+      a number nobody has asked for. The beat used to judge from where the wait
+      began, and a replay that skipped a flow between two waited a second beat
+      when the later of the two was started first, because a result handed over
+      after that wait began read as a sign of life. A beat that itself saw a
+      result handed over since the beat before is not stuck either.
+      The number of the answer of a wake is given up the same way and no
+      sooner. It is recorded before any call has asked for it, so a program that
+      is a function of its parameters, its attempt and its results waits for a
+      beat too when it makes a new call ahead of that await. The rule of the
+      wake's answer (above) says which passes wait.
+      Giving up hands nothing over, so it is no sign of life, and the bound
       is one beat whatever the number of calls skipped: at most 30 seconds at a
       lease of 60. That pass goes on in the order its calls arrive, which is the
       order it had before markers. A wait that a beat cuts while a flow is still
@@ -1089,8 +1295,16 @@ One invocation executes one claimed run to its next suspension point:
       answer of the store repeats on every retry and an aborted pass spends no
       attempt, so it is not an error of this kind: it reaches the task and is
       handled as it was before markers, and a task that catches it completes with
-      what it made of it. An error raised at the top of a durable operation for a
-      lease that the heartbeat found ended is not a store call's, and that run is
+      what it made of it. The answer of a wake is the exception. The loader
+      stores its marker and then the answer before the task function runs, so a
+      permanent answer of the store to either of those two writes reaches no
+      code of the task. The pass ends `aborted` as it does for an outage, the
+      run keeps its wake, and every later pass meets the same answer, until the
+      infrastructure retries are spent and the task ends
+      `$InfraRetriesExhausted`. Before the loader stored the answer, the await
+      made that write, and a task that caught the error completed with what it
+      made of it. An error raised at the top of a durable operation for a lease
+      that the heartbeat found ended is not a store call's, and that run is
       refused at `complete` by its fences.
     - **Compatibility.** The markers are ordinary checkpoints under names no
       task name can take, and the store, its port and its schema do not change.
@@ -1104,19 +1318,37 @@ One invocation executes one claimed run to its next suspension point:
       a deploy is needed.
     - **Cost.** A call that overlapped another stores one more checkpoint,
       before its result: two awaits started together store two markers, and a
-      flow that makes three calls beside another stores three.
+      flow that makes three calls beside another stores three. A wake stores
+      one, whatever its await is beside.
     - **What it does not close.** The order fixes which result reaches the task
       first. It does not fix the order of two calls that a timer or other I/O of
       the task's own decides: two flows that each wait on a timer before calling
       under one name are numbered by the timers, in a replay as in a first pass,
       and a step body that takes time in a first pass and none in a replay can
-      make the two orders differ. The refusal of a call made while a step's body
-      runs is a separate gap, below.
+      make the two orders differ. Nor does it order a sleep that is made alone
+      against a flow that has yet to make its next call. A sleep takes a number
+      when another call is pending or a recorded result has yet to reach the
+      task. A flow that is a few promise turns from its next step is neither, so
+      the sleep parks the run with no number, and the flow's step can land
+      before the park does. The pass after the sleep hands the sleeping flow its
+      sleep as soon as the call is made, that flow reaches a step name the two
+      share first, and it is handed the row the other flow stored. Nor does it
+      order what follows an `emitEvent`. An emit stores no memo and takes no
+      number, so the flow behind it goes on when the store has answered, on
+      every pass. An emit that takes longer on one pass than on the next can
+      move that flow across a recorded result of another flow, and where the
+      two share a step name each is handed the row the other stored. No wake is
+      part of either, and `wake-answer.test.ts` pins what the engine does today.
+      The refusal of a call made while a step's body runs is a separate gap,
+      below.
   - Two sleeps started together run one after the other. `sleepFor(5)` beside
     `sleepFor(7)` sleeps 5 seconds and then 7, not 7. A sleep suspends the whole
     run, the first suspension ends the pass, and the second sleep's seconds
     count from the pass that reaches it. A task that wants the longer of two
-    waits sleeps once, for the longer.
+    waits sleeps once, for the longer. A sleep beside an await is the same:
+    `sleepFor(100)` joined with an await that times out at 30 ends, with no
+    event, at 130 seconds, whichever of the two suspended the first pass
+    (`wake-answer.test.ts` holds both).
   - The members of a group must not depend on one another. A task that awaits,
     in a group, the event the same group emits can park before its emit lands,
     and then nothing wakes it.
@@ -1189,12 +1421,14 @@ One invocation executes one claimed run to its next suspension point:
     that answers at once and on one that answers a turn later. A permanent
     answer is not injected into them: it is held by `permanent-answer.test.ts`,
     three programs that catch one at every store call, whose table is the same
-    on a build without the order. `ORDERED_FLOW_PROGRAMS` has nine, written out with their
+    on a build without the order. `ORDERED_FLOW_PROGRAMS` has 14, written out with their
     answers: flows over a shared step name, over a shared task name (each flow
     awaits the child it spawned, so a flow handed another's child says so),
     flows that catch what their step throws, flows gathered with
-    `Promise.allSettled`, and flows whose own work between a result and the next
-    call takes a different number of promise turns. `drawSharedNameFlows` draws
+    `Promise.allSettled`, flows whose own work between a result and the next
+    call takes a different number of promise turns, and a flow that sleeps
+    beside a flow whose await times out, each then recording under one step
+    name, in both orders. `drawSharedNameFlows` draws
     twelve more, over emitted and external events, sleeps, and a first attempt
     that fails after the flows. Each flow carries values of its own, so a run
     that hands a flow another flow's result fails, and every run must complete
@@ -1324,8 +1558,8 @@ One invocation executes one claimed run to its next suspension point:
   - The completion event outlives every await of it. Event cleanup must not
     remove one while its task can still be awaited, or a late await would
     register a wait that nothing will ever wake. Retention (§3.12) relaxes
-    this, which the maintainer approved on 2026-10-03: once a purge exists, a
-    completion event goes only with its task's whole unit, and an await after
+    this, which the maintainer approved on 2026-10-03: a purge takes a
+    completion event only with its task's whole unit, and an await after
     that is refused and registers nothing.
   - A timed await that comes due consumes its wait row and returns no
     outcome, and a later emit finds no row to wake.
@@ -2096,12 +2330,15 @@ Every code path that makes work runnable **commits first, then pings**:
   run row and wait rows flip to `delivered` for materialize-on-resume (§3.8.3)
   → ping. The parked run carries `wake_step` — the replay key of the await that
   registered the wait — alongside `wake_event`/`event_payload`, so a delivered
-  wake binds to the exact await that requested it. The SDK matches a carried
-  wake by `wake_step` (unique per await), never by the event name (shared across
-  a task's awaits of the same event), so one await can never consume another's
-  wake. `wake_step` travels with the wake through every transition
-  (suspend/reschedule consume or preserve it as a unit; failure and
-  claim-timeout successors carry it forward).
+  wake binds to the exact await that requested it. The SDK stores a carried
+  wake's answer under `wake_step` (unique per await), never by the event name
+  (shared across a task's awaits of the same event), so one await can never
+  answer with another's wake, and it stores it before the task function runs
+  (§3.2). `wake_step` travels with the wake through every transition:
+  `complete`, `reschedule` and `suspendRun` consume the three columns as a
+  unit, `deferLaunch` and the sweep's reopen of a lost launch preserve them,
+  and a failure, claim-timeout or revival successor carries them forward (the
+  event-wake disposition of §3.4).
 - Hook/webhook arrivals (HTTP routes) → same.
 - Worker suspending or finishing with any future work created (its own sleep, a
   scheduled retry, remaining backlog) → ping, unconditionally (§3.2).
@@ -3073,6 +3310,12 @@ are load-bearing):
      caller asked it to spare (§3.10). The table of strings names no string in these
      options, so core holds them in a table of their own, whose type names every member
      of `CancelOptions`: an option that type gains stops the build until it is held.
+     A member that table does not name is refused, because a switch that is misspelt
+     would read as the switch left off in the same way. The check reads each switch once
+     and hands the store's entry the switches it read, in an object of its own, so an
+     accessor cannot answer the check one value and the entry another. This holds for
+     these switches only: a string inside any other options object is read by the check
+     and again by the entry.
    - The refusal is `InvalidDurableStringError`. It names what the caller passed, it
      happens before an id is minted or anything is sent, and it is a rejected promise and
      never a throw.
@@ -3730,12 +3973,29 @@ text are refused there too. The conformance harness reads raw task state as
 its oracle, and the engine invariants report each rule a task row breaks as its
 own condition.
 
-**Event-wake disposition:** a carried wake (`wake_event`/`event_payload`) is
-CONSUMED by the transition that ends the attempt that processed it
-(`complete` and `reschedule`); it is CARRIED to
-failure successors (`fail` retry, sweep claim-timeout — §3.8.2, the attempt
-never processed it); it is PRESERVED by the rolling-deploy deferral (`deferLaunch`, §3.2: a worker
-that cannot dispatch the task consumes nothing).
+**Event-wake disposition:** a wake (`wake_event`, `event_payload` and
+`wake_step`) is CONSUMED by the transition that ends, without failing, the
+pass that was handed it: `complete`, and `reschedule` and `suspendRun`, which
+share one compare-and-set. A suspension ends a pass and keeps the attempt.
+It is CARRIED to a failure successor (`fail` with a retry, the sweep's
+claim-timeout, §3.8.2) and to a revival (`retryTask`), because the pass that
+was handed it failed. That pass stored the wake's answer before its task
+function ran (§3.2), unless it ended before the store took it. A pass that is
+handed the wake again stores nothing where the answer is stored. It is PRESERVED where no pass ended: by the
+rolling-deploy deferral (`deferLaunch`, §3.2: a worker that cannot dispatch
+the task consumes nothing) and by the sweep's reopen of a lost launch (no
+worker started).
+The claim after a consuming transition hands its worker no wake. The store
+clears the columns whether or not the worker recorded the wake's answer, and
+it cannot tell whether the pass did, so the worker owes it that: the answer is
+a checkpoint before the task function runs (§3.2), and every transition that
+consumes the wake comes after. `specs/Scheduler.tla` states the disposition as four
+action properties: `WakeConsumedByItsPass` for the consumed arm,
+`SuccessorCarriesWake` for the carried arm, and for the preserved arm
+`PayloadAuthority` (the payload) and `WakeEventAuthority` (the event, which
+is all a timeout's wake has). The conformance cases under "a wake is consumed
+by the transition that ends the pass it was handed to" hold the consumed and
+the preserved arms on every dialect.
 
 **Structural enforcement (the mechanisms behind the rules).** The contract
 rules above started as review checklist items; each now has a mechanism
@@ -4245,8 +4505,11 @@ not depend on careful reading:
   is asked and the budget refuses it, and each is a shape of its own. For each shape the
   surface lists the ways a task is ended through it. They are written by hand, because
   reaching a batch takes a scenario, and a case fails by name when a shape the corpus
-  declares has none. In each stamp case a task is made ready at one instant and ended at a
-  later one. The batch sent must be of the shape the case is listed under, the ended row
+  declares has none: no entry, or an entry that lists no path, which the type of the list
+  refuses as well. In each stamp case a task is made ready at one instant and ended at a
+  later one. The batch sent must be the shape the case is listed under: its statements are
+  compared, text for text and bind count for bind count, with the variant the dialect's
+  committed corpus holds under that name. The ended row
   must name the statement the case names as the one that wrote it, `tasks.fence_at_ms` must
   read the ending instant, and so must the instant of the completion event, and the rows
   must pass `engineHistoryViolations`. This does not hold everything: core marks each
@@ -4257,9 +4520,13 @@ not depend on careful reading:
   poison matrix's seeded task, and a second task whose completion event is then deleted, as
   a build older than the event leaves one. The clock moves on five seconds, and the label is
   invoked on the seeded task and then on a healthy trigger, whose `record-task-done` call
-  records the second task's outcome. The label's batch must cross the executor on the call
-  that names the ended task, and that call may be refused only with one of the store's two
-  refusals of a claim that is gone. The label's batch must change durable state in one of
+  records the second task's outcome, and the cell reads that the outcome stands recorded
+  after that call and after no other label's. The label's batch must cross the executor on
+  the first call, and that call may be refused only with one of the store's two
+  refusals of a claim that is gone. A label that names a task is called there with the
+  ended task's coordinates. A sweep names no task: its first call sweeps the queue the
+  ended task stands in, and its batch names the cell's trigger and nothing of the ended
+  task. The label's batch must change durable state in one of
   the two calls, the call on the healthy trigger must not throw, and every task that had
   ended must read the state and the stamp it read before. The one exception is a failed task
   that `retry-task` revives, whose stamp must read the instant of the revival. The call
@@ -5838,9 +6105,15 @@ never user-triggered (no Temporal-style explicit `compensate()` call):
     With the lock left out of `cancel-task` by hand, that case fails on
     PostgreSQL: the cancel answers true, and the task and its rollback pass
     are cancelled. With the same plant on MySQL the case still passes, so it
-    does not show the lock to be what holds the outcome there. Every fuzz
-    walk also sends the sparing cancel, as half of its cancels, and fails if
-    one that the store answered true left a task that holds the marker. That is
+    does not show the lock to be what holds the outcome there. The fuzz
+    walks also send the sparing cancel, and a walk fails if one that the
+    store answered true left a task that holds the marker. Half of the
+    cancels a walk draws while it holds a run are sparing, and one in six of
+    those it draws while it holds none, and a walk need not send one: of 60
+    walks of 100 steps on libSQL nine sent none, and 39 of the 178 cancels
+    that cancelled a task were sparing. What is held is a floor over a
+    shard of walks, that at least one sparing cancel cancelled a task. The
+    sparing cancel is
     the model's Cancel under `CancelMidRollback = "refused"`, which
     `SagasCancelRefused.cfg` checks. The label is `cancel-task` still, and
     the corpus holds the conjunct as the label's second variant. Left out,
@@ -5889,8 +6162,15 @@ fake clock's setter and `claim` cannot be written, nor any call a worker makes u
 it bypasses section 3.5's hosted authorization port, which decides only the hosted
 routes' four operations, and the rows it reaches hold params, checkpoints and event
 payloads in plaintext (section 3.5, observability). So the CLI's own messages never
-quote the token or a credential of the store URL: of the URL they print only what
-`--target` names. The bin's last catch prints only the name of an error nothing answered,
+quote the token or the password of the store URL. Of the URL the CLI prints what
+`--target` names, the host or the file path, and the scheme, under `dialect` in every
+`--json` answer of a command that opened a store and in every text answer but the lines
+`migrate --yes` prints for the versions it applies. A store's own error message prints
+only with `--reveal`, and a driver's message can then name the user and the database of
+the URL: PostgreSQL answers `password authentication failed for user` with the user and
+`database ... does not exist` with the database, and MySQL answers `Access denied for
+user` with the user and `Unknown database` with the database. The bin's last catch prints
+only the name of an error nothing answered,
 beside a fixed sentence, and exits 1, because a foreign error's message and fields can
 quote the URL it was given.
 
@@ -6169,7 +6449,10 @@ because a driver must not arm a timer on it. An inspect tool that hides a corrup
 defeats its purpose, so it reports the row. `inspect` prints every fact it read, on stdout,
 and exits 10 when the outcome is unreadable, when the list is not empty, or when a run's
 state or a wait's status is not one of the engine's own, so a script does not take a
-corrupt row for a clean answer.
+corrupt row for a clean answer. It says which: `notReadable` in its answer names each of
+those things by its field and the ids of its row, and is empty when the command exits 0.
+A rogue state or status is in no other list, so without this one an exit of 10 could come
+with `corrupt` empty and nothing to say which row it was.
 
 A stored NULL is a value where the column's schema stores one, as the lease expiry of a run
 that holds no lease is. The operator's reads take a column's schema from
@@ -6223,7 +6506,8 @@ that failed for good is `ok`: nothing will move it and nothing should.
   that no timeout and no cancellation deadline ends. Neither is a healthy task. No cause
   has `stuck` as a verdict of its own: the type of the table refuses one, so a task is
   `stuck` only by the `late` rule below, or by the `child` rule, for a ring it closes or
-  for a child it waits for that is `stuck`.
+  for a child it waits for that is `stuck`, and by the `child` rule only when no clock of
+  its own ends its wait.
 - `inconsistent`: a row is not readable, or the rows disagree in a way no engine path writes.
 - `unexplained`: no cause of the table takes the facts. It is the answer when every arm
   declines, so a state nobody listed is never read as a healthy one.
@@ -6246,7 +6530,7 @@ one, and a test parses both and requires them equal.
 
 | Cause | Verdict | Next | Meaning |
 | --- | --- | --- | --- |
-| unreadable | inconsistent | inspect | a stored row the decoders refuse, a stored integer outside its bounds, or a stored state that is not the engine's own |
+| unreadable | inconsistent | inspect | a stored row the decoders refuse, a stored integer outside its bounds, or a stored state or wait status that is not the engine's own |
 | terminal-task-with-a-live-run | inconsistent | inspect | the task has ended and one of its runs is still live, which no engine path writes |
 | completed | ok | result | the task completed |
 | cancelled | ok | result | the task was cancelled |
@@ -6305,7 +6589,9 @@ next instant. Once the delay has run it is a due run like any other sleeper,
 `woken-unclaimed` is a due run that carries the wake fields of an await, the event and the
 step. An emit that woke the run leaves them. So does an await that timed out, when the run
 that follows it, a retry or a revival, carries them on, and then nobody emitted the event.
-The facts say whether the event exists, under `eventExists`, which tells the two apart.
+The facts say whether the event exists now, under `eventExists`. That is a fact of the event
+and not of the wake: an event emitted after the await timed out reads the same as one whose
+emit woke the run, and the facts hold no instant of the wake to set beside the event's.
 
 Two causes name a task no deployed build runs. The current worker reads the claimed task's
 name before it starts the run, and parks a run it has no handler for with `deferLaunch`
@@ -6349,9 +6635,14 @@ each diagnosis under `awaits` and, when a child was followed, names the last und
 child left unread, so a chain of awaits reads the facts of at most nine tasks, each a second
 time only when an instant passes between its two reads (below), and at most nine events'
 waiters. A task takes the
-verdict of what it waits for: `waiting`, `stuck`, `inconsistent` and `unexplained` pass up
+verdict of what it waits for: `waiting`, `inconsistent` and `unexplained` pass up
 as they are, and a child that is `ok` and has not ended makes its parent `waiting`: that is
 a child whose run is claimed under a live lease, however long it has run.
+`stuck` passes up to a task that has no clock of its own. A task whose await has a timeout,
+or that has a cancellation deadline ahead, is `waiting` for a child that is `stuck`, by the
+`late` rule or as a ring, and that instant is its next transition: a claim or the sweep
+moves the task then, whatever holds its child. `deepest` still names the child as `stuck`,
+and the next command is still the child's.
 The store lets a run await any task of its queue, so a task can wait on itself, and tasks
 can wait on each other in a ring. A child that is already on the way is not read a second
 time. The task that waits on it is `waiting` when some task of the ring has a timeout on
@@ -6460,8 +6751,9 @@ what the engine does not take holds no predicate of refusal. It is found by read
 rows twice. Each store hands core the rows a move is owed to by their instant alone: the
 due runs of a state, the running runs whose lease has expired, and the live tasks past
 their cancellation deadline, with nothing of what a claim or the sweep requires. The batch
-reads a window of the oldest of each, the limit and two rows more, from the row's own table
-with nothing joined, and after it the engine's own leg, the limit and one row more. Core
+reads a window of the oldest of each, the limit and two rows more, and one row past the
+window, from the row's own table with nothing joined, and after it the engine's own leg,
+the limit and one row more. Core
 lists a row of the window that the engine's leg does not hold, in two cases: the leg is not
 full, so it holds every row the engine takes, or the row sorts before the leg's last row,
 so the engine's statement would have answered it ahead of that one had it admitted it. So a
@@ -6484,8 +6776,10 @@ leg of the engine's. So a row the engine refuses is not settled while as many ro
 limit and two stand ahead of it in its order, or as many rows the engine takes as the limit
 and one. The leg's `unexamined` is true when such a row could be one the leg lists under
 the grace it was asked with: a row of the window that was not settled and is old enough for
-the grace, or a window that came back full whose last row is old enough, since no row past
-it is older. A backlog too young for the grace leaves nothing unexamined. Twenty-two
+the grace, or the one row read past the window, when it is old enough, since no row past
+it is older. A window that holds every row there is has no row past it: exactly as many
+rows as the limit and two, every one settled, leave nothing unexamined, and a core case
+and a CLI case hold that. A backlog too young for the grace leaves nothing unexamined. Twenty-two
 healthy runs due for one second print `unexamined` false under the default grace, and a CLI
 case holds that. A row the engine refuses is never taken, so it moves to the front of its
 order as the rows ahead of it are taken, and the window reaches it then. A conformance case
@@ -6514,9 +6808,10 @@ for `taskFacts`.
 
 A window is bounded by its LIMIT. It reads the oldest rows of one range of an index and
 stops, whatever the engine would make of them. An engine's leg is bounded by its LIMIT
-beside rows the engine takes. It reads past each row the engine refuses that stands ahead
-of what it answers, as the claim's own candidate read does, so beside such rows it costs
-what a claim costs there. Measured on libSQL: beside 2,001 due pending runs that a claim
+beside rows the engine takes. Beside rows the engine refuses it is not: it reads every
+refused row until it has the limit and one row to answer, those behind what it answers as
+well as those ahead of it, as the claim's own candidate read does, so beside such rows it
+costs what a claim costs there. Measured on libSQL: beside 2,001 due pending runs that a claim
 admits and beside 20,001, the window of pending runs took 0.29 ms and 0.23 ms and the
 engine's leg of pending runs 0.89 ms and 0.92 ms. Beside 2,000 due pending runs that a
 claim refuses and one it admits, the window took 0.21 ms and the engine's leg 4.83 ms, and
@@ -6802,26 +7097,35 @@ under how many of each outcome the walks reach.
   name this call passed (`taskNameMatches`). The name and the parameters beside them are
   this call's. The stored parameters are not compared, and the answer says so
   (`storedParams: not-compared`), because no read of the CLI selects a task's parameters.
-  The spawn has answered before that read, so the read fails nothing. When the task cannot
-  be read back, the command still exits 0 with `created: false` and the task's id.
-  `taskNameMatches` is then `unknown`, which is no mismatch, and `storedTaskNotRead` says
-  why: `store-unavailable`, `store-access-refused`, `permanent-store-error`,
-  `unreadable` for a row a read refuses,
-  or `not-found` for a task that is gone. The command table declares it: a fault at that
-  read ends in exit 0, and the fault surface holds that on every dialect.
+  The spawn has answered before that read, so five failures of the read fail nothing. When
+  the task cannot be read back for one of the five, the command still exits 0 with
+  `created: false` and the task's id. `taskNameMatches` is then `null`, which says neither
+  a match nor a mismatch, and `storedTaskNotRead` says which of the five:
+  `store-unavailable`, `store-access-refused`, `permanent-store-error`, `unreadable` for a
+  row a read refuses, or `not-found` for a task that is gone. Any other error of that read
+  fails the command after the spawn, with the exit a failure of its kind has anywhere: 5
+  for a schema the command does not read, and 1 for an error no rule names. That answer
+  does not say what the spawn did, and the same command run again finds the task. The
+  command table declares the outage: a fault at that read ends in exit 0, and the fault
+  surface holds that on every dialect.
   An empty task name is a usage error: the hosted enqueue route refuses one. The parameters
   are one JSON value, parsed and written again by the two functions the hosted routes hand
   a store its JSON through, so a task enqueued here holds the bytes it holds when it is
   enqueued over HTTP, and `null` when none is given. A document that would not be stored as
   it was written is refused as a usage error that says which: a number that is not finite
   once it is read, as `1e400` is, a number that is not zero as it is written and reads as
-  zero, as `1e-400` is, or an integer a double cannot hold, as `12345678901234567890` is.
-  The refusal is over the number's value and not its spelling. An integer is refused
-  however it is written, with a fraction part of zeros or with an exponent too, so
-  `9007199254740993.0` and `1e23` are refused, and `9007199254740992.0` and `1e22`, which
-  a double holds, are taken. So what is stored, and what the printed digest is of, is what
-  the caller passed, in canonical form: the same values, with a fraction read as the double
-  nearest it. `emit --payload` is read the same way. A refusal of the port prints its words
+  zero, as `1e-400` is, or a number of two to the 53rd or more that its stored text does
+  not denote, as `12345678901234567890` is, which would be stored as `12345678901234567000`.
+  The refusal is over the number's value and not its spelling. From two to the 53rd on
+  every double is an integer, and the stored text is the shortest that reads back as the
+  double. So the number as written, its digits times a power of ten, is compared with the
+  number that text denotes, with a fraction or with none and whatever the sign of the
+  exponent. `9007199254740993.0`, `9007199254740992.5` and `12345678901234567890.5` are
+  refused. `9007199254740992.0`, `1e22`, `1e23`, which is stored as `1e+23`, and
+  `1.7976931348623157e+308` are taken. Below two to the 53rd a fraction is read as the
+  double nearest it. So what is stored, and what the printed digest is of, is what the
+  caller passed, in canonical form: the same values, with a fraction below two to the 53rd
+  read as the double nearest it. `emit --payload` is read the same way. A refusal of the port prints its words
   when it is of the queue or of the task name, the two strings the port checks before the
   parameters and the key, which core's own check of each decides. Any other refusal may quote the key, so its
   words print only with `--reveal`. The words are never searched for the key.
@@ -6846,10 +7150,25 @@ under how many of each outcome the walks reach.
   cancelled: `sagaBegan: true` there means the cancellation halted a rollback where it
   stood, and `result` then says whether a step was left uncompensated. With
   `--halt-rollback`, a saga that began between the first read and the call shows there.
-  A failure of the read after exits as any read's does: the task is cancelled, and
-  the command run again reports `already-cancelled`. When the port answers false it wrote
-  nothing, and the task as it stands
-  after says why: gone (exit 8), cancelled already (exit 0, `already-cancelled`), rolling
+  A rollback the call halted is not live at the read after it, so `rollback` beside
+  `cancelled` holds the facts of the read before the call: the attempts, the budget and
+  every run. It is printed when that first read found the task rolling back. A saga that
+  began between the first read and the call prints `sagaBegan: true` and no `rollback`.
+  When the port answered true the cancellation stands, so five failures of the read after
+  it fail nothing. When the task cannot be read back then for one of the five, the command
+  still exits 0 with the outcome `cancelled`, `sagaBegan` is `null`, and `taskNotRead` says
+  which of the five: `store-unavailable`, `store-access-refused`, `permanent-store-error`,
+  `unreadable` for a row a read refuses, or `not-found` for a task that is gone. The
+  `rollback` of a halted
+  rollback is printed then as well. Any other error of that read fails the command after
+  the cancellation, with the exit a failure of its kind has anywhere (5 for a schema the
+  command does not read, 1 for an error no rule names) and with no outcome. The same
+  command run again answers `already-cancelled`. The command table declares the outage: a
+  fault at the read that follows the cancellation ends in exit 0, a fault at the read
+  before it exits as any read's does, and
+  the fault surface holds both on every dialect. When the port answers false it wrote
+  nothing, and a failure of the read after it exits as any read's does. The task as it
+  stands after says why the port answered false: gone (exit 8), cancelled already (exit 0, `already-cancelled`), rolling
   back with no `--halt-rollback` (exit 2, `confirmation-required`, with the rollback facts
   `taskFacts` carries: the attempts, the budget and every run), ended another way (exit 3,
   `already-terminal`), live with a run in another queue, which no engine path writes
@@ -6907,7 +7226,11 @@ Thirteen conjuncts give nine causes, and a task that is not there is the tenth.
 | saga-began | sagaNotBegun | the task's saga began, and a task whose steps were rolled back is not revived (section 3.10) |
 
 The answer prints every conjunct that is false under `conjunctsNotHeld` and every cause
-they give, and it names the first, in the guard's order, as the cause. A conjunct that was
+they give, and it names the first, in the guard's order, as the cause. Two conjuncts speak
+of a failed task, `hasAFailureReason` and `hasNoCompletedPayload`, and each gives its cause
+only to a task that is failed. A completed task holds a payload and no failure reason, as
+it should: both are false of it and print under `conjunctsNotHeld`, and its one cause is
+`not-failed`, with that one sentence. A conjunct that was
 not asked, because a counter it computes with is out of range, prints under
 `conjunctsNotAsked` and gives no cause: the counter's own conjunct is the false one. The CLI's map from a
 conjunct to its cause is keyed by core's list of the conjuncts, so a conjunct the guard
@@ -7000,18 +7323,28 @@ row moves between the listing and the read of the barrier, which the test plants
 
 One run is one pass from the oldest candidate, and `--limit` is its one bound. A pass takes
 what it frees: a unit kept only by a unit the same run then purges, as a child is by a
-failed parent that is listed after it, is tried again and goes in that run. `--limit` is the
+failed parent that is listed after it, is tried again and goes in that run. A unit the run
+lists as `gone` frees what it kept in the same way, and so does a unit under
+`outcomeNotKnown`, which may have gone: the run stops at that unit, says `more`, and the
+same command line run again tries what it kept. `--limit` is the
 most units one run purges, or lists as ones it would purge, 100 by default and at most
-1,000. Nothing bounds the candidates a run examines but the queue. One run sends a listing
-for every 100 candidates (`PURGE_WALK_PAGE`), a purge for every candidate it reaches but
-the kind named above, and a
-read of the barrier for every one it keeps, so a queue whose kept units grow costs each run
+1,000. Nothing bounds the candidates a run examines but the queue, and nothing bounds its
+second tries. One run sends a listing for every 100 candidates (`PURGE_WALK_PAGE`). Each
+look at a candidate sends a purge, but for the kind named above, and a read of the barrier
+when the purge keeps the unit. So a queue whose kept units grow costs each run
 more: under a policy with no `--failed-after`, the children of failed parents are candidates
 for as long as they stand, and every run purges at and reads each of them again. The answer
-prints, as `examined`, how many candidates the run looked at, a second try counted with a
+prints, as `examined`, how many looks the run took, a second try counted with a
 first look, so that cost is in every report. With 30 kept children in front of two tasks, a
 run at a limit of 1 sends one listing, 31 purges and 30 reads, and at a limit of 100 one
-listing, 32 purges and 30 reads, which a case counts. A bound on what a run examines, with a
+listing, 32 purges and 30 reads, which a case counts. Second tries cost more than that, and
+their worst case is the square of the candidates. A unit kept by a held outcome or a wait
+is looked at again after every round in which any unit left, because the read of the
+barrier does not name the run that holds the outcome. In a chain of n units, each kept by
+the one listed after it, every round takes one unit and looks at all that are left: n(n+1)/2
+purges and n(n-1)/2 reads. A case counts 210 and 190 for 20 units, and the same shape
+measured over a port held in memory took 5,050 and 4,950 for 100 units and 20,100 and
+19,900 for 200. A bound on what a run examines, with a
 place to resume from, was built and taken out again, and BUILD.md records it as an option
 with what building it taught.
 
@@ -7019,7 +7352,11 @@ with what building it taught.
 reached its end: every candidate was examined, and no kept unit was owed another try. It is
 true when the limit stopped the run with a candidate unread or with a kept unit owed another
 try, and when it stopped at a failure. The same command line run again, from the oldest,
-then takes what the first left. So when a run ends with `finished: true` and `more: false`,
+then takes what the first left. A kept unit is looked at again when a unit that left could
+have made any one of its false conditions hold, whatever else keeps it, and the look reads
+its reasons afresh: a run that reached its end prints no reason it made untrue itself. A
+run its limit stopped prints each kept unit as of its last look, and says `more`. So when a
+run ends with `finished: true` and `more: false`,
 the same command line run again at once, on a database nothing else changed, purges nothing
 and lists the same units as kept for the same reasons. And a command line repeated until it
 says `more: false` leaves no unit the barrier would let go. Cases hold that for a child, the
@@ -7059,19 +7396,29 @@ each condition a second time, from the model, is applied to the first dump in th
 command printed its units: it must let each go, with the rows the command printed for it,
 and what it leaves must be the second dump. No command may take more than its limit. When a
 run says no more remain, no unit may stand that the model lets go, and every unit it printed
-as kept must be one the model keeps as the database stands. A dry run is held to the port
+as kept must be one the model keeps as the database stands. After such a run, and after a
+dry run, each unit printed as kept must be printed with exactly the conditions the model
+finds false of it, and the reason each names. The model reads the six protocol tables, so
+on every dialect a dump of every table and of the schema's objects is taken beside them,
+and whatever of it is not a row of those six must be as it was: a command that wrote a row
+of `meta` or made an index beside its purge fails there. A dry run is held to the port
 itself: the test lists every candidate from the port and reads what the barrier says of
 each, and the command lists as ones a purge would take exactly the units every condition
 holds of, and as kept exactly the others. That holds on every dialect over seeded tasks, two
 sagas, a child the barrier keeps and a child only its failed parent keeps, through a dry
 run, a purge under a limit, a purge that keeps failed tasks, a purge of the rest and a purge
 with nothing left, which purges nothing and keeps the same unit for the same reason as the
-run before it. It holds on libSQL over the states ten walks of the engine leave, each with a
-unit the barrier keeps written into it, because no walk of those seeds leaves one. There the
+run before it. The holds of a run's end are read only of a run that says no more remain, so
+the case names the three commands that say it and fails when another list does. It holds on
+libSQL over the states ten walks of the engine leave, each with units the barrier keeps
+written into it, because no walk of those seeds leaves one: a child of a live parent, a
+second such child with a run in another queue, which is kept for two reasons, and a child
+listed before its failed parent, which a purge that names failed tasks frees. There the
 same command line, three units at a time, is repeated until it says no more remain, first
-keeping failed tasks and then naming every state, and is then run once more: 73 commands
-purged 102 units, 29 completed, 22 failed and 51 cancelled, with 42 checkpoints, and printed
-55 units as kept, in 20 chains of 43 runs, under floors below those counts. Each of the 20
+keeping failed tasks and then naming every state, and is then run once more: 78 commands
+purged 122 units, 39 completed, 32 failed and 51 cancelled, with 42 checkpoints, and printed
+160 units as kept, 60 of them for two reasons, with 8 second tries, in 20 chains of 48 runs,
+under floors below those counts. Each of the 20
 repeats purges nothing and keeps the same units for the same reasons, and a repeat that
 keeps no unit fails the test, because it compares nothing. What the walk does with the
 port's answers is held in core, over a port held in memory (section 3.12).
@@ -7127,6 +7474,11 @@ that was running, because a step sends more batches than its own call's: it read
 the call left. The opener keeps that record of the batches it sent only for `selftest`,
 the one command that reads it: every other command's opener keeps none, so a long purge or
 sweep holds nothing for each batch, and a case walks the command table and requires that.
+The record has a floor. Every step sends at least the batch of its own call, so a step that
+ran and left nothing in the record ran over a store that keeps none, and a report read from
+an empty record would say every label was not sent and pass. Such a run ends at that step,
+which is its first, with exit 1, as a defect of the CLI: the bin's opener keeps the record,
+so only an opener that does not reaches it, and a case hands `selftest` one.
 A label whose batch the store failed prints `failed`, a label the store
 answered prints `ok`, and a label that was not sent prints `not-run`. The step that was
 running names the label that failed under `failedAt`. A case refuses every batch of a run
@@ -7138,7 +7490,11 @@ and the step names them under `failedAt`, and the exit stays the error's. A call
 call that answered otherwise exits 11, with what it answered under `found`: a count, a
 flag, names of the purge barrier's conditions, or a state as every command prints a stored
 one, the engine's own as it is and any other hidden unless revealed. An id is compared
-and not printed: what prints is whether it is the expected one.
+and not printed: what prints is whether it is the expected one. Of a read of a task by its
+key, what prints is which way it missed: the key finds no task, or it finds another task
+than the one spawned under it. Which of the two it was is no stored text, and neither id
+prints. The generated case of bent answers requires both sentences, of the bend that
+answers no row and of the one that replaces every text.
 
 An answer the store cannot read is an answer that is not the engine's, so it exits 11 too
 and never 1, which is a defect of the CLI. Every error the CLI has no name for was asked
@@ -7338,15 +7694,19 @@ answer is never held whole. The command exits 4 when the deployment refuses the 
 or 403). It exits 6 when the deployment could not be reached, did not answer in time, or
 answered that it cannot now: 408, 425, 429 and any 5xx, a gateway's 502 or 504 among them,
 because a tick is safe to send again. One 5xx is not an outage: a 500 that carries a
-hosted route's error body, `{ "error": "<code>" }`, whatever its code. A route answers 503
+hosted route's error body, `{ "error": "<code>" }`, with one of the two codes a route
+gives a 500. A route answers 503
 for what it knows a retry cures, so its own 500 is a failure it does not class as an
 outage: `internal_error` for every error it cannot name, a schema it does not read and a
 permanent store error among them, and `authorization_invalid` for an authorization answer
 it cannot use (section 3.5). The code promises no more than that. The command exits 7 as
-`deployment-error` and prints the code. A 500 with no such body is a platform's or a
-gateway's, and exits 6. A deployment whose store refuses its credential answers 503
-(section 3.5), so `tick` exits 6 for it and not 4: the route's answer does not say what
-refused, and exit 4 of `tick` is for the tick token alone.
+`deployment-error` and prints the code. The CLI does not load the driver, so it holds the
+two codes in a list of its own, and a case of `tick` asks the driver's router for each. A
+500 with any other code, or with no such body, is not known to be the route's: a platform
+or a gateway answered, and it exits 6. A code that a later build of the route gives a 500
+therefore exits 6 until the CLI's list names it. A deployment whose store refuses its
+credential answers 503 (section 3.5), so `tick` exits 6 for it and not 4: the route's
+answer does not say what refused, and exit 4 of `tick` is for the tick token alone.
 It exits 7 as well for any other status, for a 200 whose
 body is not one JSON object (`unexpected-answer`), and for a 200 whose body is past the cap
 (`answer-too-large`): no tick route is known to have answered, and if one did the pass ran.
@@ -7377,7 +7737,8 @@ each corrupt integer by its field and the ids of its row, and the task and each 
 whose state or status is not the engine's own by the same. It quotes no stored value. One
 function builds that list from a task's own facts, and those facts are readable when it is
 empty, so `inspect` exits 10 exactly when `explain` would name something of the task's own
-rows. `explain` answers `unreadable` for two things `inspect` does not read: a wait of
+rows. `inspect` prints the same list under the same name. `explain` answers `unreadable`
+for two things `inspect` does not read: a wait of
 another task on the event the task awaits whose timeout is outside its bounds, named in
 the same list, and a checkpoint row the decoders refuse, which prints as `checkpoints:
 unreadable` and no list. `stuck`, `stats` and `sizes` print
@@ -7399,15 +7760,37 @@ one JSON document on stdout, with every object's keys in code point order (each 
 ASCII name, so a plain sort gives it), which is the same on every dialect apart from the
 object under `dialect`: the URL scheme and the store's schema window.
 
-In human text one rule decides the stream. An answer prints on stdout when the command exits
-0. An answer its handler marks as the snapshot the command exists to print also prints on
+In human text no value writes a line of the report. One function writes every line
+(`humanText`), and what a line holds of a name or a value goes through one escape there
+(`oneLine`): each control character, each format character, and each line or paragraph
+separator prints as `\u` and four hex digits, once for each UTF-16 unit it takes. A format
+character prints as nothing and can show the text around it in another order, so a queue name
+that holds a bidi override cannot read as another field. That holds whoever typed or stored the value: a queue name, a task
+id, a refusal that quotes its argument, a text printed with `--reveal`. So a queue named
+with a line feed and `finished: true` after it prints as one `queue:` line, and the only
+line breaks in the text are the ones between fields. A backslash prints as itself, so an
+escape and the same six characters typed read alike in text, and `--json` is the form that
+tells them apart. No message carries a line break of its own: the usage line of a command
+line the parser refuses is a field beside the message, `error.usage`, in text and in
+`--json`. A case types a value of that kind into every argument of every line of the
+redaction sweep, for every command, and requires one line a field and the queue printed
+back whole by every command that takes one.
+
+In human text one rule decides the stream, for the lines an answer brings of its own as
+for its rendered view. An answer prints on stdout when the command exits
+0. An answer that does not exit 0 is one of two things, and says which: the snapshot the
+command exists to print, or a refusal. The CLI's type for an answer has no form that
+leaves the word out, so the typecheck refuses a handler that builds one without it. A
+snapshot also prints on
 stdout, whatever the command exits with, so the exit code alone tells a script how it ended.
 The snapshot of `inspect`, the answer of `explain` and the reports of `stuck` and `stats`
-are marked so. Each prints there when it exits 10, and the report of `stuck` when it exits
-9. The report of a `purge` that its store failed partway through is marked so too: the units
+are snapshots. Each prints there when it exits 10, and the report of `stuck` when it exits
+9. The report of a `purge` that its store failed partway through is one too: the units
 that went print there, and the exit is the failure's. So is the report of `selftest`, which
 prints there with the calls it reached when it exits 11 or as a failure does. Every other answer that does not exit
-0 is a refusal and prints on stderr. That holds when the refusal names a fact about the
+0 is a refusal and prints on stderr. The type does not know which word is true, so cases
+that run each of those six commands in text hold its snapshot to stdout and a refusal of
+it to stderr. That holds when the refusal names a fact about the
 store. On a database recorded at a schema version outside the window, every read exits 5 and
 prints the recorded version on stderr. `migrate` without `--yes`, when a version is left
 to apply, exits 2 and prints the version it starts from and the versions it would apply on stderr, and a `migrate` that fails
@@ -7433,7 +7816,7 @@ same table, which a test holds equal to this one.
 | 7 | permanent | the store answered with a permanent error, or the deployment answered tick with what the command takes for no outage: a status no tick route gives, a 500 of a hosted route itself, or a 200 that is no JSON object or is too long to read |
 | 8 | not-found | no such task in the queue |
 | 9 | found | stuck --fail-if-any listed at least one row |
-| 10 | unreadable | a stored row the store's decoders refuse, a stored integer outside its bounds, or a stored state that is not the engine's own; what refused a row prints only with --reveal, because it can quote the row |
+| 10 | unreadable | a stored row the store's decoders refuse, a stored integer outside its bounds, or a stored state or wait status that is not the engine's own; what refused a row prints only with --reveal, because it can quote the row |
 | 11 | failed | selftest made a call whose answer is not the one the engine gives; its report names the call |
 
 Exit 6 is safe to repeat for every command. For a read that holds because a read changes
@@ -7488,7 +7871,8 @@ no statement half done. `migrate` reads the version again after a refused write,
 any failed one, prints the versions it applied and the version now recorded, and exits 4.
 A read that follows a write the
 store answered does not fail its command: the write stands, and the answer says the read
-did not happen, with `store-access-refused` under `storedTaskNotRead`. A purge that a
+did not happen, with `store-access-refused` under `storedTaskNotRead` of `enqueue` or
+`taskNotRead` of `cancel`. A purge that a
 refusal stops partway prints the units it reached, as for an outage, and exits 4, and
 `selftest` stops at the step that met it and exits 4. The week's workflow
 (`.github/workflows/operable-week.yml`) ends its job at the first command that does not
@@ -7705,9 +8089,16 @@ maintainer approved the two contract changes this section states below on
   namespace that names no parent. A policy's windows are a nominal type that
   `retentionWindowsMs` alone makes, after it has held each window to the floor,
   so a window under the floor takes a cast to write. The stamp proof is the
-  dialect's fragment. A case in core holds that, of everything retention's
+  dialect's fragment, and the clock the windows are measured from is the clock
+  of the batch the dialect opens. A store's own port is therefore the one way
+  in for a caller that holds a port. A caller that writes a dialect of its own
+  and hands it to `createRetention` chooses both, and deletes a task whose
+  window has not passed. That caller holds a raw executor to run its batch on,
+  and deletes any row with a statement of its own, so it is outside what the
+  barrier holds. A case in core holds that, of everything retention's
   four modules export, the entry exports the factory, the walk and the size of
-  the walk's page, and nothing else. A case on libSQL
+  the walk's page, and nothing else, a function or an object under another
+  name included. A case on libSQL
   holds the state that showed the gap: a child that completed a moment ago
   under a parent that is still running, which nothing the entry exports can
   delete.
@@ -7747,11 +8138,19 @@ maintainer approved the two contract changes this section states below on
   condition a second time, from the model. The port takes one
   reading of every argument before anything else. An object is read member by
   member, each of its own members once, into a frozen copy, and an object a
-  member holds is read the same way. The check of strings and the method both
-  read that copy, so what the check read is what a batch binds, for the unit,
-  the cursor, the options and the policy, and for a member any of them gains.
+  member holds is read the same way. The reading stops there, two objects
+  deep, which is as deep as the port's arguments go: the options and the
+  cursor they hold. What a member of the second object holds is passed on as
+  it is, and so is an array at any depth. The port reads no member that deep
+  and no member of an array, so the check of strings and the method both read
+  the copy, and what the check read is what a batch binds, for the unit, the
+  cursor, the options and the policy, and for a member any of them gains. A
+  method that came to read a third object or an array would read the caller's
+  own, and the depth is kept by hand.
   A member an argument only inherits is not read, and is as one left out. Every
-  method then checks its strings as every store method does. Each refusal is
+  method then checks its strings as every store method does, and that check
+  refuses the options of a listing that were left out by the refusal it gives
+  options that are no object. Each refusal is
   thrown before anything is sent, and is one of three kinds. A string no store
   keeps, and a unit, a cursor or the options of a listing that must be an
   object and is not, the options left out included, is an
@@ -7759,7 +8158,11 @@ maintainer approved the two contract changes this section states below on
   window is under 3,600 seconds, is no whole number, or is missing, and a
   cursor whose instant is no epoch-ms in range, is a `PortRefusalError`. A
   limit that is no whole number from 1 to 1,000 is a `RangeError`, as it is for
-  an operator's read.
+  an operator's read. The kind is the member's, whatever stands in the member's
+  place. An object where a window, an instant or the limit is read is refused
+  by that member's kind, and the refusal names it as an object and converts it
+  to no text: a conversion runs the caller's code, and it throws for an object
+  that has no way to a primitive value, as the copy of an object member is.
 - **The walk.** `purgeWalk(retention, queue, policy, { limit, execute? })` is
   the one way a caller goes through a queue's candidates, in core beside the
   port. The verb, the simulated week and the fault matrix run it, where each had
@@ -7772,12 +8175,19 @@ maintainer approved the two contract changes this section states below on
   page and looks at each once: with `execute` it sends the unit's purge and
   reads what the barrier says of a unit the purge kept, and without it only
   reads. A pass is applied until it lets nothing more go. A kept unit is tried
-  again when a unit the walk took since could be what kept it: every condition
-  that is false of it must be one a purge can make hold, which B3, B4 and B5
-  are, and where its parent is what keeps it, the walk must have taken the task
-  its key names. That is repeated until a round finds none, and a round is owed
-  only after a take, so the rounds end. A walk without `execute` deletes nothing
-  and tries nothing again. One number bounds a walk: `limit`, the most units it
+  again when a unit that left the queue since could be what kept it. A unit
+  leaves in three ways, and one place in the walk counts all three: the walk
+  took it, it was gone when the walk looked, or its purge was sent and not
+  answered. One condition that is false of the kept unit must be one a purge
+  can make hold, which B3, B4 and B5 are, whatever else keeps the unit: the try
+  reads what keeps it afresh, so a walk that reached its end reports no reason
+  it made untrue itself. Where its parent is the one such condition, the task
+  its key names must be one that left, and where a held outcome or a wait is,
+  any unit that left will do, because the read does not name whose run holds
+  it. That is repeated until a round finds none, and a round is owed only after
+  a unit left, so the rounds end. Their worst case is the square of the
+  candidates, as section 3.11 states with its measurements. A walk without
+  `execute` deletes nothing and tries nothing again. One number bounds a walk: `limit`, the most units it
   takes. Nothing bounds the candidates it looks at but the queue, and `examined`
   says how many looks it took. `more` is false only when the walk reached its
   end: every candidate was looked at, and no kept unit was owed another try. A
@@ -7788,11 +8198,23 @@ maintainer approved the two contract changes this section states below on
   a second try stays listed as kept, as it last read, when the read of the
   barrier in that try is lost. `core/test/retention-walk.test.ts` holds each of
   these over a port held in memory. The fault matrix runs the walk as a dry run
-  and as a purge, and arms each fault in the walk it is about: at the read of
-  the barrier in the dry run, and at the listing or at a purge in the walk that
-  purges, which is then run again, as an operator would run it. A cell fails
-  when a purge that was sent and not answered does not name its unit under
-  `outcomeNotKnown`, or a walk that failed at another call names one.
+  and then as a purge, and arms each fault in the walk it is about: at the read
+  of the barrier in the dry run, and at the listing or at a purge in the walk
+  that purges, so a cell whose fault is at the listing runs no dry run first. A
+  cell fails when a purge that was sent and not answered does not name its unit
+  under `outcomeNotKnown`, when a walk that failed at another call names one,
+  when a dry run of a live process examines no candidate, and when the walk
+  throws. A crash is the death of the workload's process, and the simulation
+  rejects every later call of a crashed actor, so after a crash a new actor runs
+  both walks again, as an operator's second command is a new process. The cell
+  fails unless both are answered, the dry run examines every candidate the
+  first process left, the purge settles each of them and leaves no task in a
+  state the policy names that it did not report as kept, and a crash inside the
+  retention phase left a candidate to examine.
+  `conformance/test/fault-matrix-purge-findings.test.ts` holds each thing the
+  cell's judge names, over reports written by hand, and BUILD.md's PR5.5b entry
+  has what the second purges examined when the crashed actor sent them, which
+  was nothing, and what they examine now.
 - **The cap.** A unit with more than `MAX_PURGE_UNIT_CHECKPOINTS` checkpoints,
   200,000, is kept: a purge deletes a unit whole in one batch, and a batch holds
   the database's writer for as long as it runs. The cap is the largest unit

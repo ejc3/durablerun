@@ -28,41 +28,78 @@ const JSON_STRING_OR_NUMBER =
   /"(?:[^"\\]|\\.)*"|-?(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?/g
 
 /**
- * Why a JSON text cannot be stored as it was written, or null when it can. Reading a number
- * makes it a double, and three kinds of number are another number once read. One past
- * what a double holds is read as no finite number and would be written as `null`. One that
- * is not zero and is nearer zero than any double would be written as `0`. And an integer
- * that no double is would be written as another integer. Each is a document other than
- * the one the caller passed.
- *
- * The refusal is over the number's value and not its spelling: an integer is one however
- * it is written, as digits alone, with a fraction part of zeros, or with an exponent. So
- * the token is read exactly, as its digits times a power of ten, and compared with the
- * double. A number that is no integer is left to the double nearest it. The text is one
- * JSON value already, so every digit outside a string is part of a number.
+ * A number as it is written, without its sign: `kept` times ten to the `power`, where `kept`
+ * neither starts nor ends with a zero. Zero keeps no digit.
  */
-function numberNotHeld(text: string): string | null {
+interface WrittenNumber {
+  readonly token: string
+  readonly kept: string
+  readonly power: number
+}
+
+/**
+ * Each number of a JSON text, as it is written. The text is one JSON value already, so every
+ * digit outside a string is part of a number.
+ */
+function* numbersWritten(text: string): Generator<WrittenNumber> {
   for (const [token, whole, fraction = '', exponent = '0'] of text.matchAll(
     JSON_STRING_OR_NUMBER,
   )) {
     if (token.startsWith('"')) continue
-    const read = Number(token)
+    const digits = `${whole}${fraction}`
+    const kept = digits.replace(/0+$/, '')
+    yield {
+      token,
+      kept: kept.replace(/^0+/, ''),
+      power: Number(exponent) - fraction.length + (digits.length - kept.length),
+    }
+  }
+}
+
+/**
+ * Whether a number that is not zero is two to the 53rd or more as it is written. Two to the
+ * 53rd has sixteen digits before its point, so a number with more is, a number with fewer
+ * is not, and one with sixteen is compared by them.
+ */
+function reachesTwoToThe53rd({ kept, power }: WrittenNumber): boolean {
+  const beforeThePoint = kept.length + power
+  if (beforeThePoint !== 16) return beforeThePoint > 16
+  return kept.padEnd(16, '0').slice(0, 16) >= '9007199254740992'
+}
+
+/**
+ * Why a JSON text cannot be stored as it was written, or null when it can. Reading a number
+ * makes it a double, and three kinds of number are another number once read. One past
+ * what a double holds is read as no finite number and would be written as `null`. One that
+ * is not zero and is nearer zero than any double would be written as `0`. And one of two to
+ * the 53rd or more may be written again in other digits. Each is a document other than the
+ * one the caller passed.
+ *
+ * The refusal is over the number's value and not its spelling, so the token is read exactly,
+ * as its digits times a power of ten. From two to the 53rd on every double is an integer,
+ * and what is stored is the shortest text that reads back as the double. The number is
+ * held when that text denotes it: `1e23` is stored as `1e+23`, which is the same number,
+ * and `12345678901234567890` as `12345678901234567000`, which is another, with a fraction
+ * or with none and whatever the sign of the exponent. The double is the one nearest the
+ * number, so two texts with the same digits kept have the same power of ten, and the
+ * digits alone are compared. Below two to the 53rd a number is left to the double nearest
+ * it: an integer there is a double, and a fraction is read as one.
+ */
+function numberNotHeld(text: string): string | null {
+  for (const written of numbersWritten(text)) {
+    const read = Number(written.token)
     if (!Number.isFinite(read)) {
       return 'holds a number that is not finite once it is read, as 1e400 is, so it would be stored as null'
     }
-    // The number as it is written, without its sign: `kept` times ten to the `power`,
-    // where `kept` ends in no zero.
-    const digits = `${whole}${fraction}`
-    const kept = digits.replace(/0+$/, '')
     // Zero, however it is written.
-    if (kept === '') continue
+    if (written.kept === '') continue
     if (read === 0) {
       return 'holds a number that is not zero as it is written and reads as zero, as 1e-400 is, so it would be stored as 0'
     }
-    const power = Number(exponent) - fraction.length + (digits.length - kept.length)
-    // A finite number has at most 309 digits before its point, so the power is small here.
-    if (power >= 0 && BigInt(kept) * 10n ** BigInt(power) !== BigInt(Math.abs(read))) {
-      return 'holds an integer a double cannot hold, as 12345678901234567890 is however it is written, so it would be stored as another number: pass it as a string'
+    if (!reachesTwoToThe53rd(written)) continue
+    const [stored] = numbersWritten(String(Math.abs(read)))
+    if (stored?.kept !== written.kept) {
+      return 'holds a number of two to the 53rd or more whose digits a double cannot hold, as 12345678901234567890 is however it is written, so it would be stored as another number: pass it as a string'
     }
   }
   return null
@@ -173,10 +210,20 @@ const CAUSE_SAYS: Readonly<Record<RetryCause, string>> = {
     'the saga of the task began, and a task whose steps were rolled back is not revived (DESIGN.md section 3.10)',
 }
 
+/**
+ * The conjuncts that speak of a failed task. A task in another state holds no failure
+ * reason, and a completed one holds a payload, as each should. So where the task is not
+ * failed these are false and name no defect, and they give no cause: `not-failed` does.
+ */
+const OF_A_FAILED_TASK: ReadonlySet<RetryGuardConjunct> = new Set([
+  'hasAFailureReason',
+  'hasNoCompletedPayload',
+])
+
 export interface RetryRefusal {
   /** The first cause, in the order the guard holds its conjuncts, or what the read found when every conjunct holds. */
   readonly cause: RetryCause | 'none-as-of-this-read'
-  /** Every cause, each once, in that order. */
+  /** Every cause, each once, in that order. A conjunct of a failed task gives one only to a failed task. */
   readonly causes: readonly RetryCause[]
   /** Every conjunct of the guard that is false, by core's name for it. */
   readonly conjunctsNotHeld: readonly RetryGuardConjunct[]
@@ -194,7 +241,9 @@ export interface RetryRefusal {
 export function retryRefusal(taskId: string, admission: TaskAdmission): RetryRefusal {
   const conjunctsNotHeld = RETRY_GUARD.filter((name) => admission.retry[name] === false)
   const conjunctsNotAsked = RETRY_GUARD.filter((name) => admission.retry[name] === 'not-asked')
-  const causes = [...new Set(conjunctsNotHeld.map((name) => CAUSE_OF_CONJUNCT[name]))]
+  const notFailed = admission.retry.failed === false
+  const givingACause = conjunctsNotHeld.filter((name) => !(notFailed && OF_A_FAILED_TASK.has(name)))
+  const causes = [...new Set(givingACause.map((name) => CAUSE_OF_CONJUNCT[name]))]
   const [cause] = causes
   if (cause === undefined) {
     return {

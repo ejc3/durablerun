@@ -47,6 +47,22 @@ describe('the order results reach the task in (DeliveryOrder)', () => {
     expect(order.wait(3), 'no turn is owed after a result that was not recorded').toBeUndefined()
   })
 
+  it('owes the first turn of the event loop from where the worker binds it, before any number is handed over', async () => {
+    const order = new DeliveryOrder([1], 1)
+    order.useTurn(macrotask)
+    const first = order.wait(1)
+    expect(first).toBeInstanceOf(Promise)
+    let woke = false
+    void first?.then(() => {
+      woke = true
+    })
+    await Promise.resolve()
+    expect(woke, 'the same turn').toBe(false)
+    await macrotask()
+    await macrotask()
+    expect(woke, 'a later turn').toBe(true)
+  })
+
   it('takes no turn of the event loop where the worker gave it none', async () => {
     const order = new DeliveryOrder([1, 2], 2)
     order.release(1, true)

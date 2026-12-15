@@ -89,6 +89,27 @@ async function ask(db: CliDb, taskId: string) {
   return { answer, reads }
 }
 
+/** Claims the run of a task as `worker`, and parks that run on an await of `awaited`. */
+async function claimedAndParked(
+  db: CliDb,
+  worker: string,
+  taskId: string,
+  stepName: string,
+  awaited: string,
+  timeoutSeconds: number | null,
+) {
+  const run = await claimActivated(db, worker, taskId)
+  await db.store.awaitTaskDone(
+    QUEUE,
+    taskId,
+    run.runId,
+    run.claimToken,
+    stepName,
+    awaited,
+    timeoutSeconds,
+  )
+}
+
 /** Everything `explain` can be given to fill a suggestion from: a queue, a store's target and a deployment. */
 const EVERYTHING_GIVEN: Given = {
   queue: QUEUE,
@@ -357,6 +378,43 @@ describe('explain on libSQL', () => {
     }
   })
 
+  it('a parent still parked on a child that ended is unexplained, where the same parent of a running child is waiting', async () => {
+    const db = await openCliDb('libsql', 'explain-parked-on-an-ended-child')
+    try {
+      const [parent, child] = await chainOfAwaits(db, 2)
+      await claimActivated(db, 'w-child', child ?? '')
+      const read = async () => {
+        const answer = await explain(db, parent ?? '')
+        return { cause: answer.cause, verdict: answer.verdict, deepest: answer.deepest }
+      }
+      expect(await read()).toEqual({
+        cause: 'awaiting-a-child',
+        verdict: 'waiting',
+        deepest: { taskId: child, cause: 'running-under-a-live-lease', verdict: 'ok' },
+      })
+      // Fixture-built: the batch that ends a task emits its completion event and wakes the
+      // run parked on it. A task that a build older than child tasks ended has no such event.
+      await fixture(db, "UPDATE runs SET state = 'completed', result = '{}' WHERE task_id = ?", [
+        child ?? '',
+      ])
+      await fixture(
+        db,
+        "UPDATE tasks SET state = 'completed', completed_payload = '{}' WHERE task_id = ?",
+        [child ?? ''],
+      )
+      expect(
+        await read(),
+        'mutation-verdict:behavior:cli-explain-reads-whether-a-child-ended-from-its-task',
+      ).toEqual({
+        cause: 'awaiting-a-child',
+        verdict: 'unexplained',
+        deepest: { taskId: child, cause: 'completed', verdict: 'ok' },
+      })
+    } finally {
+      await db.close()
+    }
+  })
+
   it('names the cancellation deadline as the next instant when it comes before the wake, and prints it among the facts', async () => {
     const read = (answer: Answer) => ({
       cause: answer.cause,
@@ -610,6 +668,65 @@ describe('explain on libSQL', () => {
     }
   })
 
+  it('reads the event of a carried wake by its name among the events of the task, and says that it exists now, not that it woke the run', async () => {
+    const read = (answer: Answer) => ({
+      cause: answer.cause,
+      event: answer.facts.event,
+      eventExists: answer.facts.eventExists,
+      dueAtMs: answer.facts.dueAtMs,
+    })
+    const db = await openCliDb('libsql', 'explain-the-wake-event-by-name')
+    try {
+      // The first run parks on `first`, which is emitted, and then fails with an attempt left.
+      const task = await db.store.spawn(QUEUE, 'job', '{}', { maxAttempts: 2 })
+      const first = await claimActivated(db, 'w-first', task.taskId)
+      await db.store.awaitEvent(
+        QUEUE,
+        task.taskId,
+        first.runId,
+        first.claimToken,
+        'await-first',
+        'first',
+        null,
+      )
+      await db.store.emitEvent(QUEUE, 'first', '{}')
+      const woken = await claimActivated(db, 'w-woken', task.taskId)
+      await db.store.fail(QUEUE, woken.runId, woken.claimToken, '{"name":"Error"}', {
+        delaySeconds: 0,
+      })
+      // The second run parks on `approval` for 30 seconds, times out and fails for good.
+      const second = await claimActivated(db, 'w-second', task.taskId)
+      expect(second.runId).not.toBe(first.runId)
+      await db.store.awaitEvent(
+        QUEUE,
+        task.taskId,
+        second.runId,
+        second.claimToken,
+        'approve',
+        'approval',
+        30,
+      )
+      await db.admin.setFakeNowEpochMs(NOW_MS + 30_000)
+      const timedOut = await claimActivated(db, 'w-timed-out', task.taskId)
+      await db.store.fail(QUEUE, timedOut.runId, timedOut.claimToken, '{"name":"Error"}', null)
+      expect(await db.store.retryTask(QUEUE, task.taskId)).not.toBeNull()
+      // The revived run carries `approval`, which nobody emitted. The task's facts hold
+      // `first` as well, which exists, and it is not the event the run's fields name.
+      const carried = { cause: 'woken-unclaimed', event: 'approval', dueAtMs: NOW_MS + 30_000 }
+      expect(
+        read(await explain(db, task.taskId)),
+        'mutation-verdict:behavior:cli-explain-reads-the-wake-event-by-its-name',
+      ).toEqual({ ...carried, eventExists: false })
+      // An emit after the await timed out woke nothing, and the fact reads true from then on:
+      // it says the event exists now.
+      await db.admin.setFakeNowEpochMs(NOW_MS + 45_000)
+      await db.store.emitEvent(QUEUE, 'approval', '{}')
+      expect(read(await explain(db, task.taskId))).toEqual({ ...carried, eventExists: true })
+    } finally {
+      await db.close()
+    }
+  })
+
   it('follows an await of a child one hop at a time to depth 8, and reports the deepest cause', async () => {
     /** The task ids of the chain of awaits an answer followed, the named task first. */
     const followed = (answer: Answer, taskId: string): string[] => {
@@ -700,16 +817,7 @@ describe('explain on libSQL', () => {
     const alone = await openCliDb('libsql', 'explain-ring-of-one')
     try {
       const task = await alone.store.spawn(QUEUE, 'job', '{}')
-      const run = await claimActivated(alone, 'w-self', task.taskId)
-      await alone.store.awaitTaskDone(
-        QUEUE,
-        task.taskId,
-        run.runId,
-        run.claimToken,
-        'await-self',
-        task.taskId,
-        null,
-      )
+      await claimedAndParked(alone, 'w-self', task.taskId, 'await-self', task.taskId, null)
       expect(
         await reads(alone, task.taskId),
         'mutation-verdict:behavior:cli-explain-reads-a-ring-of-awaits-once',
@@ -725,16 +833,7 @@ describe('explain on libSQL', () => {
     const pair = await openCliDb('libsql', 'explain-ring-of-two')
     try {
       const [first, second] = await chainOfAwaits(pair, 2)
-      const run = await claimActivated(pair, 'w-second', second ?? '')
-      await pair.store.awaitTaskDone(
-        QUEUE,
-        second ?? '',
-        run.runId,
-        run.claimToken,
-        'await-first',
-        first ?? '',
-        null,
-      )
+      await claimedAndParked(pair, 'w-second', second ?? '', 'await-first', first ?? '', null)
       expect(await reads(pair, first ?? '')).toEqual({
         cause: 'awaiting-a-child',
         verdict: 'stuck',
@@ -755,16 +854,7 @@ describe('explain on libSQL', () => {
       options: SpawnOptions,
     ) => {
       const task = await db.store.spawn(QUEUE, 'job', '{}', options)
-      const run = await claimActivated(db, 'w-self', task.taskId)
-      await db.store.awaitTaskDone(
-        QUEUE,
-        task.taskId,
-        run.runId,
-        run.claimToken,
-        'await-self',
-        task.taskId,
-        timeoutSeconds,
-      )
+      await claimedAndParked(db, 'w-self', task.taskId, 'await-self', task.taskId, timeoutSeconds)
       return task.taskId
     }
     const read = async (db: CliDb, taskId: string) => {
@@ -819,22 +909,38 @@ describe('explain on libSQL', () => {
     } finally {
       await bounded.close()
     }
+    // A run that ended is no clock. The task's first run failed with a retry 30 seconds on,
+    // and it keeps that instant. The second run, an hour later, waits on the task itself
+    // with no timeout, and nothing ends that wait.
+    const retried = await openCliDb('libsql', 'explain-ring-after-a-failed-run')
+    try {
+      const task = await retried.store.spawn(QUEUE, 'job', '{}', { maxAttempts: 3 })
+      const first = await claimActivated(retried, 'w-first', task.taskId)
+      await retried.store.fail(QUEUE, first.runId, first.claimToken, '{"name":"Error"}', {
+        delaySeconds: 30,
+      })
+      await retried.admin.setFakeNowEpochMs(NOW_MS + HUNG_RUN_MS)
+      await claimedAndParked(retried, 'w-second', task.taskId, 'await-self', task.taskId, null)
+      expect(
+        await read(retried, task.taskId),
+        'mutation-verdict:behavior:cli-explain-an-ended-run-is-no-clock-of-a-ring',
+      ).toEqual({
+        ...ring,
+        verdict: 'stuck',
+        nextTransitionAtMs: null,
+        next: 'inspect',
+        ringEndedBy: 'nothing',
+      })
+    } finally {
+      await retried.close()
+    }
     // Two tasks that wait on each other, where only the second's await has a timeout: the
     // first has no clock of its own, and the second's ends the ring for both. Asked about
     // either, the ring closes at the other, so the facts of the task asked about name none.
     const pair = await openCliDb('libsql', 'explain-ring-one-clock')
     try {
       const [first, second] = await chainOfAwaits(pair, 2)
-      const run = await claimActivated(pair, 'w-second', second ?? '')
-      await pair.store.awaitTaskDone(
-        QUEUE,
-        second ?? '',
-        run.runId,
-        run.claimToken,
-        'await-first',
-        first ?? '',
-        60,
-      )
+      await claimedAndParked(pair, 'w-second', second ?? '', 'await-first', first ?? '', 60)
       expect({
         first: await read(pair, first ?? ''),
         second: await read(pair, second ?? ''),
@@ -846,6 +952,225 @@ describe('explain on libSQL', () => {
       await pair.close()
     }
   })
+
+  it('a task that waits for a member of a ring no clock ends is waiting until its own timeout or its own deadline, when the engine moves it, and the ring is still named stuck', async () => {
+    type SpawnOptions = Parameters<CliDb['store']['spawn']>[3]
+    /**
+     * A task parked on a second task, under a timeout or with none, where the second is
+     * parked on its own completion with no timeout: a ring of one that no clock ends, and
+     * a task outside it.
+     */
+    const outsideARing = async (
+      db: CliDb,
+      timeoutSeconds: number | null,
+      options: SpawnOptions,
+    ) => {
+      const outer = await db.store.spawn(QUEUE, 'job', '{}', options)
+      const outerRun = await claimActivated(db, 'w-outer', outer.taskId)
+      const member = await db.store.spawn(QUEUE, 'job', '{}')
+      await db.store.awaitTaskDone(
+        QUEUE,
+        outer.taskId,
+        outerRun.runId,
+        outerRun.claimToken,
+        'await-member',
+        member.taskId,
+        timeoutSeconds,
+      )
+      await claimedAndParked(db, 'w-member', member.taskId, 'await-self', member.taskId, null)
+      return { outer: outer.taskId, member: member.taskId }
+    }
+    /** What the engine moves at an instant: what the sweep cancels and what a claim takes. */
+    const movedAt = async (db: CliDb, ms: number) => {
+      await db.admin.setFakeNowEpochMs(ms)
+      const swept = await db.store.sweep(QUEUE, 10)
+      const claimed = await db.store.claim(QUEUE, `w-${ms}`, { leaseSeconds: 60, limit: 10 })
+      return {
+        cancelled: swept.map((one) => [one.kind, one.taskId]),
+        claimed: claimed.map((run) => run.taskId),
+      }
+    }
+    const at = NOW_MS + 60_000
+    const clocks = {
+      'a timeout on its await': {
+        timeoutSeconds: 60,
+        options: {},
+        moves: (outer: string) => ({ cancelled: [], claimed: [outer] }),
+      },
+      'a cancellation deadline': {
+        timeoutSeconds: null,
+        options: { cancellation: { maxDurationSeconds: 60 } },
+        moves: (outer: string) => ({ cancelled: [['cancelled', outer]], claimed: [] }),
+      },
+    }
+    for (const [clock, { timeoutSeconds, options, moves }] of Object.entries(clocks)) {
+      const db = await openCliDb('libsql', 'explain-outside-a-ring')
+      try {
+        const { outer, member } = await outsideARing(db, timeoutSeconds, options)
+        const answer = await explain(db, outer)
+        // The ring is the member alone, and the clock of the task outside it is not the
+        // ring's: nothing ends the ring, and the member is stuck.
+        expect(
+          {
+            clock,
+            awaits: [answer.awaits?.verdict, answer.awaits?.facts.ringEndedBy],
+            deepest: answer.deepest,
+            next: answer.next?.argv.slice(0, 2),
+          },
+          'mutation-verdict:behavior:cli-explain-a-ring-is-the-path-from-its-child-on',
+        ).toEqual({
+          clock,
+          awaits: ['stuck', 'nothing'],
+          deepest: { taskId: member, cause: 'awaiting-a-child', verdict: 'stuck' },
+          next: ['inspect', member],
+        })
+        // The task outside the ring has a clock of its own, so a move comes to it.
+        expect(
+          {
+            clock,
+            cause: answer.cause,
+            verdict: answer.verdict,
+            nextTransitionAtMs: answer.nextTransitionAtMs,
+          },
+          'mutation-verdict:behavior:cli-explain-a-task-with-a-clock-is-not-stuck-by-its-child',
+        ).toEqual({
+          clock,
+          cause: 'awaiting-a-child',
+          verdict: 'waiting',
+          nextTransitionAtMs: at,
+        })
+        // One millisecond before that instant the engine moves nothing, and at it the
+        // engine moves the task outside the ring and never the member.
+        expect({
+          clock,
+          early: await movedAt(db, at - 1),
+          onTime: await movedAt(db, at),
+        }).toEqual({
+          clock,
+          early: { cancelled: [], claimed: [] },
+          onTime: moves(outer),
+        })
+        const left = await explain(db, member)
+        expect({ clock, verdict: left.verdict, ringEndedBy: left.facts.ringEndedBy }).toEqual({
+          clock,
+          verdict: 'stuck',
+          ringEndedBy: 'nothing',
+        })
+      } finally {
+        await db.close()
+      }
+    }
+  }, 60_000)
+
+  it('every seed as an awaited child, as built and past the grace, under each clock the waiting task can have: a task with a clock of its own is never stuck, and the engine moves it at the instant explain names and not before', async () => {
+    // Longer than any seed moves the clock, so the waiting task's lease and its deadline
+    // outlive the building of the child.
+    const FAR_SECONDS = HUNG_RUN_MS / 1000 + 86_400
+    const TIMEOUT_SECONDS = 600
+    type Row = Record<string, unknown>
+    const got: Row[] = []
+    const want: Row[] = []
+    const notParked: string[] = []
+    const stuckChildren = { none: 0, timeout: 0, deadline: 0 }
+    for (const seed of EXPLAIN_SEEDS) {
+      for (const pastTheGrace of [false, true]) {
+        for (const clock of ['none', 'timeout', 'deadline'] as const) {
+          const cell = `${seed.cause}, ${pastTheGrace ? 'past the grace' : 'as built'}, ${clock}`
+          const db = await openCliDb('libsql', 'explain-awaited-seed')
+          try {
+            let now = NOW_MS
+            const at = async (ms: number) => {
+              now = ms
+              await db.admin.setFakeNowEpochMs(ms)
+            }
+            // The waiting task starts first, so no claim of the seed's takes its run.
+            const outer = await db.store.spawn(
+              QUEUE,
+              'job',
+              '{}',
+              clock === 'deadline' ? { cancellation: { maxDurationSeconds: FAR_SECONDS } } : {},
+            )
+            const run = await claimActivated(db, 'w-outer', outer.taskId, QUEUE, FAR_SECONDS)
+            const child = await seed.build({ db, at })
+            if (pastTheGrace) await at(now + DUE_GRACE_MS + 1)
+            const parked = await db.store.awaitTaskDone(
+              QUEUE,
+              outer.taskId,
+              run.runId,
+              run.claimToken,
+              'await-seed',
+              child,
+              clock === 'timeout' ? TIMEOUT_SECONDS : null,
+            )
+            if (parked.emitted) {
+              // The child had ended, so the await answered at once and nothing is parked.
+              notParked.push(cell)
+              continue
+            }
+            const ownClockAtMs = {
+              none: null,
+              timeout: now + TIMEOUT_SECONDS * 1000,
+              deadline: NOW_MS + FAR_SECONDS * 1000,
+            }[clock]
+            const answer = await explain(db, outer.taskId)
+            const theirs = answer.awaits?.verdict
+            if (theirs === 'stuck') stuckChildren[clock]++
+            // What the engine does to the waiting task at an instant: a claim takes a run
+            // whose await timed out, and the sweep cancels a task at its deadline.
+            const movedAt = async (ms: number) => {
+              await db.admin.setFakeNowEpochMs(ms)
+              if (clock === 'timeout') {
+                const claimed = await db.store.claim(QUEUE, `w-${ms}`, {
+                  leaseSeconds: 60,
+                  limit: 100,
+                })
+                return claimed.some((one) => one.taskId === outer.taskId)
+              }
+              const swept = await db.store.sweep(QUEUE, 100)
+              return swept.some((one) => one.kind === 'cancelled' && one.taskId === outer.taskId)
+            }
+            got.push({
+              cell,
+              cause: answer.cause,
+              verdict: answer.verdict,
+              nextTransitionAtMs: answer.nextTransitionAtMs,
+              moved:
+                ownClockAtMs === null
+                  ? null
+                  : [await movedAt(ownClockAtMs - 1), await movedAt(ownClockAtMs)],
+            })
+            // The child's verdict passes up, but for two cases: a child that is ok and has
+            // not ended is one a worker runs, and a stuck child leaves a task with a clock
+            // of its own waiting.
+            const passedUp = theirs === 'ok' ? 'waiting' : theirs
+            const verdict = theirs === 'stuck' && ownClockAtMs !== null ? 'waiting' : passedUp
+            want.push({
+              cell,
+              cause: 'awaiting-a-child',
+              verdict,
+              nextTransitionAtMs: verdict === 'waiting' ? ownClockAtMs : null,
+              moved: ownClockAtMs === null ? null : [false, true],
+            })
+          } finally {
+            await db.close()
+          }
+        }
+      }
+    }
+    expect(got).toEqual(want)
+    // The rule itself, with no table: a task the engine moves at a known instant is never
+    // read as stuck.
+    expect(got.filter((row) => row.verdict === 'stuck' && row.moved !== null)).toEqual([])
+    // The grid is not empty where it matters: children that are stuck were awaited under
+    // every clock, and a seed parks nothing only when its task had ended, in all six of its
+    // cells.
+    expect(stuckChildren.none).toBeGreaterThanOrEqual(4)
+    expect(stuckChildren.timeout).toBe(stuckChildren.none)
+    expect(stuckChildren.deadline).toBe(stuckChildren.none)
+    expect(got.length + notParked.length).toBe(EXPLAIN_SEEDS.length * 6)
+    expect(notParked.length % 6).toBe(0)
+    expect(got.length / 6).toBeGreaterThanOrEqual(22)
+  }, 180_000)
 
   it('every suggestion emitted parses, holds no --yes and never names emit', async () => {
     const emitted: string[][] = []
@@ -1702,10 +2027,16 @@ describe('diagnose', () => {
     // Once the child is read, the cause asks for the waits on the child's completion.
     expect(diagnose(parent, { child: 'absent' })).toEqual({ needs: 'waiters', eventName: child })
     const waiters = { waiters: { rows: [], atLeast: false }, corrupt: [] }
-    const through = (evidence: Parameters<typeof diagnose>[1]) => {
-      const answer = answered(diagnose(parent, { ...evidence, waiters }))
+    const through = (evidence: Parameters<typeof diagnose>[1], waiting = parent) => {
+      const answer = answered(diagnose(waiting, { ...evidence, waiters }))
       return [answer.cause, answer.verdict, answer.nextTransitionAtMs, answer.facts.followed]
     }
+    // The same await with no timeout, by a task with no cancellation deadline: no clock of
+    // its own ends this parent's wait.
+    const withNoClock = factsOf(
+      { state: 'sleeping', wakeEvent: child, wakeStep: 's', availableAtMs: null },
+      { waits: [waitOf(child, null)] },
+    )
     const childIs = (cause: Cause, verdict: Verdict, ended = false): Diagnosis => ({
       taskId: 'the-child',
       cause,
@@ -1723,6 +2054,10 @@ describe('diagnose', () => {
         // An ok child that has not ended is one a worker runs, whatever its cause is called.
         runningLong: through({ child: childIs('running-past-the-hung-bound', 'ok') }),
         stuck: through({ child: childIs('pending-due-unclaimed', 'stuck') }),
+        stuckWithNoClock: through(
+          { child: childIs('pending-due-unclaimed', 'stuck') },
+          withNoClock,
+        ),
         inconsistent: through({ child: childIs('unreadable', 'inconsistent') }),
         unexplained: through({ child: childIs('unexplained', 'unexplained') }),
         // A child that ended woke its waiters in the batch that ended it.
@@ -1736,7 +2071,9 @@ describe('diagnose', () => {
       waiting: ['awaiting-a-child', 'waiting', NOW_MS + 60_000, 'followed'],
       running: ['awaiting-a-child', 'waiting', NOW_MS + 60_000, 'followed'],
       runningLong: ['awaiting-a-child', 'waiting', NOW_MS + 60_000, 'followed'],
-      stuck: ['awaiting-a-child', 'stuck', null, 'followed'],
+      // A stuck child leaves the parent waiting for its own timeout, and stuck without one.
+      stuck: ['awaiting-a-child', 'waiting', NOW_MS + 60_000, 'followed'],
+      stuckWithNoClock: ['awaiting-a-child', 'stuck', null, 'followed'],
       inconsistent: ['awaiting-a-child', 'inconsistent', null, 'followed'],
       unexplained: ['awaiting-a-child', 'unexplained', null, 'followed'],
       ended: ['awaiting-a-child', 'unexplained', null, 'followed'],

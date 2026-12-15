@@ -145,7 +145,7 @@ The fix for finding 3 made the first. It reported an answer that could not be re
 
 The fix for finding 2 made the second, a hold that could not fail for what it claims. Its case refused every batch under one label, so each run stopped where the label is first sent, and a report that read a label from its first batch passed.
 
-Were the fixes reviewed as new code? The first fold was: the narrow second review read it, and found the nine. The last fold, which answers those nine, was not, and no review follows it. It is small: one commit of content over sixteen files, of which four are product source, and one more that adds a marker to two expectations of a test. It was re-tested, by what the evidence lists, and its mechanisms were audited above. Two folds in two rounds, PR5.2d's and this one, were each tested green and then read, and thirteen and nine things were found. So the measured expectation for a fold that is tested and not read is that it holds defects, and the last fold is such a fold.
+Were the fixes reviewed as new code? The first fold was: the narrow second review read it, and found the nine. The last fold, which answers those nine, was not read before it merged. It is small: one commit of content over sixteen files, of which four are product source, and one more that adds a marker to two expectations of a test. It was re-tested, by what the evidence lists, and its mechanisms were audited above. Two folds in two rounds, PR5.2d's and this one, were each tested green and then read, and thirteen and nine things were found. So the measured expectation for a fold that is tested and not read is that it holds defects, and the last fold is such a fold. One read followed it on 2026-11-08. It found 10 things, and PR5.5b answers them.
 
 ## Evidence
 
@@ -194,7 +194,7 @@ The second cause is the copy made for one place: a shell for the cases, a reques
 
 Built in this PR:
 
-- The allowance of the injected task as a measured constant: the week on the release alpha.1 injects both kinds, reads each one's rows from the enqueue through the operator's cancel, and stops if the most either held differs from the constant (rung 3). It is in `packages/cli/test/alpha1-week.ts` and `apps/dogfood/src/week-receipt.ts`.
+- The allowance of the injected task as a measured constant: the week on the release alpha.1 injects both kinds, reads each one's rows from the moment alpha.1 has taken the task, which is when `explain` first names the cause it keeps, through the operator's cancel, and stops if the most either held differs from the constant (rung 3). It is in `packages/cli/test/alpha1-week.ts` and `apps/dogfood/src/week-receipt.ts`.
 - One record of the batches a command sent, kept by the opener, from which `selftest` reads each label (rung 1, a single source), and a case that refuses every batch of a run in turn (rung 2). They are in `packages/cli/src/open-store.ts` and `packages/cli/test/selftest.test.ts`.
 - A case that bends the answer to every declared label four ways and requires that no run exits 1 and that no bent label prints `ok` in a run it ended (rung 2, generated from the command table).
 - The checker's reader of a purge that reached no unit, held by a case on what the CLI prints for an outage and for a refusal, and the refusal `failed-window-too-long` with its doctored receipt (rung 3).

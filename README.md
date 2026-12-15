@@ -75,8 +75,8 @@ DURABLERUN_MYSQL_URL=mysql://root:durablerun@127.0.0.1:3306/durablerun \
 ```
 
 `packages/conformance/bin/dialect-conformance.sh` runs one dialect's conformance, its store's
-own tests and the six test files of the CLI that run on each selected dialect, and fails a
-run that exercised nothing. `pnpm verify` runs every
+own tests, the six test files of the CLI and the one of the SDK that run on each selected
+dialect, and fails a run that exercised nothing. `pnpm verify` runs every
 enrolled dialect, so it needs all three servers unless
 `DURABLERUN_CONFORMANCE_DIALECTS` names the ones it has, as a comma list such
 as `libsql,postgres`. CI runs MySQL in its own job, `conformance-mysql`, beside
@@ -131,9 +131,14 @@ DESIGN.md section 3.11 says what each one does.
 **The environment.** `DURABLERUN_STORE_URL` names the database, and
 `DURABLERUN_STORE_TOKEN` holds the token of a libSQL server. No other variable
 is read for the store. A database credential is full admin, so the CLI never
-prints the token or a credential of the URL. Of the URL it prints the host or
-the file path, which `--target` names, and the scheme, in every answer of a
-command that opened a store. Every command that writes names its store a second
+prints the token or the password of the URL. Without `--reveal` it prints two
+things of the URL: the host or the file path, which `--target` names, and the
+scheme. The scheme is in every `--json` answer of a command that opened a
+store, and in every text answer but the lines `migrate --yes` prints for the
+versions it applies. With `--reveal` a store's own error message prints too,
+and a driver's message can name the user and the database of the URL: a
+server that refuses the user says which user, and one that has no such
+database says which. Every command that writes names its store a second
 time with `--target`: the host of the URL, or the path of a `file:` URL. A
 `--target` that names another store changes nothing and exits 2. A command
 exits 4 when the store refuses the credential, or what the credential may do,
@@ -307,9 +312,12 @@ A week receipt is one JSON document that holds what the CLI printed with
 - `days`: for each day, a `stats` report, a `sizes` report, and the day's
   `purge --execute` reports, every run's as printed, a run the store failed
   (exit 4, 6 or 7) beside the one that finished. A purge the command refused was
-  no run and its report is left out, but for one: a purge refused because the
-  database's test clock was set goes in, and the checker refuses the week for
-  the clock, as `test-clock-set`;
+  no run and its report is left out, and so is one that ended before it
+  reached a unit on a schema version the build does not read (exit 5) or on
+  a defect of the CLI (exit 1): neither deleted anything. The checker refuses
+  a day that holds such a report and says which one it is. One refusal goes
+  in: a purge refused because the database's test clock was set, and the
+  checker refuses the week for the clock, as `test-clock-set`;
 - `failedDryRun`: a dry run of `purge` with `--failed-after 1h`, taken after
   the end sample beside the windows the week's purges ran under. An hour is
   the shortest window the verb takes, so the dry run lists every failed task

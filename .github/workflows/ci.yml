@@ -272,9 +272,9 @@ jobs:
               ),
               (
                   'scripts/published-surface-v0.1.0-alpha.1.json',
-                  'dad0f5ca4450cf395c5c161d9626c2a85d43afb577eee573b952beb3cdbfeb4f',
                   '224dd070b486711207ac36e8e7c5947c67f3681314985fab495b200756903825',
-                  'FENCE_RELATIONS is recorded with the two relations a purge follows, and FencedBatch with the generated statements that take no set',
+                  '8eeaf047d571033ed089220d599dcdba8c8fcda1f4a27312c89824bc09ee91ce',
+                  'ReplayContext is recorded with the checkpoints its constructor takes, which are the list replayCheckpoints loaded for its run, and without the wake it no longer reads',
               ),
           )
           def sha(data):
@@ -333,7 +333,10 @@ jobs:
         # marker in this tree's tests must be registered or exempted by it. Some
         # find strings were legitimately re-aimed, and some markers are newer than
         # a base. The one arm is pinned to the base registry's hash and replaces or
-        # adds only that data, never checker logic or verdicts. Any other base skips.
+        # adds only that data, never checker logic. Of a verdict it moves only the
+        # title, to this tree's title for the same mutation, when this tree renamed or
+        # split the case, and the verdict's kind, file and marker must stand. Any other
+        # base skips.
         # An arm is dead once its pull request is the base, and the next pull request
         # that needs one replaces it. The step holds only the helpers its arm calls. A
         # helper that re-aims or retires a base entry comes back with the arm that
@@ -424,7 +427,7 @@ jobs:
               if repaired.count(size) != 1:
                   raise SystemExit('the bridge requires the base inventory size assertion.')
               return repaired.replace(size, f'        if len(MUTATIONS) != {inventory - len(names)}:\n')
-          if digest == '43a9f93bdefc067cbca64b623f7964cc1ae4626efbaeae7cf389f0251d9cf7dc':
+          if digest == '2f50388c79e7f70ebd8b5b5f1ad6f922646f7c51b2e888ed1533a724b3376a70':
               # A store URL is read once, in its store package. Six mutations of the CLI's own
               # reading of a URL are retired with the code they named: the refusal of a URL the
               # CLI could not read, the two of where a URL's host part ends, the refusal of a
@@ -444,7 +447,7 @@ jobs:
                   'cli-libsql-url-refuses-a-password',
                   'cli-file-url-reads-the-client-path',
                   'cli-file-url-refuses-a-fragment',
-              ), 1584)
+              ), 1678)
               for name in (
                   'cli-read-creates-no-file',
                   'cli-store-url-prints-no-credential',

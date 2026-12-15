@@ -80,7 +80,12 @@ const answeringOfAnotherQueue =
   async (reading, ids, options) => {
     const store = await openStore(reading, ids, options)
     if (call === 'admin.nowEpochMs') {
-      return { ...store, admin: { ...store.admin, nowEpochMs: async () => Number.NaN } }
+      // The read is sent, as every step's call is, and what it answered is thrown away.
+      const answersNoInstant = async (): Promise<number> => {
+        await store.admin.nowEpochMs()
+        return Number.NaN
+      }
+      return { ...store, admin: { ...store.admin, nowEpochMs: answersNoInstant } }
     }
     const [port, method] = call.split('.') as ['scheduler' | 'operator' | 'retention', string]
     const real = store[port] as unknown as Record<
@@ -269,6 +274,58 @@ describe('the record of what a command sent', () => {
     )
     expect(Object.keys(asked).length).toBeGreaterThan(10)
   })
+
+  it('is what selftest reads its labels from, so an opener that keeps none fails the run at its first step, where it would pass with every label not sent', () =>
+    onDb('selftest-no-record', async (db) => {
+      const keepingNone: StoreOpener = (reading, ids, options = {}) =>
+        openStore(reading, ids, { ...options, keepsWhatIsSent: false })
+      const run = await runCli(line(db), db.env, keepingNone)
+      const kept = await runCli(line(db, 'another-queue'), db.env)
+      const answer = report(run.stdout)
+      expect(
+        {
+          exit: run.exit,
+          passed: answer.passed,
+          steps: (answer.steps ?? []).map((step) => step.result).slice(0, 2),
+          error: answer.error,
+          // The same command with the record kept, on a queue of its own, passes.
+          withTheRecord: [kept.exit, report(kept.stdout).passed],
+        },
+        'mutation-verdict:behavior:cli-selftest-fails-over-a-store-that-kept-no-record',
+      ).toEqual({
+        exit: exitCode('internal'),
+        passed: false,
+        steps: ['failed', 'not-run'],
+        error: {
+          kind: 'internal',
+          message:
+            'the store kept no record of the batches a step sent, so selftest cannot say what any label answered. This is a defect of the CLI',
+        },
+        withTheRecord: [0, true],
+      })
+    }))
+
+  it('is not asked of a step that threw before it sent anything: the run ends as that error does, with the words of the error, over a store that keeps its record', () =>
+    onDb('selftest-threw-before-sending', async (db) => {
+      const refusing: StoreOpener = async (reading, ids, options) => {
+        const opened = await openStore(reading, ids, options)
+        const spawn = () => Promise.reject(new StoreUnavailableError('nothing was sent'))
+        return { ...opened, scheduler: { ...opened.scheduler, spawn } }
+      }
+      const run = await runCli([...line(db), '--reveal'], db.env, refusing)
+      const answer = report(run.stdout)
+      expect({
+        exit: run.exit,
+        result: (answer.steps ?? []).find((step) => step.result !== 'ok')?.result,
+        kind: answer.error?.kind,
+        words: (answer.error?.message ?? run.stdout).includes('nothing was sent'),
+      }).toEqual({
+        exit: exitCode('unavailable'),
+        result: 'failed',
+        kind: 'store-unavailable',
+        words: true,
+      })
+    }))
 })
 
 describe('what selftest says of a store that refuses one batch', () => {
@@ -502,6 +559,8 @@ describe('what selftest says of a database whose answer cannot be read', () => {
     const internal: string[] = []
     const printedOk: string[] = []
     const printedTheText: string[] = []
+    /** What the step said it found when the read of a task by its key was bent, by the bend. */
+    const byKey: Record<string, string | undefined> = {}
     for (const label of labels) {
       for (const [how, bend] of Object.entries(BENT)) {
         await onDb(`selftest-bent-${label}-${how}`, async (db) => {
@@ -516,19 +575,25 @@ describe('what selftest says of a database whose answer cannot be read', () => {
           // two labels read them together.
           // A step that ends on an error with no batch failed was answered what raised it:
           // it names the labels it was answered under, and the bent one is not ok.
-          const stopped = (report(run.stdout).steps ?? []).find((step) => step.result === 'failed')
+          const answer = report(run.stdout)
+          const steps = answer.steps ?? []
+          const stopped = steps.find((step) => step.result === 'failed')
+          if (label === 'task-id-by-key') {
+            byKey[how] = steps.find(
+              (step) => step.result !== 'ok' && step.result !== 'not-run',
+            )?.found
+          }
           if (
             stopped !== undefined &&
             (stopped.failedAt?.split(' or ').includes(label) !== true ||
-              report(run.stdout).labels?.[label] !== 'unexpected')
+              answer.labels?.[label] !== 'unexpected')
           ) {
             printedOk.push(
-              `${label}, ${how}: failed at ${stopped.failedAt}, ${report(run.stdout).labels?.[label]}`,
+              `${label}, ${how}: failed at ${stopped.failedAt}, ${answer.labels?.[label]}`,
             )
           }
           if (run.exit === exitCode('failed')) {
-            const answer = report(run.stdout)
-            const found = (answer.steps ?? []).find((step) => step.result === 'unexpected')?.found
+            const found = steps.find((step) => step.result === 'unexpected')?.found
             const namesAnother =
               found?.startsWith('the answer to ') === true &&
               !found.startsWith(`the answer to ${label} `)
@@ -556,6 +621,16 @@ describe('what selftest says of a database whose answer cannot be read', () => {
       printedOk,
       'mutation-verdict:behavior:cli-selftest-marks-every-label-a-step-was-answered-under',
     ).toEqual([])
+    // A read by key says which way it missed: it found no task, or it found another. That
+    // is no stored text, and neither id prints. A row of nulls is a row, so it reads as
+    // another task, and an answer one result short is refused before the step reads it.
+    expect(byKey, 'mutation-verdict:behavior:cli-selftest-says-which-way-a-key-missed').toEqual({
+      'every text replaced': 'the key finds another task than the one spawned under it',
+      'every value null': 'the key finds another task than the one spawned under it',
+      'no row': 'the key finds no task, not the task spawned under it',
+      'one result too few':
+        'an answer to spawn or task-id-by-key was refused as one the engine does not give (Error)',
+    })
     // Most bent answers are seen: the run that passes all the same is the exception.
     expect(exits.get(exitCode('failed')) ?? 0).toBeGreaterThan(labels.length * 2)
     expect(exits.get(exitCode('internal'))).toBeUndefined()

@@ -65,7 +65,7 @@ Each row marked as run was planted in the fold's tree, run on libSQL, and taken 
 
 ## Fix-induced defects
 
-None is known, and none could be found by a review, because no review follows this fold. In place of one, each change was run. The two product fixes each turn a committed failing case green, on libSQL for the first and on three dialects for the second. The registry's self-test passed with 1448 live mutations, and a filtered audit of the 36 mutations this pull request registers caught each by its own verdict, with no collateral failure. The false negatives above were written and run. The whole gate then ran once on the final head. So the fold's changes were tested and were not read as new code by anyone but their author.
+None was known when the fold merged, and none could be found by a review, because no review read this fold before it merged. In place of one, each change was run. The two product fixes each turn a committed failing case green, on libSQL for the first and on three dialects for the second. The registry's self-test passed with 1448 live mutations, and a filtered audit of the 36 mutations this pull request registers caught each by its own verdict, with no collateral failure. The false negatives above were written and run. The whole gate then ran once on the final head. So the fold's changes were tested and were not read as new code by anyone but their author. One read followed the fold on 2026-11-08. It found 10 things, and PR5.5b answers them.
 
 Three defects of the fold were caught inside it and are not counted. The first red commit holds a type error in a helper of its case: a typecheck that failed was followed by the commit all the same, because the two were joined in one command line that did not stop, and the next commit types the helper. The lint refused the brand's declaration where it stood after its first use, before anything was committed. The first script of the false negatives stopped on a search of a log for a line a passing test does not print, and was run again with the finding asserted.
 
@@ -111,6 +111,8 @@ Deferred (recorded in BUILD.md):
 ## What this round still would not catch
 
 A builder of the purge exported through a module the entry case does not read would ship: the case names three modules. The property is that nothing the entry exports can build the marked statement, and nothing computes that.
+
+A caller that writes a `RetentionDialect` of its own and hands it to `createRetention` chooses two of the barrier's inputs: the clock of the batch the dialect opens, and the proof that a stamp is stored. With a clock ten years ahead and a proof that is always true, such a port deletes a task that completed a moment ago, which a store's own port keeps. The one read of this fold, on 2026-11-08, wrote and ran that. Nothing is changed for it: that caller runs its batch on a raw executor, which deletes any row with a statement of its own, so it is outside what the barrier holds. What was wrong is what three comments said, that nothing outside core chooses the barrier's inputs, and PR5.5b corrects them to say that a store's own port is the one way in for a caller that holds a port.
 
 A purge built inside core with windows written through a cast would ship. A brand is a compile-time fact.
 

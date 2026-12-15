@@ -3,6 +3,9 @@ import {
   REASON_INFRA_CAP,
   REASON_RELAUNCH_CAP,
   RELAUNCH_CAP,
+  PURGE_WALK_PAGE,
+  type PurgeWalkReport,
+  type Retention,
   type RetentionPolicy,
   SAGA_PHASE_CHECKPOINT,
   SAGA_ROLLBACK_PREFIX,
@@ -71,6 +74,122 @@ export const MATRIX_WRITE_LABELS = [
  * and failed tasks kept (DESIGN.md §3.12).
  */
 export const MATRIX_RETENTION_POLICY: RetentionPolicy = KEEPING_FAILED
+
+/** The walks one process of a cell runs over the retention port: a dry run, and a purge. */
+export interface MatrixPurgeWalks {
+  /** The dry run, which runs first, or null where the purge's listing must be the first sent. */
+  readonly dry: PurgeWalkReport | null
+  readonly purge: PurgeWalkReport
+}
+
+/**
+ * Core's one walk, as a dry run that reads what the barrier says of every candidate and
+ * then as a purge of each. A throw of the walk is the caller's: the walk answers a failed
+ * call in its report and throws nothing.
+ */
+async function matrixPurgeWalks(
+  retention: Retention,
+  dryFirst: boolean,
+): Promise<MatrixPurgeWalks> {
+  const walk = (execute: boolean) =>
+    purgeWalk(retention, Q, MATRIX_RETENTION_POLICY, { limit: 50, execute })
+  const dry = dryFirst ? await walk(false) : null
+  return { dry, purge: await walk(true) }
+}
+
+/** What a cell's retention phase did, for `matrixPurgeFindings` to judge. */
+export interface MatrixPurgePhase {
+  /** The cell's fault is a crash, which kills the workload's process, and not a duplicate. */
+  readonly crashed: boolean
+  /** The workload's process was alive when its retention phase began: it sent a listing. */
+  readonly reachedRetention: boolean
+  /** The walks of the workload's process, which the cell's fault can meet. */
+  readonly first: MatrixPurgeWalks
+  /**
+   * After a crash: how many candidates a listing sent outside the simulation found left,
+   * the walks of a new process over them, and how many tasks in a state the policy names
+   * stand after those walks. Null after a duplicate, which kills nothing.
+   */
+  readonly after: {
+    readonly left: number
+    readonly walks: MatrixPurgeWalks
+    readonly endedAfter: number
+  } | null
+}
+
+/**
+ * What the purge walks of one cell said that they may not. A cell with a finding fails.
+ *
+ * A walk answers a failed call and throws nothing, so what it did is read from its report.
+ * A unit is in doubt exactly when its purge was sent and not answered. A dry run that ran
+ * in a live process read a candidate, or it read nothing and showed nothing. A duplicate
+ * fails no walk. And after a crash a new process runs the walks again, as an operator's
+ * second command is a new process: both are answered, the dry run examines every candidate
+ * the first process left, the purge settles each of them, and when the crash met the first
+ * process inside its retention phase, it left a candidate to examine. Every task of the
+ * workload is a window old by then, so a task in a state the policy names that still
+ * stands is one the purge reported as kept.
+ */
+export function matrixPurgeFindings({
+  crashed,
+  reachedRetention,
+  first,
+  after,
+}: MatrixPurgePhase): string[] {
+  const findings: string[] = []
+  const failedAt = (walk: PurgeWalkReport | null) => walk?.failed?.call ?? null
+  const { failed } = first.purge
+  const inDoubt = first.purge.outcomeNotKnown.map(({ taskId }) => taskId)
+  const named = failed?.call === 'purgeUnit' ? [failed.taskId] : []
+  if (JSON.stringify(inDoubt) !== JSON.stringify(named)) {
+    findings.push(
+      `the purge that failed at ${failedAt(first.purge)} lists ${JSON.stringify(inDoubt)} as in doubt, and its failed call was for ${JSON.stringify(named)}`,
+    )
+  }
+  if (reachedRetention && first.dry !== null && first.dry.examined === 0) {
+    findings.push('the dry run of a live process examined no candidate')
+  }
+  if (!crashed && (failedAt(first.dry) !== null || failedAt(first.purge) !== null)) {
+    findings.push(
+      `a walk failed under a duplicate: the dry run at ${failedAt(first.dry)}, the purge at ${failedAt(first.purge)}`,
+    )
+  }
+  if (crashed !== (after !== null)) {
+    findings.push(
+      crashed ? 'no new process ran the purge after a crash' : 'a new process ran with no crash',
+    )
+  }
+  if (after !== null) {
+    const { left, walks, endedAfter } = after
+    if (failedAt(walks.dry) !== null || failedAt(walks.purge) !== null) {
+      findings.push(
+        `a walk of the new process was not answered: the dry run failed at ${failedAt(walks.dry)}, the purge at ${failedAt(walks.purge)}`,
+      )
+    }
+    if (walks.dry?.examined !== left) {
+      findings.push(
+        `the dry run of the new process examined ${walks.dry?.examined} candidates, and the first process left ${left}`,
+      )
+    }
+    const settled = walks.purge.taken.length + walks.purge.kept.length + walks.purge.gone.length
+    if (walks.purge.more || settled !== left) {
+      findings.push(
+        `the purge of the new process settled ${settled} of the ${left} candidates the first process left, and says more: ${walks.purge.more}`,
+      )
+    }
+    if (reachedRetention && left === 0) {
+      findings.push(
+        'a crash inside the retention phase left no candidate, so the purge run again had nothing to examine',
+      )
+    }
+    if (endedAfter !== walks.purge.kept.length) {
+      findings.push(
+        `${endedAfter} tasks in a state the policy names stand after the purge of the new process, which kept ${walks.purge.kept.length}`,
+      )
+    }
+  }
+  return findings
+}
 
 /** One write label of the matrix. */
 export type MatrixWriteLabel = (typeof MATRIX_WRITE_LABELS)[number]
@@ -566,12 +685,15 @@ async function assertEdgePostcondition(
  * other task still fails the cell, and so does any other violation that names the
  * excused one.
  */
+/** The label of the read by which `matrixHistoryViolations` finds the excused child. */
+export const MATRIX_JUDGE_READ = 'matrix-older-build'
+
 export async function matrixHistoryViolations(
   raw: SqlExecutor,
   endedByOlderBuild: ReadonlySet<string>,
 ): Promise<string[]> {
   const [tasks] = await raw.batch(
-    'matrix-older-build',
+    MATRIX_JUDGE_READ,
     [{ sql: 'SELECT task_id, state FROM tasks', args: [] }],
     'read',
   )
@@ -621,14 +743,16 @@ export async function runFaultMatrixCase(
     // excuses it only while its row is cancelled.
     const endedByOlderBuild = new Set<string>()
 
-    /** What a purge's report said wrongly of a unit in doubt, read once the workload is done. */
-    const purgeReports: string[] = []
+    /** The purge walks of the workload's process, and of the new one after a crash. */
+    const walked: { first?: MatrixPurgeWalks; second?: MatrixPurgeWalks } = {}
     world.actor('driver', async (simDb) => {
       const store = f.storeOver(simDb)
       const admin = f.adminOver(simDb)
       const operator = f.operatorReadsOver(simDb)
-      // Every call is fault-tolerant: a crash rejection means "this call's
-      // process died" — the workload carries on, like real traffic would.
+      // Every call tolerates a rejection, so the function runs to its end whatever the
+      // fault. A crash is the death of this process: the call it meets rejects, and so
+      // does every later call of this actor, so after a crash the rest of the workload
+      // sends nothing. What a later process finds is the second purge's to show, below.
       const go = async <T>(op: () => Promise<T>): Promise<T | null> => {
         try {
           return await op()
@@ -926,44 +1050,79 @@ export async function runFaultMatrixCase(
       // unit whole or gone, which the row checks below hold.
       now += SHORTEST_WINDOW_MS
       await go(() => admin.setFakeNowEpochMs(now))
-      const retention = f.retentionOver(simDb)
-      // Core's one walk, as a dry run that reads what the barrier says of every candidate
-      // and as a purge of each. A cell arms its fault in the walk it is about: a fault at
-      // the read of the barrier lands in the dry run, which runs first for that label, and
-      // a fault at the listing or at a purge lands in the purge, which runs first for
-      // every other. A call a fault ends is where its walk stops: the walk answers the
-      // failure and throws nothing. So the purge is run again, as an operator would run
-      // it, and the units a faulted purge left are purged after it.
-      const dry = () => go(() => purgeWalk(retention, Q, MATRIX_RETENTION_POLICY, { limit: 50 }))
-      const purge = () =>
-        go(() => purgeWalk(retention, Q, MATRIX_RETENTION_POLICY, { limit: 50, execute: true }))
-      if (label === 'purge-admission') await dry()
-      const purged = await purge()
-      if (purged !== null && purged.failed !== null) {
-        // What the report says of a unit in doubt: a purge that was sent and not answered
-        // names its unit, and a walk that failed at another call names none.
-        const inDoubt = purged.outcomeNotKnown.map(({ taskId }) => taskId)
-        const named = purged.failed.call === 'purgeUnit' ? [purged.failed.taskId] : []
-        if (JSON.stringify(inDoubt) !== JSON.stringify(named)) {
-          purgeReports.push(
-            `the purge that failed at ${purged.failed.call} lists ${JSON.stringify(inDoubt)} as in doubt, and its failed call was for ${JSON.stringify(named)}`,
-          )
-        }
-        await purge()
-      }
-      if (label !== 'purge-admission') await dry()
+      // Core's one walk, as a dry run and then as a purge. A cell arms its fault in the
+      // walk it is about. A fault at the read of the barrier lands in the dry run, and a
+      // fault at a purge lands in the purge. A fault at the listing must land in the purge
+      // too, so a `purge-candidates` cell runs no dry run before it. A call a fault ends is
+      // where its walk stops: the walk answers the failure and throws nothing, so a throw
+      // here fails the actor and the cell with it.
+      walked.first = await matrixPurgeWalks(f.retentionOver(simDb), label !== 'purge-candidates')
     })
     await world.run()
-    if (purgeReports.length > 0) throw new Error(`matrix ${cell}: ${purgeReports.join('; ')}`)
+    const { first } = walked
+    if (first === undefined) throw new Error(`matrix ${cell}: the workload ran no purge`)
+    const reachedRetention = world.trace.some(
+      (entry) => entry.actor === 'driver' && entry.label === 'purge-candidates',
+    )
 
     await assertEdgePostcondition(f.raw, preState, world.trace, cell)
 
     // (1) Nothing the fault did may have corrupted state, or left rows that
-    // ChildTasks.tla or Sagas.tla forbids.
-    const violations = await matrixHistoryViolations(f.raw, endedByOlderBuild)
-    if (violations.length > 0) {
-      throw new Error(`matrix ${cell}: ${violations.join('; ')}`)
+    // ChildTasks.tla or Sagas.tla forbids. The rows are judged as the workload's process
+    // left them, before a second process purges any, and again after it has.
+    const judgeTheRows = async (): Promise<void> => {
+      const violations = await matrixHistoryViolations(f.raw, endedByOlderBuild)
+      if (violations.length > 0) {
+        throw new Error(`matrix ${cell}: ${violations.join('; ')}`)
+      }
     }
+    await judgeTheRows()
+
+    // A crash is the death of the workload's process, and the simulation rejects every
+    // later call of a crashed actor: whatever that process sends after the crash does
+    // nothing. So the purge is run again by a new actor, as an operator's second command
+    // is a new process. It moves the clock itself, because a process that died before the
+    // retention phase did not, and it purges what the first left: the units of a purge a
+    // fault stopped, and whatever a crash at any other label left ended.
+    let after: MatrixPurgePhase['after'] = null
+    if (fault !== 'duplicate') {
+      await f.admin.setFakeNowEpochMs(now)
+      const listed = await f
+        .retentionOver(f.raw)
+        .purgeCandidates(Q, MATRIX_RETENTION_POLICY, { limit: PURGE_WALK_PAGE })
+      if (listed.next !== null) throw new Error(`matrix ${cell}: more candidates than one page`)
+      world.actor('second-purge', async (simDb) => {
+        walked.second = await matrixPurgeWalks(f.retentionOver(simDb), true)
+      })
+      await world.run()
+      if (walked.second === undefined) throw new Error(`matrix ${cell}: no second purge ran`)
+      const [ended] = await f.raw.batch(
+        'matrix:ended-after-the-purge',
+        [
+          {
+            sql: `SELECT COUNT(*) AS n FROM tasks
+                  WHERE queue = ? AND state IN ('completed', 'cancelled')`,
+            args: [Q],
+          },
+        ],
+        'read',
+      )
+      after = {
+        left: listed.candidates.length,
+        walks: walked.second,
+        endedAfter: Number(ended?.rows[0]?.n),
+      }
+    }
+    const findings = matrixPurgeFindings({
+      crashed: fault !== 'duplicate',
+      reachedRetention,
+      first,
+      after,
+    })
+    if (findings.length > 0) throw new Error(`matrix ${cell}: ${findings.join('; ')}`)
+    // A purge leaves each unit whole or gone, which the same checks hold of what stands.
+    if (after !== null) await judgeTheRows()
+
     // (2) The claim bound is a quantity invariant: state checkers cannot
     // see it, so the matrix asserts it directly.
     const [over] = await f.raw.batch('t', [

@@ -1004,6 +1004,51 @@ describe('a purge whose store answers otherwise than a clean run', () => {
     })
   })
 
+  it('takes a unit that a unit it lists as gone had kept: the purge of a failed parent is delivered twice, and its child goes in the same run', () =>
+    onDb('purge-gone-parent', async (db) => {
+      const { parent, child } = await childOfAFailedParent(db)
+      await aged(db)
+      // The child is listed first and kept. The second purge sent is its parent's.
+      const first = await purge(
+        db,
+        [...PURGE_EVERY_STATE, '--execute'],
+        faultAt({ label: 'purge-unit', occurrence: 2 }, 'duplicate'),
+      )
+      const left = await tasksLeft(db)
+      const again = await purge(db, [...PURGE_EVERY_STATE, '--execute'])
+      const said = ({ exit, answer }: Awaited<ReturnType<typeof purge>>) => ({
+        exit,
+        purged: idsOf(answer.purged),
+        kept: idsOf(answer.kept),
+        gone: idsOf(answer.gone),
+        examined: answer.examined,
+        more: answer.more,
+        finished: answer.finished,
+      })
+      expect({ first: said(first), left, again: said(again) }).toEqual({
+        first: {
+          exit: 0,
+          purged: [child],
+          kept: [],
+          gone: [parent],
+          examined: 3,
+          more: false,
+          finished: true,
+        },
+        left: [],
+        // A run that says no more remain leaves nothing for the same command line.
+        again: {
+          exit: 0,
+          purged: [],
+          kept: [],
+          gone: [],
+          examined: 0,
+          more: false,
+          finished: true,
+        },
+      })
+    }))
+
   it('prints the units that went before an outage, exits 6 and says where it stopped, and run again purges what is left', async () => {
     for (const fault of ['crash-before', 'crash-after'] as const) {
       await onDb(`purge-outage-${fault}`, async (db) => {
@@ -1241,7 +1286,7 @@ describe('after a purge', () => {
     }))
 })
 
-describe('one invocation is one pass, within its bounds', () => {
+describe('one invocation is one pass', () => {
   /**
    * A parent of one attempt that failed a second after its child completed, and plain
    * tasks that completed a second after that and so are listed last, all then years old.
@@ -1289,6 +1334,43 @@ describe('one invocation is one pass, within its bounds', () => {
         pairLeft: [],
         // The repeat takes nothing, and keeps the same unit for the same reason.
         again: { taken: [], kept: [keptForGood], more: false, finished: true },
+      })
+    }))
+
+  it('prints no reason the run made untrue: a child with a run in another queue under a failed parent the run purges is kept for that run alone, and a repeat says the same', () =>
+    onDb('purge-pass-stale-reason', async (db) => {
+      const { parent, child } = await failedParentAndChild(db)
+      await write(db, {
+        sql: "UPDATE runs SET queue = 'elsewhere' WHERE task_id = ?",
+        args: [child],
+      })
+      const dry = await purge(db, PURGE_EVERY_STATE)
+      const first = await purge(db, [...PURGE_EVERY_STATE, '--execute'])
+      const again = await purge(db, [...PURGE_EVERY_STATE, '--execute'])
+      const said = ({ answer }: { answer: PurgeAnswer }) => ({
+        taken: idsOf(answer.purged ?? answer.wouldPurge),
+        kept: (answer.kept ?? []).map(({ taskId, reasons }) => [taskId, reasons]),
+        examined: answer.examined,
+        more: answer.more,
+        finished: answer.finished,
+      })
+      const keptForItsRun = {
+        kept: [[child, ['run-in-another-queue']]],
+        more: false,
+        finished: true,
+      }
+      expect({ dry: said(dry), first: said(first), again: said(again) }).toEqual({
+        // A dry run deletes nothing, so both reasons are true of the child as it stands.
+        dry: {
+          taken: [parent],
+          kept: [[child, ['parent-can-run-again', 'run-in-another-queue']]],
+          examined: 2,
+          more: false,
+          finished: true,
+        },
+        // The run purges the parent and looks at the child again: the parent is no reason now.
+        first: { ...keptForItsRun, taken: [parent], examined: 3 },
+        again: { ...keptForItsRun, taken: [], examined: 1 },
       })
     }))
 

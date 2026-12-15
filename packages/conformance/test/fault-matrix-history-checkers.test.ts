@@ -2,6 +2,7 @@ import type { SqlExecutor } from '@durablerun/core'
 import { describe, expect, it } from 'vitest'
 import {
   type MatrixFault,
+  MATRIX_JUDGE_READ,
   type StoreFixtureFactory,
   matrixHistoryViolations,
   missingCompletionEvent,
@@ -82,15 +83,18 @@ function losingTheEventOf(taskName: string): StoreFixtureFactory {
   }
 }
 
-/** What a cell left behind, judged when the cell closes its fixture. */
+/** What the workload's process left behind, judged when the cell first judges its rows. */
 type Judged = { olderBuildsChild: string; nothingExcused: string[]; childExcused: string[] }
 
 /**
- * A fixture that, as the cell closes it, finds the child the workload ended through its
- * older build and asks the matrix's own judge about the rows twice: with nothing excused,
- * and with that child excused.
+ * A fixture that, when the cell first judges its rows, finds the child the workload ended
+ * through its older build and asks the matrix's own judge about the rows twice: with
+ * nothing excused, and with that child excused. That first judging reads the rows as the
+ * workload's process left them. After a crash a second process then purges what that
+ * process left ended, the older build's child among it, so the rows at the cell's close
+ * no longer hold the child.
  */
-function judgedAtClose(makeFixture: StoreFixtureFactory): {
+function judgedWhenTheCellJudges(makeFixture: StoreFixtureFactory): {
   makeFixture: StoreFixtureFactory
   judged: () => Judged
 } {
@@ -98,26 +102,30 @@ function judgedAtClose(makeFixture: StoreFixtureFactory): {
   return {
     makeFixture: async (seed, options) => {
       const f = await makeFixture(seed, options)
-      return {
-        ...f,
-        close: async () => {
-          const [children] = await f.raw.batch(
-            't',
-            [{ sql: `SELECT task_id FROM tasks WHERE task_name = 'ended-child'`, args: [] }],
-            'read',
-          )
-          const olderBuildsChild = String(children?.rows[0]?.task_id)
-          judged = {
-            olderBuildsChild,
-            nothingExcused: await matrixHistoryViolations(f.raw, new Set()),
-            childExcused: await matrixHistoryViolations(f.raw, new Set([olderBuildsChild])),
+      let judging = false
+      const raw: SqlExecutor = {
+        batch: async (label, statements, control) => {
+          if (label === MATRIX_JUDGE_READ && !judging) {
+            judging = true
+            const [children] = await f.raw.batch(
+              't',
+              [{ sql: `SELECT task_id FROM tasks WHERE task_name = 'ended-child'`, args: [] }],
+              'read',
+            )
+            const olderBuildsChild = String(children?.rows[0]?.task_id)
+            judged = {
+              olderBuildsChild,
+              nothingExcused: await matrixHistoryViolations(f.raw, new Set()),
+              childExcused: await matrixHistoryViolations(f.raw, new Set([olderBuildsChild])),
+            }
           }
-          await f.close()
+          return f.raw.batch(label, statements, control)
         },
       }
+      return { ...f, raw }
     },
     judged: () => {
-      if (judged === undefined) throw new Error('the cell never closed its fixture')
+      if (judged === undefined) throw new Error('the cell never judged its rows')
       return judged
     },
   }
@@ -148,7 +156,7 @@ describe('the fault matrix judges the rows a cell leaves by every checker', () =
   // The batch that records an older build's ending dies before it runs, so the child that
   // build ended is still terminal with no completion event when the cell is judged.
   it('excuses the child an older build ended while no await has recorded it, and the judge reports that child when nothing is excused', async () => {
-    const cell = judgedAtClose(makeLibsqlFixture)
+    const cell = judgedWhenTheCellJudges(makeLibsqlFixture)
     const outcome = await cellOutcome(cell.makeFixture, 'record-task-done', 'crash-before')
     const { olderBuildsChild, nothingExcused, childExcused } = cell.judged()
     expect({ outcome, nothingExcused, childExcused }).toEqual({
@@ -159,7 +167,7 @@ describe('the fault matrix judges the rows a cell leaves by every checker', () =
   })
 
   it('still rejects that cell when another terminal task has no completion event', async () => {
-    const cell = judgedAtClose(bentFixture)
+    const cell = judgedWhenTheCellJudges(bentFixture)
     const outcome = await cellOutcome(cell.makeFixture, 'record-task-done', 'crash-before')
     const { olderBuildsChild, childExcused } = cell.judged()
     expect({
@@ -179,7 +187,7 @@ describe('the fault matrix judges the rows a cell leaves by every checker', () =
   // live, no await of it answers, and the probe loop later ends it with an ordinary
   // `complete`. That batch owes the child its completion event like any other.
   it('holds the child to the rule in a cell where the older build never ended it', async () => {
-    const lost = judgedAtClose(losingTheEventOf('ended-child'))
+    const lost = judgedWhenTheCellJudges(losingTheEventOf('ended-child'))
     const outcome = await cellOutcome(lost.makeFixture, 'cancel-task', 'crash-before')
     const another = await cellOutcome(losingTheEventOf('child'), 'cancel-task', 'crash-before')
     expect(

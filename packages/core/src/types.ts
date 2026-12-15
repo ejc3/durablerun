@@ -63,9 +63,11 @@ export interface CancellationPolicy {
 export interface CancelOptions {
   /**
    * Cancel the task only while its saga has not begun. The store's compare-and-set carries
-   * that conjunct, so the check and the cancellation are one statement: a task that is
-   * rolling back is left as it is, and the call answers false. Left out or false, a
-   * cancellation halts a saga where it stands (DESIGN.md section 3.10).
+   * that conjunct, so no read of the caller's decides it: a task that is rolling back is
+   * left as it is, and the call answers false. One statement is not what keeps a saga that
+   * begins beside the call from being halted. How the store orders the cancel and the
+   * batch that begins the saga is, and DESIGN.md section 3.10 says how each store does.
+   * Left out or false, a cancellation halts a saga where it stands.
    */
   unlessSagaBegan?: boolean
 }
@@ -477,8 +479,9 @@ export interface Windowed<Row> extends Capped<Row> {
   /**
    * True when a row the window did not settle could be one the leg lists under the grace
    * it was asked with: a row it read that sorts after the last row the engine's statement
-   * answered and is old enough for the grace, or rows past a window that came back full
-   * whose last row is old enough. Such a row that the engine does not take is not listed
+   * answered and is old enough for the grace, or the one row read past the window, when it
+   * is old enough. No row past that one is older, and a window that holds every row there
+   * is has no row past it. Such a row that the engine does not take is not listed
    * until the rows ahead of it are taken. False says the window settled every row that is
    * old enough for the grace.
    */
@@ -490,8 +493,10 @@ export interface Windowed<Row> extends Capped<Row> {
  * so no claim takes it however long it has been due. The sweep takes it only by cancelling
  * its task, when the task is past its cancellation deadline and the sweep's scan takes
  * that task: `cancelOverdue` then lists the task. When the scan refuses the task,
- * `deadlineNotCancelled` lists it, and no sweep takes the run. It is read from the run's
- * own row, with no task joined, so it has no task name.
+ * `deadlineNotCancelled` lists it, and no sweep takes the run. Both of those are legs of
+ * the report of the task's queue. The run is read from its own row, with no task joined,
+ * so it has no task name and is listed in the report of the queue its own row names,
+ * which is another report when the two queues differ.
  */
 export interface UnadmittedRun {
   readonly runId: string

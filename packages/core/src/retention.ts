@@ -1,6 +1,6 @@
 import { spawningParent } from './child-tasks.js'
 import { MIN_RETENTION_SECONDS } from './contract.js'
-import { InvalidDurableStringError, PortRefusalError } from './errors.js'
+import { PortRefusalError } from './errors.js'
 import { type FencedBatch, type FencedResult, readRows } from './fenced-batch.js'
 import { TASK_INTRINSICS } from './intrinsics.js'
 import { byCodePoints, requireListLimit } from './operator-reads.js'
@@ -37,6 +37,7 @@ import {
   MAX_EPOCH_MS,
   PERSISTED_INTEGER_BOUNDS,
   decodeBoundedInteger,
+  refusedValue,
 } from './validate.js'
 
 const {
@@ -130,7 +131,7 @@ export function retentionWindowsMs(policy: RetentionPolicy): RetentionWindows {
       seconds > MAX_RETENTION_SECONDS
     ) {
       throw new PortRefusalError(
-        `retention policy ${member} must be a whole number of seconds from ${MIN_RETENTION_SECONDS} to ${MAX_RETENTION_SECONDS}, got ${stringFrom(seconds)}`,
+        `retention policy ${member} must be a whole number of seconds from ${MIN_RETENTION_SECONDS} to ${MAX_RETENTION_SECONDS}, got ${refusedValue(seconds)}`,
       )
     }
     return seconds * 1000
@@ -167,7 +168,7 @@ function startAfter(after: PurgeCursor | undefined): PurgeCursor {
     endedAtMs > MAX_EPOCH_MS
   ) {
     throw new PortRefusalError(
-      `purgeCandidates after.endedAtMs must be an integer epoch-ms in [0, ${MAX_EPOCH_MS}], got ${stringFrom(endedAtMs)}`,
+      `purgeCandidates after.endedAtMs must be an integer epoch-ms in [0, ${MAX_EPOCH_MS}], got ${refusedValue(endedAtMs)}`,
     )
   }
   return { endedAtMs, taskId: after.taskId }
@@ -203,12 +204,7 @@ async function purgeCandidates(
   options: PurgeCandidatesOptions,
 ): Promise<PurgeCandidates> {
   const windowsMs = retentionWindowsMs(policy)
-  // Options that were passed and are no object were refused by the port's check of its
-  // arguments. Options that were left out are refused here, as the same kind and in the
-  // same words, so a caller meets one refusal for options that are no object.
-  if (options === undefined) {
-    throw new InvalidDurableStringError('purgeCandidates[2] must be an object')
-  }
+  // The port's check of its arguments refused options that are no object, left out or not.
   const limit = requireListLimit(options.limit)
   const after = startAfter(options.after)
   const b = dialect.open.purgeCandidates()
@@ -413,23 +409,23 @@ async function purgeAdmission(
   return freeze({ holds: freeze(holds) })
 }
 
-/**
- * The retention port over one dialect, and the only implementation of it. Every method
- * the string table names is reached through `requireRetentionStrings`, put in front of it
- * here in one loop, as `createOperatorReads` does for the operator's reads. A refusal is a
- * rejected promise, as a store's is.
- */
 /** How deep an argument of the port holds objects: the options, and the cursor they hold. */
 const ARGUMENT_DEPTH = 2
 
 /**
  * One reading of an argument. An object is read member by member, each of its own
  * members once, into a frozen object that holds what was read, and an object a member
- * holds is read the same way. Everything behind the port then reads that copy: the check
- * of strings, and the method. So what the check read is what a batch binds, for every
- * member an argument has or gains, and a member that would answer its second reader
- * another value has no second reader. A member an argument only inherits is not read:
- * the port takes plain objects, and such a member is as one left out.
+ * holds is read the same way. The reading stops there, `ARGUMENT_DEPTH` objects deep:
+ * what a member of the second object holds is passed on as it is, and so is an array at
+ * any depth. The port reads no member that deep and no member of an array, so every
+ * member it reads today is read from the copy. A method that came to read a third object
+ * or an array would read the caller's own, and the depth is kept here by hand.
+ *
+ * Everything behind the port then reads the copy: the check of strings, and the method.
+ * So what the check read is what a batch binds, for a member of an argument or of an
+ * object the argument holds, one it gains included, and such a member has no second
+ * reader to answer another value. A member an argument only inherits is not read: the
+ * port takes plain objects, and such a member is as one left out.
  */
 function readOnce(value: unknown, depth: number): unknown {
   if (depth === 0 || typeof value !== 'object' || value === null || isArray(value)) return value
@@ -443,6 +439,12 @@ function readOnce(value: unknown, depth: number): unknown {
   return freeze(read)
 }
 
+/**
+ * The retention port over one dialect, and the only implementation of it. Every method
+ * the string table names is reached through `requireRetentionStrings`, put in front of it
+ * here in one loop, as `createOperatorReads` does for the operator's reads. A refusal is a
+ * rejected promise, as a store's is.
+ */
 export function createRetention(dialect: RetentionDialect): HeldRetention {
   const entries: Retention = {
     purgeCandidates: (queue, policy, options) => purgeCandidates(dialect, queue, policy, options),

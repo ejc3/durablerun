@@ -46,7 +46,7 @@ import {
   readOne,
   withFixture,
 } from './scenario.js'
-import { corpusVariantOf, readCorpusDescriptor } from './sql-corpus.js'
+import { corpusVariantsOf, readCorpus, readCorpusDescriptor } from './sql-corpus.js'
 
 const Q = 'q'
 const START_MS = 1_000_000
@@ -132,9 +132,10 @@ const failed = (childTaskId: string, end: ReadyChild['end']): ReadyChild => ({
  * a shape added there has no entry here and fails the inventory case by name. Reaching a
  * batch takes a scenario, so the paths are written by hand, and a second path through one
  * shape is listed where its pre-state differs: inside the rolling-back phase, or under a
- * worker's claim.
+ * worker's claim. A shape's list holds at least one path by its type, and the inventory
+ * case asks it again of the cases that are generated.
  */
-export const ENDINGS: Readonly<Record<string, readonly EndingPath[]>> = {
+export const ENDINGS: Readonly<Record<string, readonly [EndingPath, ...EndingPath[]]>> = {
   'complete/completed': [
     {
       path: 'a run its worker completes',
@@ -278,7 +279,10 @@ export function endingStampCases(): EndingStampCase[] {
 
 /** What a stamp case reads once a terminal batch has ended a task. */
 export interface EndingStamp {
-  /** The shape of the label's batch that was sent, as the corpus names it. */
+  /**
+   * The shape of the label's batch that was sent: the variant of the dialect's committed
+   * corpus whose statements the batch's are, text for text.
+   */
   readonly sent: string
   /** The statement the ended task's row names as the one that wrote it last. */
   readonly endedBy: string | null
@@ -306,8 +310,10 @@ function keeping(raw: SqlExecutor, label: string, kept: (readonly SqlStatement[]
  * End one task by one path at an instant of its own, and read what the ending left on the
  * task's row. The expected answer is written from what the scenario did: the clock it set,
  * the shape of the batch its path is listed under, and the statement that path names.
+ * `dialect` names the committed corpus the batch that was sent is compared with.
  */
 export async function endingStampCase(
+  dialect: string,
   makeFixture: StoreFixtureFactory,
   { label, variant, ending }: EndingStampCase,
 ): Promise<{ observed: EndingStamp; expected: EndingStamp }> {
@@ -332,12 +338,16 @@ export async function endingStampCase(
     )
     const [statements, ...more] = kept
     const stamp = parseFenceStamp(String(after?.fence_stamp))
+    const shapes =
+      statements === undefined ? [] : corpusVariantsOf(readCorpus(dialect), label, statements)
     return {
       observed: {
         sent:
           statements === undefined || more.length > 0
             ? `${kept.length} batches under ${label}`
-            : `${label}/${corpusVariantOf(readCorpusDescriptor(), label, statements)}`,
+            : shapes.length === 1
+              ? `${label}/${shapes[0]}`
+              : `a batch under ${label} that is ${shapes.length} of the shapes the corpus of ${dialect} holds`,
         endedBy: stamp.ok ? stamp.statement : null,
         stampedBeforeAtMs: storedInstant(before?.fence_at_ms),
         state: after?.state,
@@ -407,7 +417,13 @@ export async function terminalPreStateCase(
   }
   return {
     observed,
-    expected: { reachedTheEndedTask: true, fired: true, healthy: 'fulfilled', tasks },
+    expected: {
+      sentAfterTheTaskEnded: true,
+      fired: true,
+      healthy: 'fulfilled',
+      recordedTheUnrecordedTask: label === 'record-task-done',
+      tasks,
+    },
   }
 }
 
@@ -450,11 +466,13 @@ export async function endedChildReplayCase(
 }
 
 /**
- * What retention will rely on before any store can purge (DESIGN.md §3.12): the stamp a
- * unit's age is read from, and the row checks that see what a wrong purge would leave.
- * The stamp cases are generated from the shapes the corpus declares for the terminal batch
- * labels, and the cells from the write labels and the call shapes, so a shape, a label or
- * a call shape added to one of those lists is held here without a case being written.
+ * What retention relies on (DESIGN.md §3.12): the stamp a unit's age is read from, and the
+ * row checks that see what a wrong purge would leave. The cells over an ended task are
+ * generated from the write labels, so a write label added to that list is held here with
+ * no case written. The other two lists take a hand. A shape the corpus declares for a
+ * terminal label fails the inventory case until a path through it is written in
+ * `ENDINGS`, and a call shape added to `INVOCATION_SHAPES` stops the build until its cell
+ * is written in `ENDED_TASK_SHAPE_CELLS`.
  */
 export function retentionConformance(dialect: string, makeFixture: StoreFixtureFactory): void {
   describe(`retention conformance [${dialect}]`, () => {
@@ -462,16 +480,25 @@ export function retentionConformance(dialect: string, makeFixture: StoreFixtureF
       // The shapes are the corpus's and the paths are listed by hand, so this is what
       // fails when a terminal label's batch gains a shape and no case ends a task by it.
       it('ends a task through every shape a terminal label compiles to', () => {
+        const shapes = terminalBatchShapes().map(({ label, variant }) => `${label}/${variant}`)
+        // A shape is listed, and a case is generated for it: a shape listed with no path
+        // has an entry and no case.
+        const withACase = new Set(
+          endingStampCases().map(({ label, variant }) => `${label}/${variant}`),
+        )
         expect(
-          Object.keys(ENDINGS),
+          {
+            listed: Object.keys(ENDINGS),
+            withACase: shapes.filter((shape) => withACase.has(shape)),
+          },
           'mutation-verdict:behavior:retention-every-terminal-batch-shape-has-a-stamp-case',
-        ).toEqual(terminalBatchShapes().map(({ label, variant }) => `${label}/${variant}`))
+        ).toEqual({ listed: shapes, withACase: shapes })
       })
 
       for (const stampCase of endingStampCases()) {
         const { label, variant, ending } = stampCase
         it(`${label}/${variant}, ${ending.path}: the batch stamps the task it ends with the ending instant`, async () => {
-          const { observed, expected } = await endingStampCase(makeFixture, stampCase)
+          const { observed, expected } = await endingStampCase(dialect, makeFixture, stampCase)
           expect(
             observed,
             'mutation-verdict:behavior:terminal-batch-stamps-the-ending-instant',
@@ -485,7 +512,10 @@ export function retentionConformance(dialect: string, makeFixture: StoreFixtureF
         for (const state of ENDED_PRE_STATES) {
           it(terminalPreStateTitle(label, state), async () => {
             const { observed, expected } = await terminalPreStateCase(makeFixture, label, state)
-            expect(observed).toEqual(expected)
+            expect(
+              observed,
+              'mutation-verdict:behavior:write-label-cell-over-an-ended-task',
+            ).toEqual(expected)
           })
         }
       }
