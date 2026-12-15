@@ -5,11 +5,19 @@ import {
   StoreUnavailableError,
   taskDoneEventName,
 } from '@durablerun/core'
-import { retention } from '@durablerun/store-libsql'
+import { LibsqlSchedulerStore, retention } from '@durablerun/store-libsql'
 import { describe, expect, it } from 'vitest'
 import { type ChildTask, type TaskRegistry, runClaimedRun } from '../src/index.js'
 import { expectCleanRows } from './clean-rows.js'
-import { Q, claimAndRun, claimInvocation, fx, invocationOf, registry } from './worker-harness.js'
+import {
+  Q,
+  claimAndRun,
+  claimInvocation,
+  fx,
+  invocationOf,
+  registry,
+  watchingWakes,
+} from './worker-harness.js'
 
 type Fixture = Awaited<ReturnType<typeof fx>>
 
@@ -440,9 +448,16 @@ describe('child tasks through the SDK', () => {
           await f.advance(61_000)
           await f.store.sweep(Q, 10)
         } else {
-          await f.store.activate(Q, due.runId, due.claimToken, due.claimGen)
+          // This pass is played by hand and stores no answer of its wake, which a pass of this
+          // SDK never leaves out. So it has a watched store of its own, and its one breach is
+          // what the case means to make: a later run is handed the wake.
+          const byHand = watchingWakes(new LibsqlSchedulerStore(f.raw, f.ids))
+          await byHand.store.activate(Q, due.runId, due.claimToken, due.claimGen)
           const retry = way === 'a retry successor' ? { delaySeconds: 0 } : null
-          await f.store.fail(Q, due.runId, due.claimToken, '{"name":"Boom"}', retry)
+          await byHand.store.fail(Q, due.runId, due.claimToken, '{"name":"Boom"}', retry)
+          expect(byHand.violations).toEqual([
+            `the pass that was handed a wake for '$await-task:${child.taskId}' called fail before it stored the wake's answer`,
+          ])
         }
         // The child ends while nothing waits on it. A run of the holder claimed beside the
         // child's is not launched: its lease lapses and the sweep reopens it.

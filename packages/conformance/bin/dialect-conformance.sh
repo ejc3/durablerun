@@ -36,6 +36,7 @@ DURABLERUN_CONFORMANCE_DIALECTS="$dialect" pnpm exec vitest run \
   packages/cli/test/drill.test.ts \
   packages/cli/test/purge-twin.test.ts \
   packages/cli/test/selftest.test.ts \
+  packages/sdk/test/wake-answer.test.ts \
   --reporter=default --reporter=json --outputFile.json="$report" || code=$?
 
 python3 - "$report" "$dialect" "$code" <<'PY'

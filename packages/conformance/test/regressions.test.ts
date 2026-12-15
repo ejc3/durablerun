@@ -327,29 +327,6 @@ describe('transition-layer review regressions (second round)', () => {
     await f.close()
   })
 
-  it('a launch deferral keeps a carried event wake for the next claimer', async () => {
-    const f = await makeLibsqlFixture('wake-preserve')
-    await f.admin.setFakeNowEpochMs(1_000_000)
-    await f.store.spawn(Q, 'job', '{}')
-    const [run] = await f.store.claim(Q, 'w1', { leaseSeconds: 60, limit: 1 })
-    if (!run) throw new Error('claim')
-    // A carried wake arrives with the claim (as the event emit will park it).
-    await f.raw.batch('t', [
-      {
-        sql: `UPDATE runs SET wake_event = 'e1', event_payload = '{"x":1}', wake_step = '$await:e1' WHERE run_id = ?`,
-        args: [run.runId],
-      },
-    ])
-    // §3.2 deferral: a worker that cannot dispatch this task defers before
-    // activation WITHOUT consuming anything; the wake survives for a capable claimer.
-    await f.store.deferLaunch(Q, run.runId, run.claimToken, run.claimGen, 1)
-    await f.admin.setFakeNowEpochMs(1_001_000)
-    const [again] = await f.store.claim(Q, 'w2', { leaseSeconds: 60, limit: 1 })
-    expect(again?.runId).toBe(run.runId)
-    expect(again?.wake).toMatchObject({ payloadJson: '{"x":1}' })
-    await f.close()
-  })
-
   it('spawn under an id collision with a terminal task creates no run (rule 6)', async () => {
     // Codex PR#11 round 6: the initial-run INSERT selected a bare task_id
     // even when the task insert lost (idempotency conflict). With an injected
@@ -556,37 +533,6 @@ describe('transition-layer review regressions (first round)', () => {
       { sql: `SELECT COUNT(*) AS n FROM checkpoints WHERE task_id = ?`, args: [other.taskId] },
     ])
     expect(Number(rows?.rows[0]?.n)).toBe(0)
-    await f.close()
-  })
-
-  it('a consumed event wake is cleared by reschedule — timer wakes do not replay it', async () => {
-    const f = await makeLibsqlFixture('wake-consume')
-    await f.admin.setFakeNowEpochMs(1_000_000)
-    await f.store.spawn(Q, 'job', '{}')
-    let [run] = await f.store.claim(Q, 'w1', { leaseSeconds: 60, limit: 1 })
-    if (!run) throw new Error('claim 1')
-    await f.store.activate(Q, run.runId, run.claimToken, run.claimGen)
-    // Park a wake (as the event emit will), fail with retry so it carries.
-    await f.raw.batch('t', [
-      {
-        sql: `UPDATE runs SET wake_event = 'e1', event_payload = '{"x":1}', wake_step = '$await:e1' WHERE run_id = ?`,
-        args: [run.runId],
-      },
-    ])
-    await f.store.fail(Q, run.runId, run.claimToken, '{"name":"Boom"}', { delaySeconds: 0 })
-    // The successor's claim presents the carried wake — correct (§3.8.2)...
-    ;[run] = await f.store.claim(Q, 'w2', { leaseSeconds: 60, limit: 1 })
-    if (!run) throw new Error('claim 2')
-    expect(run.wake).toBeDefined()
-    const activated = await f.store.activate(Q, run.runId, run.claimToken, run.claimGen)
-    if (!activated) throw new Error('activate')
-    // ...the worker processes it and sleeps. The wake is now CONSUMED.
-    await f.store.reschedule(Q, run.runId, run.claimToken, { inSeconds: 10 })
-    await f.admin.setFakeNowEpochMs(1_020_000)
-    const [timerWake] = await f.store.claim(Q, 'w3', { leaseSeconds: 60, limit: 1 })
-    expect(timerWake?.runId).toBe(run.runId)
-    // A pure timer wake must NOT re-present the consumed event.
-    expect(timerWake?.wake).toBeUndefined()
     await f.close()
   })
 

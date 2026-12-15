@@ -4421,9 +4421,9 @@ MUTATION_SPECS = [
         "sdk-malformed-checkpoint-stops-pump",
         "packages/sdk/src/run-worker.ts",
         "  try {\n"
-        "    let checkpoints: Awaited<ReturnType<SchedulerStore['getCheckpoints']>>\n"
+        "    let checkpoints: Awaited<ReturnType<typeof replayCheckpoints>>\n"
         "    try {\n"
-        "      checkpoints = await store.getCheckpoints(queue, run.taskId, run.attempt)\n"
+        "      checkpoints = await replayCheckpoints(store, queue, run)\n"
         "    } catch (error) {\n"
         "      return trustedStoreOutcome(error)\n"
         "    }\n"
@@ -4437,9 +4437,9 @@ MUTATION_SPECS = [
         "      taskControls.issuer,\n"
         "      userAttempt,\n"
         "    )\n",
-        "  let checkpoints: Awaited<ReturnType<SchedulerStore['getCheckpoints']>>\n"
+        "  let checkpoints: Awaited<ReturnType<typeof replayCheckpoints>>\n"
         "  try {\n"
-        "    checkpoints = await store.getCheckpoints(queue, run.taskId, run.attempt)\n"
+        "    checkpoints = await replayCheckpoints(store, queue, run)\n"
         "  } catch (error) {\n"
         "    return trustedStoreOutcome(error)\n"
         "  }\n"
@@ -13235,8 +13235,8 @@ MUTATION_SPECS.extend(
         (
             "saga-sdk-await-is-frozen",
             "packages/sdk/src/context.ts",
-            "    // Ahead of the carried wake: consuming one commits a memo, which is forward progress.\n    this.refuseForwardProgress()\n",
-            "    // Ahead of the carried wake: consuming one commits a memo, which is forward progress.\n",
+            "    this.refuseForwardProgress()\n    return undefined\n",
+            "    return undefined\n",
             "a rollback pass asks the store to register a wait, and the store's refusal reads as a lost lease",
         ),
         (
@@ -14707,7 +14707,7 @@ MUTATION_SPECS.extend(
         (
             "order-marker-is-stored-for-a-sleep-pending-beside-a-call",
             "packages/sdk/src/context.ts",
-            "    if (this.#overlapped(span)) await this.#recordOrder(this.#order.reserve(), key)\n",
+            "    if (this.#overlapped(span) || this.#order.owesRecorded) {\n      await this.#recordOrder(this.#order.reserve(), key)\n    }\n",
             "    // MUTATION: a sleep made beside another call stores no marker\n",
             "a sleep that was made beside another call has no place among the results, so a replay wakes it in call order and a flow that awaited something else can make its next call in the other order",
         ),
@@ -15086,9 +15086,9 @@ MUTATION_SPECS.extend(
         (
             "a-wait-is-judged-by-the-results-handed-over-since-it-began",
             "packages/sdk/src/delivery-order.ts",
-            "    if (this.#waitingCount === 0) this.#beatProgress = this.#progress\n",
-            "    // MUTATION: a wait is judged by the results handed over since the last beat\n",
-            "a wait that begins after results were handed over is not stuck at the next beat, so a replay that skips a call is held for a second beat",
+            "    this.#beatProgress = this.#progress\n    this.wake()\n    this.notifyIdle()\n",
+            "    // MUTATION: a wait is judged by the results handed over since the last beat\n    this.wake()\n    this.notifyIdle()\n",
+            "a call that still waits after the turn that followed a recorded result is not stuck at the next beat, so a replay that skips a call is held for a second beat",
         ),
         (
             "a-held-rollback-replay-waits-for-the-release",
@@ -24553,6 +24553,344 @@ VERDICTS["cli-inspect-prints-what-is-not-readable"] = ExpectedVerdict(
     "inspect on libSQL prints a corrupt row where it stands and exits 10, so a script does not read it as a clean answer",
     "mutation-verdict:behavior:cli-inspect-exits-10-for-a-corrupt-row",
 )
+MUTATION_SPECS.extend(
+    (
+        (
+            "the-answer-of-a-wake-is-stored-before-the-task-function-runs",
+            "packages/sdk/src/context.ts",
+            "  await put(wake.step, EVENT_MEMO_LABEL, memoOfWake(wake))\n",
+            "  // MUTATION: the marker is stored and the answer is not\n",
+            "a pass that is handed a wake stores no answer for it before the task function runs, so a suspension by another flow clears the wake and the await registers again",
+        ),
+    )
+)
+VERDICTS["the-answer-of-a-wake-is-stored-before-the-task-function-runs"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "a context is made only of the checkpoints that were loaded with the answer of its wake stores the marker and then the answer before the task function runs, and stores nothing where the answer is",
+    "mutation-verdict:behavior:the-answer-of-a-wake-is-stored-before-the-task-function-runs",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "the-answer-of-a-wake-is-stored-as-a-recorded-result",
+            "packages/sdk/src/context.ts",
+            "  await put(`${ORDER_PREFIX}${highest + 1}`, ORDER_MARKER_LABEL, wake.step)\n",
+            "  // MUTATION: the answer is stored with no marker\n",
+            "the answer of a wake is stored with no order number, so a replay hands it over ahead of results that were recorded before it",
+        ),
+    )
+)
+VERDICTS["the-answer-of-a-wake-is-stored-as-a-recorded-result"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "a context is made only of the checkpoints that were loaded with the answer of its wake stores the answer under a number: of two flows that share a step name, one behind a sleep that started first and one behind the await, each is handed the step it ran",
+    "mutation-verdict:behavior:the-answer-of-a-wake-is-stored-as-a-recorded-result",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "the-loader-adds-the-answer-of-a-wake-to-its-own-copy-of-the-list",
+            "packages/sdk/src/context.ts",
+            "  const checkpoints = [...(await store.getCheckpoints(queue, run.taskId, run.attempt))]\n",
+            "  const checkpoints = await store.getCheckpoints(queue, run.taskId, run.attempt) // MUTATION: the list of the store\n",
+            "the loader adds the marker and the answer of a wake to the list the store answered with, so a store that keeps that list holds rows it did not read, and a store that freezes it is left with the marker stored and no answer",
+        ),
+    )
+)
+VERDICTS["the-loader-adds-the-answer-of-a-wake-to-its-own-copy-of-the-list"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "a context is made only of the checkpoints that were loaded with the answer of its wake loads from a store that keeps the list it answers with, and from one that freezes it: the answer is stored and the list of the store is left as it was",
+    "mutation-verdict:behavior:the-loader-adds-the-answer-of-a-wake-to-its-own-copy-of-the-list",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "a-wake-whose-answer-is-stored-is-left-alone",
+            "packages/sdk/src/context.ts",
+            "    if (name === wake.step || name === SAGA_PHASE_CHECKPOINT) return\n",
+            "    if (name === SAGA_PHASE_CHECKPOINT) return\n",
+            "a pass that is handed again a wake whose answer is stored stores it a second time under a new number, so the result changes place between passes",
+        ),
+    )
+)
+VERDICTS["a-wake-whose-answer-is-stored-is-left-alone"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "a context is made only of the checkpoints that were loaded with the answer of its wake stores the marker and then the answer before the task function runs, and stores nothing where the answer is",
+    "mutation-verdict:behavior:a-wake-whose-answer-is-stored-is-left-alone",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "a-rollback-pass-stores-nothing-for-its-wake",
+            "packages/sdk/src/context.ts",
+            "    if (name === wake.step || name === SAGA_PHASE_CHECKPOINT) return\n",
+            "    if (name === wake.step) return\n",
+            "a pass of a task that is rolling back asks the store to store its wake's answer, and the store's refusal ends the pass as a lost lease",
+        ),
+    )
+)
+VERDICTS["a-rollback-pass-stores-nothing-for-its-wake"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "a context is made only of the checkpoints that were loaded with the answer of its wake stores nothing for the wake of a task that is rolling back",
+    "mutation-verdict:behavior:a-rollback-pass-stores-nothing-for-its-wake",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "a-context-is-made-only-of-loaded-checkpoints",
+            "packages/sdk/src/context.ts",
+            "    if (loadedFor.get(checkpoints) !== run) {\n",
+            "    if (loadedFor.get(checkpoints) !== run && loadedFor.has(checkpoints)) {\n",
+            "a context is made of checkpoints read straight from the store, so a pass can replay without its wake's answer stored",
+        ),
+    )
+)
+VERDICTS["a-context-is-made-only-of-loaded-checkpoints"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "a context is made only of the checkpoints that were loaded with the answer of its wake refuses checkpoints that were read from the store without the loader, and ones loaded for another run",
+    "mutation-verdict:behavior:a-context-is-made-only-of-loaded-checkpoints",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "a-context-is-made-of-the-checkpoints-loaded-for-its-run",
+            "packages/sdk/src/context.ts",
+            "    if (loadedFor.get(checkpoints) !== run) {\n",
+            "    if (!loadedFor.has(checkpoints)) {\n",
+            "a context is made of the checkpoints loaded for another run, so a pass can replay without its own wake's answer stored",
+        ),
+    )
+)
+VERDICTS["a-context-is-made-of-the-checkpoints-loaded-for-its-run"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "a context is made only of the checkpoints that were loaded with the answer of its wake refuses checkpoints that were read from the store without the loader, and ones loaded for another run",
+    "mutation-verdict:behavior:a-context-is-made-of-the-checkpoints-loaded-for-its-run",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "a-loaded-list-makes-one-context",
+            "packages/sdk/src/context.ts",
+            "    loadedFor.delete(checkpoints)\n",
+            "    // MUTATION: a loaded list makes any number of contexts\n",
+            "one loaded list makes a second context, so a pass can replay from checkpoints that were read for another pass",
+        ),
+    )
+)
+VERDICTS["a-loaded-list-makes-one-context"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "a context is made only of the checkpoints that were loaded with the answer of its wake refuses a list that has made a context",
+    "mutation-verdict:behavior:a-loaded-list-makes-one-context",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "the-watch-fails-a-pass-that-ends-before-its-wake-is-answered",
+            "packages/sdk/test/worker-harness.ts",
+            "        owed.delete(token)\n        violations.push(\n",
+            "        owed.delete(token)\n        void String(\n",
+            "the watch says nothing of a pass that ends, or stores something else, before it stores its wake's answer, so the loss the watch was built for passes every test of the SDK",
+        ),
+    )
+)
+VERDICTS["the-watch-fails-a-pass-that-ends-before-its-wake-is-answered"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "the watch on every store a test of the SDK builds fails a pass that is handed a wake and suspends for a sleep before it stores the wake's answer",
+    "mutation-verdict:behavior:the-watch-fails-a-pass-that-ends-before-its-wake-is-answered",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "the-watch-fails-a-pass-that-stores-another-answer-than-its-wake",
+            "packages/sdk/test/worker-harness.ts",
+            "                expect(JSON.parse(stateJson)).toEqual(wake.memo)\n",
+            "                // MUTATION: any state under the step is the answer\n",
+            "the watch takes any state stored under the wake's step as its answer, so a pass that stores a payload for a timeout passes",
+        ),
+    )
+)
+VERDICTS["the-watch-fails-a-pass-that-stores-another-answer-than-its-wake"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "the watch on every store a test of the SDK builds passes a pass that stores the marker and the answer first, and fails one that stores another answer",
+    "mutation-verdict:behavior:the-watch-fails-a-pass-that-stores-another-answer-than-its-wake",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "the-watch-fails-a-wait-registered-again-for-a-stored-answer",
+            "packages/sdk/test/worker-harness.ts",
+            "          if (answered.has(answer(String(args[1]), String(args[4])))) {\n",
+            "          if (false) {\n",
+            "the watch says nothing of a wait that is registered again for an answer a pass stored, so a task that waits twice for one event passes",
+        ),
+    )
+)
+VERDICTS["the-watch-fails-a-wait-registered-again-for-a-stored-answer"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "the watch on every store a test of the SDK builds fails a wait that is registered again for an answer a pass stored",
+    "mutation-verdict:behavior:the-watch-fails-a-wait-registered-again-for-a-stored-answer",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "the-watch-fails-an-answer-of-a-wake-stored-with-no-marker",
+            "packages/sdk/test/worker-harness.ts",
+            "            if (!wake.marked) {\n",
+            "            if (false) {\n",
+            "the watch says nothing of an answer of a wake that is stored with no order marker before it, so a loader that stores the answer with no number passes every test of the SDK that reads only the watch",
+        ),
+    )
+)
+VERDICTS["the-watch-fails-an-answer-of-a-wake-stored-with-no-marker"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "the watch on every store a test of the SDK builds fails a pass that stores the answer of its wake with no marker before it, and one that stores the marker under another number than the next",
+    "mutation-verdict:behavior:the-watch-fails-an-answer-of-a-wake-stored-with-no-marker",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "the-watch-fails-a-marker-under-another-number-than-the-next",
+            "packages/sdk/test/worker-harness.ts",
+            "            if (name !== `$order:${wake.next}`) {\n",
+            "            if (false) {\n",
+            "the watch takes the marker of the answer of a wake under any number, so a loader that stores it over a recorded number passes the watch",
+        ),
+    )
+)
+VERDICTS["the-watch-fails-a-marker-under-another-number-than-the-next"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "the watch on every store a test of the SDK builds fails a pass that stores the answer of its wake with no marker before it, and one that stores the marker under another number than the next",
+    "mutation-verdict:behavior:the-watch-fails-a-marker-under-another-number-than-the-next",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "a-sleep-takes-a-number-while-a-recorded-result-is-unhanded",
+            "packages/sdk/src/context.ts",
+            "    if (this.#overlapped(span) || this.#order.owesRecorded) {\n",
+            "    if (this.#overlapped(span)) {\n",
+            "a sleep made while a recorded result is still unhanded takes no number, so a replay runs the sleeping flow's next call ahead of the flow that result belongs to, and two flows that share a step name are handed each other's step",
+        ),
+    )
+)
+VERDICTS["a-sleep-takes-a-number-while-a-recorded-result-is-unhanded"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "flows that share a step name, one behind a sleep and one behind an await that times out [libsql] the sleeping flow started first, on a store whose suspension takes three turns: each flow is handed the step it ran",
+    "mutation-verdict:behavior:a-sleep-takes-a-number-while-a-recorded-result-is-unhanded",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "a-pass-hands-no-numbered-result-over-before-a-turn",
+            "packages/sdk/src/delivery-order.ts",
+            "    this.#turn = turn\n    this.oweTurn()\n",
+            "    this.#turn = turn // MUTATION: the first number of a pass is handed over with no turn first\n",
+            "a pass hands its first numbered result over in the turn of the event loop it started in, so the flow that is handed it races the flows that were handed a result with no number by the promise turns each takes, and two flows that share a step name are handed each other's step on a replay",
+        ),
+    )
+)
+VERDICTS["a-pass-hands-no-numbered-result-over-before-a-turn"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/replay-equivalence.test.ts",
+    "replay equivalence (generated programs x fault points x adversarial values) a flow that sleeps and a flow that awaits an event that times out, each then recording in a step under one name: an outage at every store call ends with each flow's own result",
+    "mutation-verdict:behavior:a-pass-hands-no-numbered-result-over-before-a-turn",
+)
+MUTATION_SPECS.extend(
+    (
+        (
+            "a-pass-that-is-handed-no-wake-owes-its-first-turn-too",
+            "packages/sdk/src/run-worker.ts",
+            "    bindTurn(ctx, () => clock.yieldTurn())\n",
+            "    let unturned = run.wake === undefined // MUTATION: only a pass that is handed a wake waits a turn first\n    bindTurn(ctx, () => {\n      if (!unturned) return clock.yieldTurn()\n      unturned = false\n      return Promise.resolve()\n    })\n",
+            "a pass that is handed no wake hands its first numbered result over in the turn of the event loop it started in, where the pass that stored what followed that result waited a turn first, so two flows that share a step name are handed each other's step by the pass after",
+        ),
+    )
+)
+VERDICTS["a-pass-that-is-handed-no-wake-owes-its-first-turn-too"] = ExpectedVerdict(
+    "behavior",
+    "packages/sdk/test/wake-answer.test.ts",
+    "flows that share a step name, one behind a sleep and one behind an await that times out [libsql] the sleep suspends first, the sleeping flow started first, on a store that answers at once, the awaiting flow 0 turns and the sleeping flow 6 turns before its step, and then a sleep: the pass after the sleep hands each flow the step it ran",
+    "mutation-verdict:behavior:a-pass-that-is-handed-no-wake-owes-its-first-turn-too",
+)
+
+# What a transition leaves of the wake a run holds (DESIGN.md S3.4, specs/Scheduler.tla's
+# WakeConsumedByItsPass, PayloadAuthority and WakeEventAuthority). The pass that was handed
+# a wake consumes it when it ends without failing. A launch deferral and the reopen of a
+# lost launch end no pass, and keep it. One condition for each statement that decides it,
+# and each is caught by a case every dialect runs.
+MUTATION_SPECS.extend(
+    (
+        (
+            "suspension-consumes-the-wake",
+            "packages/core/src/statements/suspend.ts",
+            "        ...CLEARED_WAKE_COLUMNS,\n",
+            "        // MUTATION: a suspension keeps the wake\n",
+            "a run that was woken and then sleeps keeps its wake columns, so the claim after the timer hands the worker the old wake again",
+        ),
+        (
+            "completion-consumes-the-wake",
+            "packages/core/src/statements/complete.ts",
+            "        ...CLEARED_WAKE_COLUMNS,\n",
+            "        // MUTATION: a completion keeps the wake\n",
+            "a completed run keeps the wake its worker was handed, so a run that ended still holds an event's payload",
+        ),
+        (
+            "launch-deferral-keeps-the-wake",
+            "packages/core/src/statements/claim-receipt.ts",
+            "      .set((eb) => parkAssignments(eb, binds.wakeAt))\n",
+            "      .set((eb) => ({ ...parkAssignments(eb, binds.wakeAt), wake_event: null, event_payload: null, wake_step: null }))\n",
+            "a build with no handler for the task defers the launch and clears the wake no worker was handed, so a timeout the run was woken by is forgotten and its await waits a whole timeout again",
+        ),
+        (
+            "lost-launch-reopen-keeps-the-wake",
+            "packages/core/src/statements/sweep.ts",
+            "        relaunch_count: eb('relaunch_count', '+', 1),\n",
+            "        relaunch_count: eb('relaunch_count', '+', 1),\n        wake_event: null,\n        event_payload: null,\n        wake_step: null,\n",
+            "the sweep reopens a run whose launch was lost and clears the wake no worker was handed, so a timeout the run was woken by is forgotten and its await waits a whole timeout again",
+        ),
+    )
+)
+VERDICTS["suspension-consumes-the-wake"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "scheduler conformance [libsql] events (the TLC-verified emit/await protocol) a wake is consumed by the transition that ends the pass it was handed to every suspension of the worker that was handed a wake clears it, and the next claim hands none",
+    "mutation-verdict:behavior:suspension-consumes-the-wake",
+    "packages/conformance/src/suite.ts",
+)
+VERDICTS["completion-consumes-the-wake"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "scheduler conformance [libsql] events (the TLC-verified emit/await protocol) a wake is consumed by the transition that ends the pass it was handed to completing clears the wake the worker was handed",
+    "mutation-verdict:behavior:completion-consumes-the-wake",
+    "packages/conformance/src/suite.ts",
+)
+VERDICTS["launch-deferral-keeps-the-wake"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "scheduler conformance [libsql] events (the TLC-verified emit/await protocol) a wake is consumed by the transition that ends the pass it was handed to a launch deferral ends no pass: it keeps the wake, and the next claim hands it again",
+    "mutation-verdict:behavior:launch-deferral-keeps-the-wake",
+    "packages/conformance/src/suite.ts",
+)
+VERDICTS["lost-launch-reopen-keeps-the-wake"] = ExpectedVerdict(
+    "behavior",
+    "packages/conformance/test/libsql.test.ts",
+    "scheduler conformance [libsql] events (the TLC-verified emit/await protocol) a wake is consumed by the transition that ends the pass it was handed to a lost launch ends no pass: the reopen keeps the wake, and the next claim hands it again",
+    "mutation-verdict:behavior:lost-launch-reopen-keeps-the-wake",
+    "packages/conformance/src/suite.ts",
+)
 
 MUTATIONS = [
     Mutation(
@@ -25887,6 +26225,18 @@ STATIC_VERDICT_TITLE_LIVE_ENROLLMENT_FAULT = (
 )
 
 DYNAMIC_BEHAVIOR_VERDICT_TITLE_REASONS = {
+    "the-watch-fails-a-pass-that-ends-before-its-wake-is-answered": (
+        "the case runs once for each call a pass can make ahead of its answer, and its title carries the call"
+    ),
+    "a-sleep-takes-a-number-while-a-recorded-result-is-unhanded": (
+        "the suite runs once for each selected dialect, and its describe title carries the dialect; the case runs once for each order and store, and its title carries both"
+    ),
+    "a-pass-hands-no-numbered-result-over-before-a-turn": (
+        "the case runs once for each program of ordered flows, and its title carries the program"
+    ),
+    "a-pass-that-is-handed-no-wake-owes-its-first-turn-too": (
+        "the suite runs once for each selected dialect, and its describe title carries the dialect; the case runs once for each first suspension, order, store and pair of turn counts, and its title carries them"
+    ),
     "cli-purge-keeps-no-unit-its-run-freed": (
         "the case runs once for each selected dialect, and its title carries the dialect"
     ),
@@ -28573,7 +28923,7 @@ def self_test(fault: str | None = None, *, check_live_inventory: bool) -> int:
             failures.append(
                 "the registry's MySQL access numbers differ from the executor's list"
             )
-        if len(MUTATIONS) != 1658:
+        if len(MUTATIONS) != 1678:
             failures.append("the live mutation inventory cardinality changed")
         if (
             len(STORE_LIBSQL_TYPECHECK_MUTATION_NAMES) != 18

@@ -272,9 +272,9 @@ jobs:
               ),
               (
                   'scripts/published-surface-v0.1.0-alpha.1.json',
-                  'dad0f5ca4450cf395c5c161d9626c2a85d43afb577eee573b952beb3cdbfeb4f',
                   '224dd070b486711207ac36e8e7c5947c67f3681314985fab495b200756903825',
-                  'FENCE_RELATIONS is recorded with the two relations a purge follows, and FencedBatch with the generated statements that take no set',
+                  '8eeaf047d571033ed089220d599dcdba8c8fcda1f4a27312c89824bc09ee91ce',
+                  'ReplayContext is recorded with the checkpoints its constructor takes, which are the list replayCheckpoints loaded for its run, and without the wake it no longer reads',
               ),
           )
           def sha(data):
@@ -408,7 +408,7 @@ jobs:
               if old.group('title') == new.group('title'):
                   raise SystemExit(f'{name}: the bridge retitles only a verdict whose title this tree changed.')
               return repaired[:old.start('title')] + new.group('title') + repaired[old.end('title'):]
-          if digest == '43a9f93bdefc067cbca64b623f7964cc1ae4626efbaeae7cf389f0251d9cf7dc':
+          if digest == '71bcfb5a679ae470076d73da6786065d718d21b86858f41722a65e92696d3e0b':
               # Seventy-four mutations are registered: of what one purge walk says when it ends,
               # of the builder of a purge, of what the purge command leaves beside its units, of
               # what the fault matrix requires of a cell's purge walks, of what selftest and the

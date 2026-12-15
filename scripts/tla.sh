@@ -18,12 +18,14 @@
 # a green gate re-checks everything at the end anyway; on a failure, rerun a
 # single group without it to localize).
 #
-# Once safety finishes, the two retryTask revival scopes (SchedulerRetry.cfg and
-# SchedulerRetryInfra.cfg) split safety's share while the liveness groups continue.
+# Once safety finishes, the small configurations of the scheduler model (the
+# small_scopes list below: the two retryTask revival scopes, and the wake scope
+# with two hops, so a run that was woken suspends again) run on safety's share
+# while the liveness groups continue.
 #
 # TLA_SCOPE=ci replaces phase 2 with SchedulerCI.cfg (safety + liveness at the
-# CI-sized scope, ~570k states) followed by both revival scopes — the PR gate on
-# small runners.
+# CI-sized scope, ~560k states) followed by every small configuration. It is
+# the PR gate on small runners.
 set -euo pipefail
 
 TLA_SHA256="eabd140a70f49eb9305a3bd3f3df944eddf87e5a90d329789085f8953a80533a"
@@ -151,6 +153,29 @@ pass_cfgs_of() { # pass_cfgs_of <model>: its pass configurations, one a line
 }
 checked_part() { sed -n '/^SPECIFICATION/,$p' "$1"; } # what a cfg checks, less its constants
 
+# The small configurations of the scheduler model, one "<state dir>|<cfg>|<what it
+# reaches>" each. Some guards of Scheduler.tla are reachable only at constants the main
+# scopes do not have: a revival needs MaxRetries 1, and a run that was woken suspends
+# again only at MaxHops 2. This is the one list of them. The ci scope and the full scope
+# both run every entry, and the structure check refuses a Scheduler*.cfg that is neither
+# listed here nor a main configuration. In the full scope every entry gets the same
+# share of heap, and position decides only what runs beside what: the first entry runs
+# on one half of the share safety frees for as long as it takes, and the rest run one
+# after another on the other half. The first is the entry that checks liveness, the
+# longest of them.
+small_scopes=(
+  "retry|SchedulerRetry.cfg|retryTask revival at its own small constants"
+  "retry-infra|SchedulerRetryInfra.cfg|retryTask revival after infrastructure retries, safety only"
+  "wake|SchedulerWake.cfg|a woken run suspends again, at two hops, safety only"
+)
+is_small_scope() { # is_small_scope <cfg>
+  local entry
+  for entry in "${small_scopes[@]}"; do
+    [[ "$entry" == *"|$1|"* ]] && return 0
+  done
+  return 1
+}
+
 # Nothing beside the specs may go unchecked, and no model may check less under
 # one of its configurations than under another. These cost no TLC run, so every
 # scope runs them. A list lost in a merge would otherwise take its model's
@@ -169,7 +194,15 @@ for module in *.tla; do
     complain "$module is checked by nothing: no $model.mutants.json enrols it"
 done
 for cfg in *.cfg; do
-  case "$cfg" in Scheduler*.cfg | Probe*.cfg | WakeDelivery.cfg) continue ;; esac
+  case "$cfg" in
+    Scheduler.cfg | SchedulerCI.cfg | SchedulerLiveness[1-5].cfg | Probe*.cfg | WakeDelivery.cfg)
+      continue
+      ;;
+    Scheduler*.cfg)
+      is_small_scope "$cfg" || complain "$cfg is run by no scope: small_scopes does not list it"
+      continue
+      ;;
+  esac
   [[ -n "$(owner_of "$cfg")" ]] || complain "$cfg belongs to no enrolled model"
 done
 for model in "${side_models[@]}"; do
@@ -388,10 +421,11 @@ if [[ "${TLA_ONLY:-}" == "safety" ]]; then
 elif [[ "${TLA_SCOPE:-full}" == "ci" ]]; then
   echo "== phase 2 (ci scope): safety + liveness at the CI-sized constants"
   tlc "$TLA_HEAP_MB" "$CORES" -metadir "$STATES/ci" -config SchedulerCI.cfg Scheduler.tla
-  echo "== phase 2 (ci scope): retryTask revival at its own small constants"
-  tlc "$TLA_HEAP_MB" "$CORES" -metadir "$STATES/retry" -config SchedulerRetry.cfg Scheduler.tla
-  echo "== phase 2 (ci scope): retryTask revival after infrastructure retries, safety only"
-  tlc "$TLA_HEAP_MB" "$CORES" -metadir "$STATES/retry-infra" -config SchedulerRetryInfra.cfg Scheduler.tla
+  for entry in "${small_scopes[@]}"; do
+    IFS='|' read -r dir cfg what <<<"$entry"
+    echo "== phase 2 (ci scope): $what"
+    tlc "$TLA_HEAP_MB" "$CORES" -metadir "$STATES/$dir" -config "$cfg" Scheduler.tla
+  done
 else
   echo "== phase 2: exhaustive safety + 5 liveness groups, all concurrent"
   # Budget shares are shaped by measurement, not symmetry. The temporal
@@ -428,27 +462,37 @@ else
   else
     fail=1
   fi
-  # The retryTask revival scopes run at their own small constants on halves of
-  # safety's freed share, so the shares still add up to the budget and the
-  # other scopes keep MaxRetries 0.
-  retry_heap=$((safety_heap / 2))
-  retry_workers=$((safety_workers / 2)); [[ "$retry_workers" -lt 2 ]] && retry_workers=2
-  tlc "$retry_heap" "$retry_workers" -metadir "$STATES/retry" \
-    -config SchedulerRetry.cfg Scheduler.tla >"$STATES/retry.log" 2>&1 &
-  retry_pid=$!
-  tlc "$retry_heap" "$retry_workers" -metadir "$STATES/retry-infra" \
-    -config SchedulerRetryInfra.cfg Scheduler.tla >"$STATES/retry-infra.log" 2>&1 &
-  retry_infra_pid=$!
+  # The small configurations run on safety's freed share, so the shares still add up to
+  # the budget and the main scopes keep their constants. The first is the revival's
+  # liveness check, and it keeps one half of the share to itself for as long as it runs:
+  # that check is bound by heap, and a smaller share makes it slower and then runs it out
+  # of memory. The others are safety only and take seconds each, so they run one after
+  # another on the other half.
+  scope_heap=$((safety_heap / 2))
+  scope_workers=$((safety_workers / 2)); [[ "$scope_workers" -lt 2 ]] && scope_workers=2
+  run_scope() { # run_scope <entry of small_scopes>: 0 iff the model is clean
+    local dir cfg what code=0
+    IFS='|' read -r dir cfg what <<<"$1"
+    tlc "$scope_heap" "$scope_workers" -metadir "$STATES/$dir" -config "$cfg" \
+      Scheduler.tla >"$STATES/$dir.log" 2>&1 || code=$?
+    report "$what" "$code" "$STATES/$dir.log"
+  }
+  run_scope "${small_scopes[0]}" >"$STATES/scopes-first.report" 2>&1 &
+  first_scope_pid=$!
+  (
+    rest=0
+    for entry in "${small_scopes[@]:1}"; do run_scope "$entry" || rest=1; done
+    exit "$rest"
+  ) >"$STATES/scopes-rest.report" 2>&1 &
+  rest_scopes_pid=$!
   for g in 1 2 3 4 5; do
     code=0
     wait "${group_pids[$((g - 1))]}" || code=$?
     report "liveness group $g" "$code" "$STATES/liveness$g.log" || fail=1
   done
-  code=0
-  wait "$retry_pid" || code=$?
-  report "retryTask revival" "$code" "$STATES/retry.log" || fail=1
-  code=0
-  wait "$retry_infra_pid" || code=$?
-  report "retryTask revival after infrastructure retries" "$code" "$STATES/retry-infra.log" || fail=1
+  wait "$first_scope_pid" || fail=1
+  cat "$STATES/scopes-first.report"
+  wait "$rest_scopes_pid" || fail=1
+  cat "$STATES/scopes-rest.report"
   exit "$fail"
 fi

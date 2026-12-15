@@ -126,23 +126,61 @@ names.
     permanent answer, and exit 7.
 46. PR5.9: a timeout handed to a pass is not lost. PR5.7's read of the code
     against the model found the defect on 2026-11-08. A pass that is handed a
-    timeout wake can end by another flow's sleep before the await's answer is
-    saved, and the suspension clears the wake. On main, a task that joins
-    `ctx.sleepFor(100)` and `ctx.awaitEvent('go', { timeoutSeconds: 30 })` under
-    one `Promise.all`, the sleep first, and whose first pass registers the
-    await, has the await answered by an event emitted 110 seconds after it
-    timed out, and with no such event it times out at 160 seconds. With the
-    await first it times out at 30. Which suspension the first pass takes is a
-    race between two calls of the store, so the case fixes it, and a pass
-    whose first suspension is the sleep registers the await only at the next
-    pass and loses nothing. After PR5.9 the answer a wake carries is durable
-    before the pass that was handed it suspends, completes, fails or
-    reschedules, and an await that was registered answers its timeout at its
-    deadline whatever another flow of its pass does. The SDK's generated
-    surface makes this shape of task, and holds every pass it runs to the rule:
-    a pass that is handed a wake and ends without its answer saved fails it.
+    timeout wake can end before the await's answer is saved in two ways: by
+    another flow's sleep, whose suspension clears the wake, or by another
+    flow's await that parks the run on another event, which puts its own wake
+    in the place of the timeout. On main, a task that joins `ctx.sleepFor(100)`
+    and `ctx.awaitEvent('go', { timeoutSeconds: 30 })` under one `Promise.all`,
+    the sleep first, and whose first pass registers the await, has the await
+    answered by an event emitted 110 seconds after it timed out, and with no
+    such event it times out at 160 seconds. The same two calls with the sleep
+    started first and awaited first lose the timeout too. With the await first
+    it times out at 30. Which suspension the first pass takes is a race between
+    two calls of the store, so the case fixes it, and a pass whose first
+    suspension is the sleep registers the await only at the next pass and loses
+    nothing. After PR5.9 the answer a wake carries is durable before the pass
+    that was handed it suspends, completes, fails or parks, and an await that
+    was registered answers its timeout at its deadline whatever another flow of
+    its pass does. One pass stores nothing for its wake: a pass of a task that
+    is rolling back, because the store refuses its steps, and its runs carry
+    the wake on. The rule is checked in two places: a watch on every store a
+    test of the SDK builds, which fails a pass that is handed a wake at the
+    first other call it makes under its claim before the answer is stored, and
+    the loader's list, the one thing a context is made of. The SDK's generated
+    surface makes this shape of task under that watch.
     Red: the case of the two orders with the first pass fixed, seen failing on
-    main.
+    main. This is met. `packages/sdk/test/wake-answer.test.ts` holds it, and
+    runs on each selected dialect. The case `an await that times out at 30
+    seconds and a sleep of 100, <joining>, where <first>, and <emit>: the await
+    answers at its own deadline` joins the two calls six ways, fixes the first
+    pass both ways wherever the joining leaves the race, and emits nothing, an
+    event at 60 seconds, or an event at 140. On main's SDK the cases of `the
+    sleep started first, the two joined by Promise.all` and of `the sleep
+    started first and awaited first`, where the await registers first, fail by
+    name with each emit, on libSQL, PostgreSQL and MySQL. The one place is the
+    loader `replayCheckpoints`, which stores the answer before the task
+    function runs: the case `stores the marker and then the answer before the
+    task function runs, and stores nothing where the answer is` holds it, and
+    `ReplayContext` refuses a list that is not the one the loader returned for
+    its run, or that has made a context already. It checks the list object and
+    the run object and nothing else: a list emptied after it was loaded, and a
+    list loaded through another store for the same run, are both taken, and
+    `wake-answer.test.ts` runs both. The
+    generated surface, `replay-equivalence.test.ts`, draws a sleep and an await
+    that times out, started together in both orders under each of three
+    joinings, and beside a flow that parks the run. The rule is held on every
+    store a test of the SDK builds, which is wider than the generated surface:
+    `watchingWakes` fails a pass that is handed a wake and makes any other
+    call under its claim before the answer is stored (`fails a pass that is
+    handed a wake and suspends for a sleep before it stores the wake's
+    answer`), and one case reads the test files to see that each store is
+    watched. Its false negative is written and run: `passes a pass that stores
+    the answer when the pass after it waits again under another step, which
+    loses the timeout all the same`. The park on another event has its own
+    case, `an await that times out beside a flow that parks the run on another
+    event: the await answers its timeout, decided when it came due`, and the
+    case `stores nothing for the wake of a task that is rolling back` holds the
+    one pass that stores nothing.
 47. The week. Receipt M1 of the milestone below holds every step, and these
     things are settled for it. The daily purge runs under `--completed-after 1d
     --cancelled-after 1d` with no failed window, so the week keeps every failed
@@ -251,6 +289,21 @@ since the model's note says what the fix makes true, and PR5.5b merges when
 its reads are answered. One pull request is in flight at a time. The week
 starts when PR5.6 has merged and the maintainer has given the credential and
 the word, and PR5.8 adds its receipt at least 168 hours later.
+
+**Deferred, after the week:** A pass whose own await parked the run answers
+`lease-lost` when a later suspension of the same pass is refused, and a driver
+reads that as an infrastructure failure. The run and the task are right. Named
+change: PR5.9b, after the week: such a pass answers `suspended`. PR5.9b also
+takes the shapes that PR5.9 pins as known gaps in `wake-answer.test.ts`, and
+closes each or records why it stays. They are of two kinds. The first hands two
+flows that share a step name each other's rows: a sleep made alone while
+another flow is between calls, and an `emitEvent` in a flow, whose store call
+takes longer on one pass than on the next. The property PR5.9b restores is that
+every call of the context that waits for the store has a place in the recorded
+order. That changes what is stored, so it is modeled first. The second kind
+waits and loses nothing: a new call made ahead of an await whose answer a pass
+stored holds the claim for one beat of the heartbeat, half of the lease, on the
+pass of the wake and on a later pass that makes such a call.
 
 **Non-goals:** the next alpha release, which follows this milestone; a week on
 PostgreSQL or MySQL, since the deployed alpha is on libSQL; a second queue
@@ -1474,16 +1527,19 @@ difference between a model and the code that PR5.5 found and did not change.
   the row checker's rule that a payload on a run has its event
   (`payload/event-missing`). Trigger: a `purge` on a deployed queue that
   keeps units as `outcome-held` whose holders have all ended.
-- `specs/Scheduler.tla` and what a sleep's suspension leaves on a run. The
-  model's `SleepSuspend` leaves `wakeEvent` and `runPayload` unchanged, and
-  its comments say the implementation clears neither. The code clears them:
-  `reschedule` and `suspend` share one statement
-  (`packages/core/src/statements/suspend.ts`) that sets the wake columns to
-  NULL, and a regression case holds it, "a consumed event wake is cleared by
-  reschedule". The difference is older than this milestone, and PR5.5
-  changed nothing for it. Trigger: the next change to a suspension or to
-  `specs/Scheduler.tla`, or the maintainer's word. The word came on
-  2026-11-08, and PR5.7 of the milestone above is the change.
+- `specs/Scheduler.tla` and what a sleep's suspension leaves on a run. Done
+  by PR5.7 of the milestone above, on the maintainer's word of 2026-11-08.
+  The model's `SleepSuspend`, `VoluntaryChain` and `CompleteRun` left
+  `wakeEvent` and `runPayload` unchanged, and its comments said the
+  implementation clears neither. The code clears them: `reschedule` and
+  `suspend` share one statement (`packages/core/src/statements/suspend.ts`)
+  that sets the wake columns to NULL, and `complete` sets them to NULL too.
+  The three actions of the model clear them now, and its property
+  `WakeConsumedByItsPass` holds that they do. The regression case this entry
+  named, "a consumed event wake is cleared by reschedule", ran on libSQL
+  alone. It is retired: the cases under "a wake is consumed by the transition
+  that ends the pass it was handed to" in the conformance suite hold the same
+  on every dialect.
 
 **Held for the maintainer:** each of these is a supply or a decision that only
 the maintainer has, and no PR of this milestone made it. Supply: a Turso
@@ -7973,10 +8029,10 @@ these three things; nothing else in the system does I/O, time, or randomness.
     line of a text report. A window's statement of `stuck` reads one row past the window.
     Two clauses of the retention model that no property holds have an executable twin each
     outside the model.
-  - The registry holds 1658 mutations where main held 1584: 74 registered on the guards
+  - The registry holds 1678 mutations where main held 1604: 74 registered on the guards
     this pull request adds or found unheld, and 26 aimed again.
-  - Owed: two comments of `specs/Scheduler.tla` still describe the purge as not built.
-    PR5.7 changes that file first, and the two are reworded when it is on main.
+  - Two comments of `specs/Scheduler.tla` described the purge as not built. They say what
+    it does now.
 - **PR5.6 a store's refusal of a credential, typed**: DONE. Exit test line 45 of the live
   week milestone, which says what was built and which cases hold it. Core gains
   `StoreAccessRefusedError` for a store that refuses the credential it was given or what
@@ -8057,14 +8113,116 @@ these three things; nothing else in the system does I/O, time, or randomness.
   role with no USAGE on a schema on its search path. Both are answered as before this
   change. Named change: PR5.6b, after the week. PR5.6 holds what each is answered today by
   cases on a real server, and DESIGN.md section 3.2 says what the answers are.
-- **PR5.7 the model's wake fields**: TODO. Outside the exit test of the live week
-  milestone. `specs/Scheduler.tla` says a suspension, a chain and a completion leave a
-  run's wake fields as they were, and the code clears them. The model is brought to the
-  code under TLC, with its comments and its ledger.
-- **PR5.9 a timeout handed to a pass is not lost**: TODO. Exit test line 46 of the live
-  week milestone. The answer a wake carries is saved before the pass that was handed it
-  can end, with a red case of the two statement orders and the rule held over every pass
-  the SDK's generated surface runs.
+- **PR5.7 the model's wake fields**: DONE. Outside the exit test of the live week
+  milestone. `specs/Scheduler.tla` said a suspension, a chain and a completion leave a
+  run's wake fields as they were, and the stores clear them. The model now says what the
+  stores write at every transition that touches a wake. No store SQL and no engine
+  TypeScript changed.
+  - The model. `SleepSuspend`, `VoluntaryChain` and `CompleteRun` clear the wake through
+    one definition, `ConsumeWake`. `WakeConsumedByItsPass` holds that a run whose worker
+    was handed a wake holds none after the transition that ends that pass without
+    failing it. `PayloadAuthority` gains the clearing as a fourth channel.
+    `WakeEventAuthority` holds that a run's wake event changes in three ways only: a new
+    await, a successor's row coming into use, and the clearing. The header note says
+    which transitions clear a wake, which keep it and which carry it, and what that puts
+    on the SDK.
+  - The scope. A run parks on an event and later sleeps only with two hops, and no
+    configuration had two, which is why TLC passed the old model.
+    `specs/SchedulerWake.cfg` checks safety at two hops, and five vacuity probes witness
+    a woken run that sleeps, chains, completes, has its launch put off, and is reopened
+    after a lost launch. `scripts/tla.sh` lists the small configurations of the
+    scheduler model once, the ci scope and the full scope both run that list, and the
+    structure check refuses a `Scheduler*.cfg` that no scope runs. Three cases of
+    `tla-artifact.test.ts` hold each scope that reaches a wake to the four properties of
+    a wake, to the constant that reaches it, and to probes that run at the scope's own
+    constants. A fourth holds the ci scope, each small configuration and one liveness
+    group to those four properties, from one list.
+  - The executable twin. Four conformance cases, on every dialect, read what the next
+    claim hands after each transition: the four suspensions, a completion, a launch that
+    is put off, and the reopen of a lost launch. The last two run with a wake a timeout
+    left, which no payload property of the model reaches. The registry gains four
+    mutations, one for each case. Two libSQL-only regression cases that the new cases
+    cover on every dialect are retired.
+  - What the read of the code found outside the model. The SDK could lose a timeout that
+    a wake carried: a pass that was handed the timeout and suspended before saving it
+    left nothing for the next pass to read. No code changed here. PR5.9 fixed it, under
+    exit test line 46.
+  - The folds of two reviews (`postmortems/pr5.7-model-wake-fields-review.md`). The
+    first found 12 things, none a product defect: three MEDIUM and nine LOW, about what
+    the new scope and its probes held, a transition with no case, and sentences. The
+    second read the fold and found 12 more, all LOW: the fold's new property was held in
+    two of the five configurations that list it, and the rest are sentences, a name and
+    three limits of the checks. All 24 count.
+  - Option, not built, with its trigger: a mutant list for `Scheduler.tla`, as the side
+    models have. The mutants of this pull request were run by hand, and nothing re-runs
+    them. Trigger: the next property added to the scheduler model.
+  - Option, not built, with its trigger: a small configuration with both an
+    infrastructure retry and a hop. A claim-timeout successor that carries no wake
+    passes the four configurations of the ci scope, and only
+    `specs/SchedulerLiveness2.cfg`, which the full scope runs, refuses it. On the code
+    side the generated successor-carry cases hold that carry on every dialect. Trigger:
+    a change to `SweepClaimTimeout` or to what a successor copies.
+  - Option, not built, with its trigger: a case for the wake a second reopen keeps. A
+    reopen that keeps the wake the first time and clears it from the second on passes
+    all 3979 conformance cases on libSQL, and the one case it fails elsewhere reads the
+    text of a statement. Trigger: a change to the reopen statement.
+  - Option, not built, with its trigger: holding the full scope's launches and its heap
+    shares. A full scope that launches four of the five liveness groups, and a share of
+    the heap that is wrong at every budget but the one the case uses, both pass
+    `tla-artifact.test.ts`. So does a single target, which is what a nightly job runs,
+    made to run another group's file. Trigger: the next change to how `scripts/tla.sh`
+    splits its memory or launches its groups.
+  - Option, not built, with its trigger: a configuration with a second event. The
+    `AwaitMiss` arm of `WakeEventAuthority` has no mutant that it alone catches: with
+    one event an await that parks under another event than the wake it held is
+    unreachable, and `WaitIntegrity` refuses the await mutants first. Trigger: a change
+    to what an await writes over a wake its pass still holds.
+  - Option, not built, with its trigger: reading every `PROPERTY` block of a
+    configuration in `tla-artifact.test.ts`. It reads the first block, up to the first
+    comment or keyword line, so a property listed under a second block reads as not
+    listed. That refuses a correct file and passes no wrong one. Trigger: a
+    configuration with a second block, or with a comment inside one.
+  - Option, not built, with its trigger: comparing the specification a probe runs with
+    its scope's. `specs/ProbeNoWokenRunIsReopened.cfg` runs `Spec` where
+    `specs/SchedulerCI.cfg` runs `SpecFair`, and the test compares their constants
+    only. Fairness does not change what is reachable, so the probe is sound today.
+    Trigger: a change that makes the two specifications differ in `Init` or `Next`.
+- **PR5.9 a timeout handed to a pass is not lost**: DONE. Exit test line 46 of the live week
+  milestone, which names the cases. The SDK loads a pass's checkpoints in one place,
+  `replayCheckpoints`, and that place stores the answer of the wake the claim carried, under the
+  next order number, before the task function runs. `ReplayContext` takes only a list that place
+  returned for its run, and takes it once. A sleep that starts while a recorded result is still
+  unhanded takes an order number. Every pass owes one turn of the event loop before the first
+  numbered result it hands over, so two flows that share a step name are handed the same rows by
+  the pass of a wake and by the pass after it. No batch's SQL and no model changed. DESIGN.md
+  section 3.2 says the rule.
+  - What a first pass answers was measured and is not changed here. A pass whose await parked
+    the run and whose sleep's suspension is then refused answers `lease-lost`. The inline driver
+    reports it `crashed`, and the dogfood runtime counts a failure of the infrastructure. The
+    run's durable state is right: nothing is swept, relaunched or billed. The case `known
+    boundary: the first pass of an await beside a sleep, where the await registers first,
+    answers lease-lost for the sleep's refused suspension, and the run and the task are as the
+    await parked them` pins it, and the live week's deferred paragraph names PR5.9b. Two awaits
+    joined the same way answer `suspended`.
+  - A new call made ahead of the await its wake answers holds the claim for one beat of the
+    heartbeat, half of the lease, where main did not wait: on the pass of the wake, and on a
+    later pass that makes such a call. Four cases titled `known gap` in `wake-answer.test.ts`
+    pin the shapes. A rule that spared a call made beside no other was built and withdrawn: a
+    flow that waits for an `emitEvent` is no call the context counts, and where that flow leads
+    to the await the rule handed two flows that share a step name each other's rows.
+  - Two shapes that main has too hand two flows that share a step name each other's rows: a
+    sleep made alone while another flow is between calls, and an `emitEvent` whose store call
+    takes longer on one pass than on the next. Both are pinned as known gaps there, and the live
+    week's deferred paragraph gives them and the wait to PR5.9b.
+  - A permanent answer of the store to the loader's two writes ends the pass `aborted` before
+    the task function runs. On main the await made that write, and a task that caught the
+    await's error went on. One case pins the new answer.
+  - The watch is on every store a test of the SDK builds. A direct call of the worker in a test
+    is held by it, because the watch reads the port and not the worker. It requires the order
+    marker, under the next number, before the answer.
+  - The registry holds 1600 mutations where main held 1584: fifteen caught by cases of
+    `wake-answer.test.ts` and one by the generated surface. Four mutations are aimed again at
+    lines this pull request changed.
 - **PR5.8 the week's receipt**: TODO. Exit test line 47 of the live week milestone. It adds
   the receipt of the maintainer's week under `receipts/`, with a case that runs the checker
   on it and reads the windows of its daily purges, and records receipt M1 met.
