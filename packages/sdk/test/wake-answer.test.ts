@@ -106,8 +106,13 @@ interface DriveOptions {
   readonly overANetwork?: boolean
   /** The suspension of a pass waits this many turns of the event loop before it reaches the store. */
   readonly parkTurns?: number
-  /** Turns of the event loop an event a pass emits waits before it reaches the store: on the first pass, and on each later one. */
-  readonly emitTurns?: { readonly first: number; readonly later: number }
+  /** An event a pass emits waits this many turns of the event loop before it reaches the store. */
+  readonly emitTurns?: number
+  /**
+   * When an event a pass emits is answered, for a case that says where in the pass the answer
+   * falls on every dialect. `taken` resolves when the store has taken the event.
+   */
+  readonly emitAnswered?: (firstPass: boolean, taken: Promise<unknown>) => Promise<unknown>
 }
 
 /** A promise and the function that settles it. */
@@ -160,9 +165,9 @@ function storeOfAPass(
       return inTurn(call)
     },
     emitEvent: async (call) => {
-      const emits = firstPass ? options.emitTurns?.first : options.emitTurns?.later
-      for (let turns = emits ?? 0; turns > 0; turns--) await f.clock.yieldTurn()
-      return inTurn(call)
+      for (let turns = options.emitTurns ?? 0; turns > 0; turns--) await f.clock.yieldTurn()
+      const taken = inTurn(call)
+      return options.emitAnswered?.(firstPass, taken) ?? taken
     },
     suspendRun: async (call) => {
       if (first === 'the await registers first') await registered.opened
@@ -913,48 +918,63 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
 
     /**
      * An emit takes no number (DESIGN.md §3.2, what the order does not close). No wake is part
-     * of this program. The emitting flow reaches the shared name when the store has answered
-     * its emit, and the other flow when two steps beside each other have been handed to it.
-     * Only the second of the two is recorded, so an emit that takes longer on one pass than on
-     * the next moves the emitting flow across it, and each flow is handed the other's row.
+     * of this program. The emitting flow reaches the shared name when its emit is answered,
+     * and the other flow when two steps beside each other have been handed to it. Only the
+     * two steps are recorded, so an emit that is answered on one side of them on the first
+     * pass and on the other side on the next moves the emitting flow across them, and each
+     * flow is handed the other's row.
      */
-    for (const [first, later] of [
-      [30, 0],
-      [0, 30],
+    for (const [first, next] of [
+      ['after', 'before'],
+      ['before', 'after'],
     ] as const) {
-      const emittingFlow = async (ctx: TaskContext) => {
-        const emitting = (async () => {
-          await ctx.emitEvent('request', '{}')
-          return ctx.step('rec', () => 'the emitting flow')
-        })()
-        const stepping = (async () => {
-          const stepped = async (name: string, turnsBefore: number) => {
-            await turns(turnsBefore)
-            return ctx.step(name, () => name)
+      it(`known gap: an emit that is answered ${first} the other flow makes its step on the first pass and ${next} it on the next: two flows that share a step name are each handed the row the other stored, and their own where both passes answer it ${first}`, async () => {
+        const run = async (sides: { readonly first: string; readonly next: string }) => {
+          const f = await open(makeFixture, `wake-answer an emit ${sides.first} ${sides.next}`)
+          let stepped = gate()
+          try {
+            const driven = await drive(
+              f,
+              async (ctx) => {
+                stepped = gate()
+                const emitting = (async () => {
+                  await ctx.emitEvent('request', '{}')
+                  return ctx.step('rec', () => 'the emitting flow')
+                })()
+                const stepping = (async () => {
+                  const noted = async (name: string, turnsBefore: number) => {
+                    await turns(turnsBefore)
+                    return ctx.step(name, () => name)
+                  }
+                  await Promise.all([noted('p', 0), noted('q', 4)])
+                  const recorded = ctx.step('rec', () => 'the stepping flow')
+                  stepped.open()
+                  return recorded
+                })()
+                const both = await Promise.all([emitting, stepping])
+                await ctx.sleepFor(10)
+                return both
+              },
+              {
+                // The store takes calls in the order made, so on the first pass it has taken the
+                // emit before the two steps. The next pass is handed those from memos.
+                emitAnswered: (firstPass, taken) => {
+                  if ((firstPass ? sides.first : sides.next) === 'after') return stepped.opened
+                  return firstPass ? taken : Promise.resolve()
+                },
+              },
+            )
+            return driven.result
+          } finally {
+            await f.close()
           }
-          await Promise.all([stepped('p', 0), stepped('q', 4)])
-          return ctx.step('rec', () => 'the stepping flow')
-        })()
-        const both = await Promise.all([emitting, stepping])
-        await ctx.sleepFor(10)
-        return both
-      }
-      it(`known gap: an emit that is ${first} turns from the store on the first pass and ${later} on the next, before a step under a name another flow uses: each flow is handed the row the other stored, and its own where both passes take ${first}`, async () => {
-        const f = await open(makeFixture, `wake-answer an emit of ${first} and then ${later}`)
-        const g = await open(makeFixture, `wake-answer an emit of ${first} on both passes`)
-        try {
-          const moved = await drive(f, emittingFlow, { emitTurns: { first, later } })
-          expect
-            .soft(moved.result, 'what each flow was handed: right is its own, in both places')
-            .toEqual(['the stepping flow', 'the emitting flow'])
-          const kept = await drive(g, emittingFlow, { emitTurns: { first, later: first } })
-          expect
-            .soft(kept.result, 'the same program where the emit takes the same on both passes')
-            .toEqual(['the emitting flow', 'the stepping flow'])
-        } finally {
-          await f.close()
-          await g.close()
         }
+        expect
+          .soft(await run({ first, next }), 'right is its own, in both places')
+          .toEqual(['the stepping flow', 'the emitting flow'])
+        expect
+          .soft(await run({ first, next: first }), 'both passes answer the emit on one side')
+          .toEqual(['the emitting flow', 'the stepping flow'])
       })
     }
   })
@@ -1087,7 +1107,7 @@ for (const { dialect, makeFixture } of SELECTED_DIALECT_FIXTURES) {
               },
               {
                 overANetwork,
-                emitTurns: { first: emits, later: emits },
+                emitTurns: emits,
                 actions: [
                   goIsSentAt20(f, () => {
                     down = false
