@@ -152,10 +152,10 @@ pnpm verify:fuzz   # 2000 seeds x 100 steps (confined; ~2 min)
   creating paths (`fail`, sweep) build their run from core's `insertedRun` and
   share guard shapes. The successor-carry cases, generated from every statement
   of the SQL corpus that inserts a run, check the carried values on every path.
-- Consumable state gets consumed: wakes clear on `reschedule`/`complete`
-  ('consume'), carry on failure successors, and survive §3.8.2 deferral
-  (`reschedule` 'preserve'). Timed-out waits are deleted at claim so emits
-  cannot resurrect them.
+- Consumable state gets consumed: wakes clear on `suspendRun`, `reschedule`
+  and `complete`, carry on failure successors, and survive §3.8.2 deferral
+  (`deferLaunch`, before activation). Timed-out waits are deleted at claim so
+  emits cannot resurrect them.
 - Terminal tasks are inert (§3.4 rule 6): task mutations guard
   `state IN LIVE`; run-REVIVING CASes require the owning task live;
   terminalizing CASes still quiesce. Even corrupt state must not be

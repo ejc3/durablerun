@@ -49,19 +49,20 @@ word to do the right thing: the naming of this milestone, the decisions the
 milestone below still held, a read of the last folds that no review had
 followed, and the difference between `specs/Scheduler.tla` and the code. The
 Decisions paragraph below records what was decided under that delegation, and
-the maintainer may reverse any of it. Lines 45 and 46 are not met. Line 47 is
-not met and has not started: it waits on what the Held paragraph below names,
-and on PR5.6.
+the maintainer may reverse any of it. Line 45 is met. Line 46 is not met. Line
+47 is not met and has not started: it waits on what the Held paragraph below
+names.
 
 **Exit test:**
 
-45. PR5.6: a store that refuses a credential says so. Today, on every dialect,
-    a rejected password or token reaches a caller as a StoreUnavailableError
-    and the CLI exits 6. DESIGN.md's table calls exit 6 safe to repeat, with
-    retries capped because a wrong store credential exits 6 too, so a caller
-    that follows the table repeats a command that fails the same way until its
-    cap. A statement the credential may not send is a PermanentStoreError on
-    PostgreSQL and MySQL, exit 7, and an outage on libSQL. The week's workflow
+45. PR5.6: a store that refuses a credential says so. Before PR5.6, on every
+    dialect, a rejected password or token reached a caller as a
+    StoreUnavailableError and the CLI exited 6. DESIGN.md's table called exit 6
+    safe to repeat, with retries capped because a wrong store credential exited
+    6 too, so a caller that followed the table repeated a command that failed
+    the same way until its cap. A statement the credential may not send was a
+    PermanentStoreError on PostgreSQL and MySQL, exit 7, and an outage on
+    libSQL. The week's workflow
     runs unattended and its token can expire. After PR5.6 both refusals reach
     a caller as one error type of core, which is neither an outage nor a
     permanent answer to a statement, on the three dialects. An executor decides
@@ -76,7 +77,7 @@ and on PR5.6.
     declares 0 there, and the command reports the refusal as not read, as it
     reports an outage. The week receipt's checker reads every kind of store
     failure the CLI prints for a purge, and a case over core's definition holds
-    that, where today the checker holds two kinds written by hand. DESIGN.md's
+    that, where the checker held two kinds written by hand before. DESIGN.md's
     table, its paragraph on exit 6, its paragraph on the week receipt and the
     README's section on operating a deployment say all of it, with what is not
     typed: a `ws:` or `wss:` URL, whose driver carries the status only in a
@@ -91,28 +92,95 @@ and on PR5.6.
     libSQL, where a file takes no credential, the member is the driver against
     a loopback server that answers 401 and 403. A case of the SDK hands a pass
     the type and sees no attempt spent. A generated case over every command
-    that opens a store sees exit 4. Red: on main the cases of a wrong password
-    see an outage and exit 6, and the cases of a role that may not write see a
-    permanent answer and exit 7.
+    that opens a store sees exit 4. Red: before PR5.6 the cases of a wrong
+    password saw an outage and exit 6, and the cases of a role that may not
+    write saw a permanent answer and exit 7. This is met. The type is
+    `StoreAccessRefusedError` in packages/core/src/errors.ts, where
+    `STORE_FAILURE_TYPES` and `storeFailureKind` are the one definition of the
+    kinds. In packages/conformance/src/executor-errors.ts, "types a credential
+    the store refuses apart from an outage and from a permanent answer, for a
+    read, for a write and for a call of the port" runs on the three dialects,
+    and "types a write under a credential that may only read as an access
+    refusal, answers its read, and changes nothing" runs on PostgreSQL and
+    MySQL. In packages/sdk/test/run-worker.test.ts, "a pass that meets a refusal
+    of the store's credential spends none of the task's attempts: its row holds
+    no attempt and no failure, and its run is the one that was claimed" is the
+    SDK's case. In packages/cli/test/fault-surface.test.ts, "<verb> exits 4 at
+    every batch, but for a read that follows a write the store answered, where
+    it exits as the table declares and says what was not read" is generated once
+    for each command that opens a store, and "met both endings: a command that
+    exits 4, and a read after an answered write that does not" fails unless both
+    were seen. In packages/cli/test/cli-dialects.test.ts, "every store command
+    exits 4 for a store that refuses its credential, with the kind
+    store-access-refused in text and with --json, and prints the credential in
+    no stream" runs on each dialect. In packages/driver/test/hosted.test.ts,
+    "answers every kind of store failure core names: 503 for an outage and for a
+    refused credential, 500 for the rest" holds the handler. In
+    packages/cli/test/week-receipt-documents.test.ts, "reads what the CLI prints
+    when a purge meets each kind of store failure: a run that took nothing for
+    an outage, a refused credential and a permanent answer, and no run for a
+    schema error" walks core's definition. The cases of a wrong password were
+    committed failing first and were seen failing by name on the three dialects:
+    an outage, and exit 6. The cases of a role that may not write were seen
+    failing by name on PostgreSQL and MySQL over the sources main held: a
+    permanent answer, and exit 7.
 46. PR5.9: a timeout handed to a pass is not lost. PR5.7's read of the code
     against the model found the defect on 2026-11-08. A pass that is handed a
-    timeout wake can end by another flow's sleep before the await's answer is
-    saved, and the suspension clears the wake. On main, a task that joins
-    `ctx.sleepFor(100)` and `ctx.awaitEvent('go', { timeoutSeconds: 30 })` under
-    one `Promise.all`, the sleep first, and whose first pass registers the
-    await, has the await answered by an event emitted 110 seconds after it
-    timed out, and with no such event it times out at 160 seconds. With the
-    await first it times out at 30. Which suspension the first pass takes is a
-    race between two calls of the store, so the case fixes it, and a pass
-    whose first suspension is the sleep registers the await only at the next
-    pass and loses nothing. After PR5.9 the answer a wake carries is durable
-    before the pass that was handed it suspends, completes, fails or
-    reschedules, and an await that was registered answers its timeout at its
-    deadline whatever another flow of its pass does. The SDK's generated
-    surface makes this shape of task, and holds every pass it runs to the rule:
-    a pass that is handed a wake and ends without its answer saved fails it.
+    timeout wake can end before the await's answer is saved in two ways: by
+    another flow's sleep, whose suspension clears the wake, or by another
+    flow's await that parks the run on another event, which puts its own wake
+    in the place of the timeout. On main, a task that joins `ctx.sleepFor(100)`
+    and `ctx.awaitEvent('go', { timeoutSeconds: 30 })` under one `Promise.all`,
+    the sleep first, and whose first pass registers the await, has the await
+    answered by an event emitted 110 seconds after it timed out, and with no
+    such event it times out at 160 seconds. The same two calls with the sleep
+    started first and awaited first lose the timeout too. With the await first
+    it times out at 30. Which suspension the first pass takes is a race between
+    two calls of the store, so the case fixes it, and a pass whose first
+    suspension is the sleep registers the await only at the next pass and loses
+    nothing. After PR5.9 the answer a wake carries is durable before the pass
+    that was handed it suspends, completes, fails or parks, and an await that
+    was registered answers its timeout at its deadline whatever another flow of
+    its pass does. One pass stores nothing for its wake: a pass of a task that
+    is rolling back, because the store refuses its steps, and its runs carry
+    the wake on. The rule is checked in two places: a watch on every store a
+    test of the SDK builds, which fails a pass that is handed a wake at the
+    first other call it makes under its claim before the answer is stored, and
+    the loader's list, the one thing a context is made of. The SDK's generated
+    surface makes this shape of task under that watch.
     Red: the case of the two orders with the first pass fixed, seen failing on
-    main.
+    main. This is met. `packages/sdk/test/wake-answer.test.ts` holds it, and
+    runs on each selected dialect. The case `an await that times out at 30
+    seconds and a sleep of 100, <joining>, where <first>, and <emit>: the await
+    answers at its own deadline` joins the two calls six ways, fixes the first
+    pass both ways wherever the joining leaves the race, and emits nothing, an
+    event at 60 seconds, or an event at 140. On main's SDK the cases of `the
+    sleep started first, the two joined by Promise.all` and of `the sleep
+    started first and awaited first`, where the await registers first, fail by
+    name with each emit, on libSQL, PostgreSQL and MySQL. The one place is the
+    loader `replayCheckpoints`, which stores the answer before the task
+    function runs: the case `stores the marker and then the answer before the
+    task function runs, and stores nothing where the answer is` holds it, and
+    `ReplayContext` refuses a list that is not the one the loader returned for
+    its run, or that has made a context already. It checks the list object and
+    the run object and nothing else: a list emptied after it was loaded, and a
+    list loaded through another store for the same run, are both taken, and
+    `wake-answer.test.ts` runs both. The
+    generated surface, `replay-equivalence.test.ts`, draws a sleep and an await
+    that times out, started together in both orders under each of three
+    joinings, and beside a flow that parks the run. The rule is held on every
+    store a test of the SDK builds, which is wider than the generated surface:
+    `watchingWakes` fails a pass that is handed a wake and makes any other
+    call under its claim before the answer is stored (`fails a pass that is
+    handed a wake and suspends for a sleep before it stores the wake's
+    answer`), and one case reads the test files to see that each store is
+    watched. Its false negative is written and run: `passes a pass that stores
+    the answer when the pass after it waits again under another step, which
+    loses the timeout all the same`. The park on another event has its own
+    case, `an await that times out beside a flow that parks the run on another
+    event: the await answers its timeout, decided when it came due`, and the
+    case `stores nothing for the wake of a task that is rolling back` holds the
+    one pass that stores nothing.
 47. The week. Receipt M1 of the milestone below holds every step, and these
     things are settled for it. The daily purge runs under `--completed-after 1d
     --cancelled-after 1d` with no failed window, so the week keeps every failed
@@ -130,15 +198,15 @@ and on PR5.6.
     names the database it was taken from, since a report prints the scheme of
     the store URL alone, and the receipt's `attestation` holds who attests and
     the instant of the seal. That the week ran on the deployed alpha is the
-    maintainer's word in the pull request that adds the receipt. Today the
-    week's workflow runs the CLI of main's newest commit, so a change to a
-    member of a report, merged while the week runs, would refuse the days
-    before it. PR5.6 gives the workflow a repository variable that pins the
+    maintainer's word in the pull request that adds the receipt. Before PR5.6
+    the week's workflow ran the CLI of main's newest commit, so a change to a
+    member of a report, merged while the week ran, would have refused the days
+    before it. PR5.6 gave the workflow a repository variable that pins the
     commit it runs, and the selftest before the week, the lookups and the dry
     run after it are printed by that commit too, so main may change while the
     week runs. The workflow is turned off at the end sample, before the
     lookups are taken, because a purge after that sample deletes units whose
-    lookups the receipt needs, and PR5.6 puts that step in the README's
+    lookups the receipt needs, and PR5.6 put that step in the README's
     section on a week. Red: the doctored receipts of line 44, each refused for
     its own cause, and in PR5.8 the case of the windows, seen failing on a
     copy of the receipt whose purge ran under another window.
@@ -207,7 +275,7 @@ the example's README asks for, under the maintainer's account, with the five
 runtime variables that README lists. The word to make each change to what is
 running: the migration of the deployed database, the second deployment, and
 the settings the first comment of .github/workflows/operable-week.yml lists,
-two secrets and four variables today, which turn on the week's hourly write
+two secrets and five variables today, which turn on the week's hourly write
 and daily delete and two of which are line 47's windows. No command of this
 milestone that changes the deployed database, its host or the repository's
 settings runs before that word. A second person for the sealed injection, who
@@ -221,6 +289,21 @@ since the model's note says what the fix makes true, and PR5.5b merges when
 its reads are answered. One pull request is in flight at a time. The week
 starts when PR5.6 has merged and the maintainer has given the credential and
 the word, and PR5.8 adds its receipt at least 168 hours later.
+
+**Deferred, after the week:** A pass whose own await parked the run answers
+`lease-lost` when a later suspension of the same pass is refused, and a driver
+reads that as an infrastructure failure. The run and the task are right. Named
+change: PR5.9b, after the week: such a pass answers `suspended`. PR5.9b also
+takes the shapes that PR5.9 pins as known gaps in `wake-answer.test.ts`, and
+closes each or records why it stays. They are of two kinds. The first hands two
+flows that share a step name each other's rows: a sleep made alone while
+another flow is between calls, and an `emitEvent` in a flow, whose store call
+takes longer on one pass than on the next. The property PR5.9b restores is that
+every call of the context that waits for the store has a place in the recorded
+order. That changes what is stored, so it is modeled first. The second kind
+waits and loses nothing: a new call made ahead of an await whose answer a pass
+stored holds the claim for one beat of the heartbeat, half of the lease, on the
+pass of the wake and on a later pass that makes such a call.
 
 **Non-goals:** the next alpha release, which follows this milestone; a week on
 PostgreSQL or MySQL, since the deployed alpha is on libSQL; a second queue
@@ -1488,12 +1571,14 @@ bypasses the host's authorization, so the CLI redacts by default, requires
 `--target` on every write that opens a store and loads no `.env`, and the
 alternative, hosted operator routes with their own credential, is a non-goal
 here. Whether to type a store authentication or authorization failure apart from
-an outage: today a rejected password or token reaches the caller as a
-StoreUnavailableError, so under the plan it exits 6, which the table calls safe
-to repeat, and a forbidden write reaches the caller as a PermanentStoreError on
+an outage: then a rejected password or token reached the caller as a
+StoreUnavailableError, so under the plan it exited 6, which the table calls safe
+to repeat, and a forbidden write reached the caller as a PermanentStoreError on
 PostgreSQL and MySQL (SQLSTATE class 42) and, by the libSQL executor's map, as a
-StoreUnavailableError on libSQL, while the table reserves exit 4 for
-unauthenticated or forbidden. Decisions the plan made that the maintainer may
+StoreUnavailableError on libSQL, while the table reserved exit 4 for
+unauthenticated or forbidden. PR5.6 of the milestone above typed both as one
+error type of core, and a command that opens a store exits 4 for it. Decisions
+the plan made that the maintainer may
 reverse: `purge` is a dry run unless `--execute`, with required windows and no
 defaults; `enqueue` requires `--key`; every write that opens a store requires
 `--target`, and `--queue` comes from argv only, with no TURSO_* or
@@ -7849,15 +7934,86 @@ these three things; nothing else in the system does I/O, time, or randomness.
   that no review followed. One review reads each of those folds but PR5.0's, the last
   three on 2026-11-08. This pull request fixes what the reads find, adds the postmortem
   that records them, and corrects the sentences that say nobody read those folds.
-- **PR5.6 a store's refusal of a credential, typed**: TODO. Exit test line 45 of the live
-  week milestone. Core gains one error type for a store that refuses the credential it was
-  given or what that credential may do, and one definition of the kinds of failure an
-  executor raises. The three executors decide the type from a value the driver's error
-  carries, a worker pass treats it as an outage, the hosted handler answers it 503, the
-  CLI exits 4 for it, and the week receipt's checker reads the kind. It also gives the
-  week's workflow a repository variable that pins the commit it runs, and puts in the
-  README that the workflow is turned off at the end sample. DESIGN.md's exit table, its
-  paragraph on exit 6 and its paragraph on the week receipt change with it.
+- **PR5.6 a store's refusal of a credential, typed**: DONE. Exit test line 45 of the live
+  week milestone, which says what was built and which cases hold it. Core gains
+  `StoreAccessRefusedError` for a store that refuses the credential it was given or what
+  that credential may do, and one definition of the kinds of failure an executor raises,
+  `STORE_FAILURE_TYPES` with `storeFailureKind`. The three executors decide the type from a
+  value the driver's error carries, a worker pass treats it as an outage, the hosted handler
+  answers it 503, the CLI exits 4 for it with the kind `store-access-refused`, and the week
+  receipt's checker reads the kind. It also gives the week's workflow a repository variable,
+  `DURABLERUN_WEEK_COMMIT`, that pins the commit it runs, and puts in the README that the
+  workflow is turned off at the end sample. DESIGN.md sections 3.2, 3.4, 3.5 and 3.11 change
+  with it: the kinds and their codes, the conformance surface, the hosted answer, and the
+  exit table with its paragraph on exit 6 and its paragraph on the week receipt.
+  - The codes. PostgreSQL: SQLSTATE class 28 and 42501. MySQL: 23 error numbers, and a case
+    on a real server reads the server's own list of error names and requires each name that
+    says an account was refused to be in the set or to have a stated reason not to be.
+    libSQL: the HTTP status 401 or 403, read from the number the client keeps on its error.
+    A code an executor does not know keeps the type it had. Each code was dropped in turn,
+    and a case failed by name for each.
+  - The consumers. The SDK's control of a pass, the hosted handler, the CLI and the
+    conformance contest's booking of a failed call each hold a record keyed by core's kinds,
+    so a kind with no entry fails typecheck. Who pays does not change: the SDK gives the
+    type the control of an outage, so the pass ends as it ends on an outage and spends no
+    attempt.
+  - What changes for a caller. A wrong password or token exits 4 where it exited 6. A
+    statement the credential may not send exits 4 where it exited 7 on PostgreSQL and MySQL
+    and 6 on libSQL. The hosted handler answers that statement 503 where it answered 500 on
+    PostgreSQL and MySQL, so `tick` exits 6 for such a deployment where it exited 7. `tick`
+    keeps its own exit 4 for the tick token.
+  - The one exception to exit 4. A read that follows a write the store answered exits as the
+    command table declares, 0, and the command reports the refusal as not read, as it
+    reports an outage.
+  - What is not typed. A `ws:` or `wss:` URL, whose client carries the status only in a
+    message. A libSQL server's 400, which a server answers for any request it cannot read. A
+    hosted libSQL server's answer to a write under a token that may only read, which is not
+    known. A case holds each of the first two an outage. On PostgreSQL, a login the client
+    declines to send and a role with no USAGE on the store's schema, which the server
+    answers with no access code. Cases on a real server hold what each is answered today,
+    and PR5.6b below is the change that types them.
+  - The week's workflow fetches the one commit `DURABLERUN_WEEK_COMMIT` names by its full
+    id, checks it out and reads the id back, and a value that is not a full id stops the job
+    before any step that opens the store. It then fetches main and stops when the commit is
+    not in main's history, or tracks a file named `week-*`. Its steps stay main's. The
+    README's section on a week says which commit prints the documents of a week, that the
+    workflow is turned off at the end sample, and what a purge that exits 4 means.
+  - The week receipt's checker gained the one kind and did not move. One case hands it the
+    document the CLI prints for a purge under every kind of core's definition.
+  - The registry holds 1584 mutations where main held 1528: 56 new and seven aimed again at
+    the lines that replaced theirs. Of the new ones, 23 are the MySQL numbers, two are the
+    list those numbers are held to from both sides, three are the libSQL statuses and their
+    order before any reading of text, ten are the answer the libSQL executor keeps a
+    refused status under, two are the PostgreSQL codes, two are core's definition, five are
+    the consumers, two are the SDK's ends of a pass, one is the checker's kind, and six are
+    the workflow's pin. The registry's own copy of the MySQL numbers is held to the
+    executor's list by the registry's self-test.
+  - The fold of the first review (`postmortems/pr5.6-store-credential-error-review.md`). It
+    found nine things, none HIGH, three MEDIUM and six LOW, and all count. A libSQL 401 or
+    403 under a JSON body with a `message` member is an access refusal, through a `fetch` of
+    the executor's. The two PostgreSQL refusals above are the same on main and are held by
+    cases, and DESIGN.md says which codes are typed. The workflow holds the pinned commit to
+    main's history. The server fixtures drop every reader at their close. DESIGN.md names
+    the MySQL login refusals outside the list, and the README says which refused tokens
+    were measured.
+  - The fold of the second review, which read the fix for the libSQL finding and nothing
+    else. It found nine more things, none HIGH, one MEDIUM and eight LOW, and all count,
+    which makes 18 for the pull request. The executor's `fetch` had rewritten every 401 and
+    403, read its body and copied its reason phrase. So an odd reason phrase or a body cut
+    short was an outage, a body that never ends was no answer, and a page of 300 kB was the
+    error's message. The `fetch` now rewrites one answer, a 401 or a 403 whose content type
+    is exactly `application/json`, hands it on with the body unread under
+    `application/octet-stream`, and hands every other answer on as it came. The message of
+    such a refusal is the status line and no longer the server's `message` text. The
+    executor takes the runtime's `fetch` once, when its module loads. One case compares a
+    client the executor opens with a client made without the `fetch` over 294 generated
+    answers.
+- **PR5.6b the PostgreSQL refusals with no access code**: TODO. Deferred from PR5.6, and
+  outside the exit test of the live week milestone. PostgreSQL refusals that carry no access
+  SQLSTATE: a login the client declines to send (no password against a SCRAM server) and a
+  role with no USAGE on a schema on its search path. Both are answered as before this
+  change. Named change: PR5.6b, after the week. PR5.6 holds what each is answered today by
+  cases on a real server, and DESIGN.md section 3.2 says what the answers are.
 - **PR5.7 the model's wake fields**: DONE. Outside the exit test of the live week
   milestone. `specs/Scheduler.tla` said a suspension, a chain and a completion leave a
   run's wake fields as they were, and the stores clear them. The model now says what the
@@ -7890,7 +8046,7 @@ these three things; nothing else in the system does I/O, time, or randomness.
     cover on every dialect are retired.
   - What the read of the code found outside the model. The SDK could lose a timeout that
     a wake carried: a pass that was handed the timeout and suspended before saving it
-    left nothing for the next pass to read. No code changed here. PR5.9 fixes it, under
+    left nothing for the next pass to read. No code changed here. PR5.9 fixed it, under
     exit test line 46.
   - The folds of two reviews (`postmortems/pr5.7-model-wake-fields-review.md`). The
     first found 12 things, none a product defect: three MEDIUM and nine LOW, about what
@@ -7932,10 +8088,42 @@ these three things; nothing else in the system does I/O, time, or randomness.
     `specs/SchedulerCI.cfg` runs `SpecFair`, and the test compares their constants
     only. Fairness does not change what is reachable, so the probe is sound today.
     Trigger: a change that makes the two specifications differ in `Init` or `Next`.
-- **PR5.9 a timeout handed to a pass is not lost**: TODO. Exit test line 46 of the live
-  week milestone. The answer a wake carries is saved before the pass that was handed it
-  can end, with a red case of the two statement orders and the rule held over every pass
-  the SDK's generated surface runs.
+- **PR5.9 a timeout handed to a pass is not lost**: DONE. Exit test line 46 of the live week
+  milestone, which names the cases. The SDK loads a pass's checkpoints in one place,
+  `replayCheckpoints`, and that place stores the answer of the wake the claim carried, under the
+  next order number, before the task function runs. `ReplayContext` takes only a list that place
+  returned for its run, and takes it once. A sleep that starts while a recorded result is still
+  unhanded takes an order number. Every pass owes one turn of the event loop before the first
+  numbered result it hands over, so two flows that share a step name are handed the same rows by
+  the pass of a wake and by the pass after it. No batch's SQL and no model changed. DESIGN.md
+  section 3.2 says the rule.
+  - What a first pass answers was measured and is not changed here. A pass whose await parked
+    the run and whose sleep's suspension is then refused answers `lease-lost`. The inline driver
+    reports it `crashed`, and the dogfood runtime counts a failure of the infrastructure. The
+    run's durable state is right: nothing is swept, relaunched or billed. The case `known
+    boundary: the first pass of an await beside a sleep, where the await registers first,
+    answers lease-lost for the sleep's refused suspension, and the run and the task are as the
+    await parked them` pins it, and the live week's deferred paragraph names PR5.9b. Two awaits
+    joined the same way answer `suspended`.
+  - A new call made ahead of the await its wake answers holds the claim for one beat of the
+    heartbeat, half of the lease, where main did not wait: on the pass of the wake, and on a
+    later pass that makes such a call. Four cases titled `known gap` in `wake-answer.test.ts`
+    pin the shapes. A rule that spared a call made beside no other was built and withdrawn: a
+    flow that waits for an `emitEvent` is no call the context counts, and where that flow leads
+    to the await the rule handed two flows that share a step name each other's rows.
+  - Two shapes that main has too hand two flows that share a step name each other's rows: a
+    sleep made alone while another flow is between calls, and an `emitEvent` whose store call
+    takes longer on one pass than on the next. Both are pinned as known gaps there, and the live
+    week's deferred paragraph gives them and the wait to PR5.9b.
+  - A permanent answer of the store to the loader's two writes ends the pass `aborted` before
+    the task function runs. On main the await made that write, and a task that caught the
+    await's error went on. One case pins the new answer.
+  - The watch is on every store a test of the SDK builds. A direct call of the worker in a test
+    is held by it, because the watch reads the port and not the worker. It requires the order
+    marker, under the next number, before the answer.
+  - The registry holds 1600 mutations where main held 1584: fifteen caught by cases of
+    `wake-answer.test.ts` and one by the generated surface. Four mutations are aimed again at
+    lines this pull request changed.
 - **PR5.8 the week's receipt**: TODO. Exit test line 47 of the live week milestone. It adds
   the receipt of the maintainer's week under `receipts/`, with a case that runs the checker
   on it and reads the windows of its daily purges, and records receipt M1 met.

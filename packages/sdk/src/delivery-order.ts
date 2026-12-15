@@ -29,6 +29,14 @@ const COMPACT_AT = 1024
  * promise turns, and a first pass gave every chain the time a store call takes before the next
  * result arrived. A replay that handed the next result over in the same turn would let a chain
  * that is one turn shorter make its call first.
+ *
+ * The first number of a pass is behind a turn of the event loop too, on every pass. A
+ * memoized result that has no number (a call that no other call was pending beside) is
+ * handed over as soon as its call is made, so the first turn of a pass holds those results
+ * and the chains behind them, and each later turn holds one numbered result. A pass that
+ * handed its first number over in the first turn would order the chain behind it against the
+ * chains of the results with no number by their length, and the pass that stored what came
+ * next, where a store call or the answer of a wake stood before that number, would not.
  */
 export class DeliveryOrder {
   /** Every number, in ascending order, from some that were handed over to the first that was not. */
@@ -120,8 +128,6 @@ export class DeliveryOrder {
   /** Resolves when it is `seq`'s turn, and is undefined when it is already. */
   wait(seq: number): Promise<void> | undefined {
     if (this.#open || this.isDone(seq) || this.isTurn(seq)) return undefined
-    // A wait that begins now is judged by the results handed over from here on.
-    if (this.#waitingCount === 0) this.#beatProgress = this.#progress
     this.#waitingCount++
     return new TaskPromise<void>((resolve) => {
       let woken = false
@@ -143,25 +149,37 @@ export class DeliveryOrder {
   release(seq: number, settle: boolean): void {
     taskMapSet(this.#done, seq, true)
     this.#progress++
-    const turn = this.#turn
-    if (settle && turn !== undefined) {
-      this.#settling = true
-      void this.settleAfter(turn)
-      return
-    }
+    if (settle && this.oweTurn()) return
     this.wake()
+  }
+
+  /** Hand nothing over until the event loop has turned once. False when this order takes no turn. */
+  private oweTurn(): boolean {
+    const turn = this.#turn
+    if (turn === undefined) return false
+    this.#settling = true
+    void this.settleAfter(turn)
+    return true
   }
 
   private async settleAfter(turn: () => Promise<void>): Promise<void> {
     await turn()
     this.#settling = false
+    // Every call the last result led to has been made by now. A call that still waits is
+    // behind a number nobody has asked for, and a beat judges it from here.
+    this.#beatProgress = this.#progress
     this.wake()
     this.notifyIdle()
   }
 
-  /** How this order takes a real turn of the event loop. Without it a result is followed by none. */
+  /**
+   * How this order takes a real turn of the event loop, and the first one is owed from here:
+   * the worker says it as it starts the task function, and no number is handed over before
+   * the event loop has turned once. Without it a result is followed by no turn.
+   */
   useTurn(turn: () => Promise<void>): void {
     this.#turn = turn
+    this.oweTurn()
   }
 
   /** The turn the order takes between two results, when it takes one. */
@@ -240,6 +258,13 @@ export class DeliveryOrder {
     for (let at = 0; at < idlers.length; at++) idlers[at]?.()
   }
 
+  /** Whether a result an earlier pass recorded has yet to be handed over or given up. */
+  get owesRecorded(): boolean {
+    this.advance()
+    const seq = this.#queue[this.#head]
+    return seq !== undefined && seq < this.#firstLive
+  }
+
   /** Whether a call waits for a number that is not its turn. */
   get stalled(): boolean {
     return this.#waitingCount > 0
@@ -256,12 +281,14 @@ export class DeliveryOrder {
   }
 
   /**
-   * One beat of the pass's heartbeat. A pass that has handed over nothing since the last
-   * beat, and has a call waiting for a number nobody has made the call for, gives up on that
-   * number. A task function that is a function of its parameters and its attempt makes every
-   * call a first pass recorded, so this fires for a task that is not (a step named after
-   * something a first pass read from the clock) and for one that does not repeat a call
-   * because its attempt differs (a step named after `ctx.attempt`), and it lets the pass go on.
+   * One beat of the pass's heartbeat. A pass that has a call waiting for a number nobody has
+   * made the call for, and has handed over nothing since the turn that followed its last
+   * recorded result, gives up on that number. An order that takes no turn judges by what it
+   * has handed over since the last beat. A task function that is a function of its parameters
+   * and its attempt makes every call a first pass recorded, so this fires for a task that is
+   * not (a step named after something a first pass read from the clock) and for one that does
+   * not repeat a call because its attempt differs (a step named after `ctx.attempt`), and it
+   * lets the pass go on.
    */
   beat(): void {
     const stuck = this.stalled && this.#progress === this.#beatProgress
@@ -298,7 +325,10 @@ export function endedBy(owner: object): object | undefined {
   return orders.get(owner)?.endedBy
 }
 
-/** The worker says how a real turn of the event loop is taken: the clock's `yieldTurn`. */
+/**
+ * The worker says how a real turn of the event loop is taken (the clock's `yieldTurn`), as
+ * it starts the task function. The order of `owner` owes its first turn from this call.
+ */
 export function bindTurn(owner: object, turn: () => Promise<void>): void {
   orders.get(owner)?.useTurn(turn)
 }

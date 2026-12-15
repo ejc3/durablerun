@@ -243,7 +243,9 @@
 \*    await asks the store again, an emitted event answers the same payload,
 \*    and a timeout is forgotten and the await waits once more.  The other
 \*    half is that a carried wake can name an await whose checkpoint the
-\*    failed pass already wrote, so a memoized await retires its wake unread.
+\*    failed pass already wrote.  The SDK meets both in one place: it stores
+\*    the answer before the task function runs, and stores nothing where the
+\*    checkpoint exists (DESIGN.md S3.2).
 \*    This model does not check the obligation: checkpoints are outside it.
 \*  - Cancel canonicalizes availableAt/leaseDeadline/waitAt of the runs it
 \*    kills to 0 (impl: claim_expires_at = NULL, wait rows deleted).

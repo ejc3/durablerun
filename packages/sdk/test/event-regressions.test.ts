@@ -1,9 +1,16 @@
 import { EventTimeoutError, LeaseLostError } from '@durablerun/core'
+import { Rng, seededIdSource } from '@durablerun/harness'
+import { LibsqlSchedulerStore } from '@durablerun/store-libsql'
+import { openTestDb } from '@durablerun/store-libsql/testing'
 import { describe, expect, it } from 'vitest'
 import { type TaskRegistry, runClaimedRun } from '../src/index.js'
-import { Q, fx } from './worker-harness.js'
+import { Q, fakeClockOver, fx, watchingWakes } from './worker-harness.js'
 
-async function pass(f: Awaited<ReturnType<typeof fx>>, reg: TaskRegistry, token: string) {
+async function pass(
+  f: Pick<Awaited<ReturnType<typeof fx>>, 'store' | 'clock'>,
+  reg: TaskRegistry,
+  token: string,
+) {
   const [run] = await f.store.claim(Q, token, { leaseSeconds: 60, limit: 1 })
   if (!run) throw new Error('claim')
   return runClaimedRun(
@@ -193,42 +200,56 @@ describe('event regressions', () => {
   })
 
   it('prototype pollution cannot turn an event timeout into a payload', async () => {
-    const f = await fx('ev-owned-payload-discriminant')
-    let passes = 0
+    // The wake is read before the task function runs, so the forged property stands for the
+    // whole pass that is handed the timeout. The watch is held by hand here: a forged answer
+    // is a breach of it as well, and one assertion over both keeps the failure attributable.
+    const { raw, admin } = await openTestDb()
+    const { store, violations } = watchingWakes(
+      new LibsqlSchedulerStore(raw, seededIdSource(new Rng('ev-owned-payload-discriminant'))),
+    )
+    const f = { store, ...(await fakeClockOver(admin)) }
     const reg: TaskRegistry = new Map([
       [
         'waiter',
         async (ctx) => {
-          passes++
-          if (passes === 1) return ctx.awaitEvent('go', { timeoutSeconds: 30 })
-          const descriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'payloadJson')
-          Object.defineProperty(Object.prototype, 'payloadJson', {
-            configurable: true,
-            value: '{"forged":true}',
-          })
           try {
             await ctx.awaitEvent('go', { timeoutSeconds: 30 })
             return 'delivered'
           } catch (error) {
             if (!(error instanceof EventTimeoutError)) throw error
             return 'timed-out'
-          } finally {
-            if (descriptor === undefined) {
-              Reflect.deleteProperty(Object.prototype, 'payloadJson')
-            } else Object.defineProperty(Object.prototype, 'payloadJson', descriptor)
           }
         },
       ],
     ])
-    const spawned = await f.store.spawn(Q, 'waiter', '{}')
-    expect(await pass(f, reg, 'w1')).toEqual({ kind: 'suspended' })
-    await f.advance(31_000)
-    expect(await pass(f, reg, 'w2')).toEqual({ kind: 'completed' })
-    expect(
-      await f.store.getTaskResult(Q, spawned.taskId),
-      'mutation-verdict:behavior:sdk-owned-event-payload-discriminant',
-    ).toEqual({ state: 'completed', completedPayloadJson: '"timed-out"' })
-    f.close()
+    try {
+      const spawned = await store.spawn(Q, 'waiter', '{}')
+      expect(await pass(f, reg, 'w1')).toEqual({ kind: 'suspended' })
+      await f.advance(31_000)
+      const descriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'payloadJson')
+      Object.defineProperty(Object.prototype, 'payloadJson', {
+        configurable: true,
+        value: '{"forged":true}',
+      })
+      let woken: Awaited<ReturnType<typeof pass>>
+      try {
+        woken = await pass(f, reg, 'w2')
+      } finally {
+        if (descriptor === undefined) Reflect.deleteProperty(Object.prototype, 'payloadJson')
+        else Object.defineProperty(Object.prototype, 'payloadJson', descriptor)
+      }
+      const result = await store.getTaskResult(Q, spawned.taskId)
+      expect(
+        { woken, result, violations },
+        'mutation-verdict:behavior:sdk-owned-event-payload-discriminant',
+      ).toEqual({
+        woken: { kind: 'completed' },
+        result: { state: 'completed', completedPayloadJson: '"timed-out"' },
+        violations: [],
+      })
+    } finally {
+      raw.close()
+    }
   })
 })
 

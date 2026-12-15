@@ -10,7 +10,12 @@ import {
   serializeTaskValue,
   snapshotTaskThrowable,
 } from '@durablerun/core'
-import { type LeaseEndLatch, ReplayContext, type TaskContext } from './context.js'
+import {
+  type LeaseEndLatch,
+  ReplayContext,
+  type TaskContext,
+  replayCheckpoints,
+} from './context.js'
 import { beatOrder, bindTurn, endedBy, openOrder, replaySettled } from './delivery-order.js'
 import {
   TaskAbortController,
@@ -76,8 +81,9 @@ function trustedStoreOutcome(error: unknown): WorkerOutcome {
 }
 
 /**
- * The infrastructure-failure classification, in ONE place: a lost lease and
- * a store outage each abort the pass without spending the user's budget,
+ * The infrastructure-failure classification, in ONE place: a lost lease, a
+ * store outage and a store's refusal of its credential each abort the pass
+ * without spending the user's budget,
  * and every transition write (complete, suspend, fail, the rolling-deploy
  * defer) and the handler boundary must treat them identically. Two of the
  * five call sites once open-coded this and silently dropped the outage arm; a
@@ -99,6 +105,8 @@ function infrastructureOutcome(
       return { kind: 'lease-lost' }
     case 'run-cancelled':
       return { kind: 'cancelled' }
+    // An outage, and a refused credential, which is this control too: the lease recovers the
+    // run once the store answers, and none of the task's attempts is spent on it.
     case 'store-unavailable':
     // A permanent answer of the store ends the pass exactly as an outage does. It is not
     // the task's failure, so it may not spend the task's attempts, and no transition exists
@@ -122,10 +130,12 @@ function infrastructureOutcome(
  * 2. Activation is the gate: the per-claim compare-and-swap admits exactly
  *    one invocation per claim — a duplicate delivery, a superseded claim,
  *    or a swept lease all exit here having touched nothing.
- * 3. User code runs under a heartbeat pump that re-extends the lease at
+ * 3. The answer of a wake the claim was handed is stored before user code
+ *    runs (`replayCheckpoints`), so no way a pass ends can come before it.
+ * 4. User code runs under a heartbeat pump that re-extends the lease at
  *    half-lease cadence; a lost lease aborts the pass quietly (the store
  *    fences every write, so a zombie cannot commit anything anyway).
- * 4. Exactly one transition ends the pass: complete, reschedule (suspend),
+ * 5. Exactly one transition ends the pass: complete, reschedule (suspend),
  *    or fail — with the retry decision made by core over the USER attempt
  *    ordinal (infrastructure retries never consume the user's budget).
  */
@@ -218,9 +228,9 @@ export async function runClaimedRun(
   })()
 
   try {
-    let checkpoints: Awaited<ReturnType<SchedulerStore['getCheckpoints']>>
+    let checkpoints: Awaited<ReturnType<typeof replayCheckpoints>>
     try {
-      checkpoints = await store.getCheckpoints(queue, run.taskId, run.attempt)
+      checkpoints = await replayCheckpoints(store, queue, run)
     } catch (error) {
       return trustedStoreOutcome(error)
     }
@@ -258,6 +268,8 @@ export async function runClaimedRun(
     }
 
     passContext = ctx
+    // Every pass owes one turn of the event loop before it hands a numbered result over,
+    // from here: nothing is awaited between this line and the start of the task function.
     bindTurn(ctx, () => clock.yieldTurn())
 
     /**
