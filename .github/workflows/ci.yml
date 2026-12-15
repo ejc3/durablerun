@@ -388,127 +388,134 @@ jobs:
                   for marker in markers
               )
               return repaired.replace(table, table + entries)
-          def retitle(repaired, candidate, name):
-              # Move the title of one base verdict to this tree's title for the same mutation, for a
-              # case this tree renamed or split. The verdict's kind, file and marker must stand, so
-              # the base's checker still requires the same marker to fail in the same file, under
-              # the title that case has now.
-              def verdict(text):
-                  found = list(re.finditer(
-                      r'^ +"' + re.escape(name) + r'": ExpectedVerdict\(\n(?P<kept> +"behavior",\n +"[^"\n]+",\n)(?P<title> +"[^\n]+",\n)(?P<marker> +"mutation-verdict:[^"\n]+",\n(?: +"[^"\n]+",\n)? +\),\n)',
-                      text,
-                      re.M,
-                  ))
-                  if len(found) != 1:
-                      raise SystemExit(f'{name}: the bridge requires exactly one verdict.')
-                  return found[0]
-              old, new = verdict(repaired), verdict(candidate)
-              if (old.group('kept'), old.group('marker')) != (new.group('kept'), new.group('marker')):
-                  raise SystemExit(f'{name}: the bridge may change only the title of a verdict.')
-              if old.group('title') == new.group('title'):
-                  raise SystemExit(f'{name}: the bridge retitles only a verdict whose title this tree changed.')
-              return repaired[:old.start('title')] + new.group('title') + repaired[old.end('title'):]
-          if digest == '71bcfb5a679ae470076d73da6786065d718d21b86858f41722a65e92696d3e0b':
-              # Seventy-four mutations are registered: of what one purge walk says when it ends,
-              # of the builder of a purge, of what the purge command leaves beside its units, of
-              # what the fault matrix requires of a cell's purge walks, of what selftest and the
-              # week receipt's checker say, of the words of a refused value, of the cases of an
-              # ending's stamp, of which test files run once for each selected dialect, of what
-              # a failed attempt's run keeps of its wake, of what a window of an operator's read
-              # says is unexamined, of what explain reads of a ring, a wake and a child, of a
-              # number held to its stored text, of a cancellation that stands whatever the read
-              # after it does, of the options of a cancellation, of the causes a retry gives, of
-              # the codes tick holds a 500 to, and of the stream an answer prints on. Their
-              # cases carry fifty-three verdict markers. Forty-nine are newer than the base
-              # registry, so each is exempted there, and the base registers the other four.
-              # Twenty-five base entries are re-aimed, each because this tree rewrote the line
-              # its mutant changes. Three base verdicts are retitled, each because this tree
-              # renamed or split the case it names.
-              repaired = exempt(previous, candidate, (
-                  "mutation-verdict:behavior:cli-cancel-answers-a-task-it-cannot-read-back",
-                  "mutation-verdict:behavior:cli-cancel-prints-the-rollback-it-halted",
-                  "mutation-verdict:behavior:cli-cancel-read-after-the-write-fails-nothing",
-                  "mutation-verdict:behavior:cli-explain-a-ring-is-the-path-from-its-child-on",
-                  "mutation-verdict:behavior:cli-explain-a-task-with-a-clock-is-not-stuck-by-its-child",
-                  "mutation-verdict:behavior:cli-explain-an-ended-run-is-no-clock-of-a-ring",
-                  "mutation-verdict:behavior:cli-explain-reads-the-wake-event-by-its-name",
-                  "mutation-verdict:behavior:cli-explain-reads-whether-a-child-ended-from-its-task",
-                  "mutation-verdict:behavior:cli-holds-a-number-of-two-to-the-53rd-to-its-stored-text",
-                  "mutation-verdict:behavior:cli-prints-a-refusal-on-stderr",
-                  "mutation-verdict:behavior:cli-prints-a-refused-row-on-stderr",
-                  "mutation-verdict:behavior:cli-prints-a-snapshot-on-stdout-whatever-it-exits-with",
-                  "mutation-verdict:behavior:cli-purge-changes-nothing-beside-the-protocol-tables",
-                  "mutation-verdict:behavior:cli-purge-prints-the-reasons-the-model-gives",
-                  "mutation-verdict:behavior:cli-purge-twin-reaches-the-end-of-a-run",
-                  "mutation-verdict:behavior:cli-retry-gives-a-cause-of-a-failed-task-to-a-failed-task",
-                  "mutation-verdict:behavior:cli-selftest-fails-over-a-store-that-kept-no-record",
-                  "mutation-verdict:behavior:cli-selftest-says-which-way-a-key-missed",
-                  "mutation-verdict:behavior:cli-takes-a-number-its-stored-text-denotes",
-                  "mutation-verdict:behavior:cli-text-report-escapes-what-breaks-a-line",
-                  "mutation-verdict:behavior:cli-text-report-is-one-line-a-field",
-                  "mutation-verdict:behavior:cli-tick-holds-the-codes-the-router-gives-a-500",
-                  "mutation-verdict:behavior:fault-matrix-purge-judge-names-what-a-phase-lacks",
-                  "mutation-verdict:behavior:fault-matrix-purge-second-process-is-a-new-one",
-                  "mutation-verdict:behavior:numeric-checks-refuse-an-object-by-their-own-kind",
-                  "mutation-verdict:behavior:operator-finder-leaves-a-deadline-behind-a-full-leg-unexamined",
-                  "mutation-verdict:behavior:operator-reads-hold-the-row-past-a-window-to-the-grace",
-                  "mutation-verdict:behavior:operator-reads-leave-nothing-unexamined-in-a-whole-window",
-                  "mutation-verdict:behavior:operator-reads-list-the-corrupt-integers-of-a-settled-window-row",
-                  "mutation-verdict:behavior:per-dialect-files-are-run-or-left-out-with-a-reason",
-                  "mutation-verdict:behavior:per-dialect-files-left-out-are-not-run",
-                  "mutation-verdict:behavior:per-dialect-files-left-out-take-the-selection",
-                  "mutation-verdict:behavior:per-dialect-files-listed-paths-are-there",
-                  "mutation-verdict:behavior:per-dialect-files-read-the-jobs-that-run-the-script",
-                  "mutation-verdict:behavior:per-dialect-files-search-meets-the-list",
-                  "mutation-verdict:behavior:per-dialect-reader-finds-every-shape",
-                  "mutation-verdict:behavior:per-dialect-reader-reads-no-comment-or-string",
-                  "mutation-verdict:behavior:port-cancel-acts-on-the-switch-the-check-read",
-                  "mutation-verdict:behavior:port-cancel-options-hold-only-what-the-port-names",
-                  "mutation-verdict:behavior:purge-builder-builds-nothing-for-a-key-that-names-no-parent",
-                  "mutation-verdict:behavior:purge-keeps-a-unit-whose-outcome-a-failed-attempt-holds",
-                  "mutation-verdict:behavior:purge-walk-counts-a-gone-unit-among-those-that-left",
-                  "mutation-verdict:behavior:purge-walk-reports-no-reason-it-made-untrue",
-                  "mutation-verdict:behavior:refused-value-converts-no-object",
-                  "mutation-verdict:behavior:retention-port-reads-no-inherited-member",
-                  "mutation-verdict:behavior:retention-port-refuses-an-object-by-its-members-kind",
-                  "mutation-verdict:behavior:stamp-case-compares-the-batch-with-the-corpus",
-                  "mutation-verdict:behavior:week-receipt-says-which-purge-was-no-run",
-                  "mutation-verdict:behavior:write-label-cell-over-an-ended-task",
-              ))
+          def retire(repaired, candidate, names, inventory):
+              # Remove each named entry, for a mutation whose code this tree deleted, with what the
+              # base registry holds under its name: its verdict, or the line that gives it the
+              # verdict of another, and its reason for a changed count of question marks. The entry
+              # and the verdict sit one level inside a block, which is the indentation matched
+              # here. This tree must no longer register the name, and the inventory assertion
+              # drops by the number removed.
+              def cut(text, opening, closing, least):
+                  if not least <= text.count(opening) <= 1:
+                      raise SystemExit(f'{opening.strip()}: the bridge requires at most one, and exactly one entry.')
+                  if opening not in text:
+                      return text
+                  start = text.index(opening)
+                  return text[:start] + text[text.index(closing, start) + len(closing):]
+              table = 'QUESTION_TOKEN_DELTA_REASONS = {\n'
+              if repaired.count(table) != 1:
+                  raise SystemExit('question reasons: the bridge requires one table.')
+              for name in names:
+                  if f'"{name}"' in candidate:
+                      raise SystemExit(f'{name}: the bridge retires only an entry this tree no longer registers.')
+                  repaired = cut(repaired, f'        (\n            "{name}",\n', '\n        ),\n', 1)
+                  repaired = cut(repaired, f'        "{name}": ExpectedVerdict(\n', '\n        ),\n', 0)
+                  start = repaired.index(table)
+                  end = repaired.index('\n}\n', start) + 1
+                  repaired = repaired[:start] + cut(repaired[start:end], f'    "{name}": (\n', '\n    ),\n', 0) + repaired[end:]
+              # A verdict given by assignment names two entries, and its line goes when either is
+              # retired. A kept entry that loses its verdict so is refused by the base's own check.
+              repaired = ''.join(
+                  line
+                  for line in repaired.splitlines(keepends=True)
+                  if not (line.startswith('VERDICTS["') and any(f'"{name}"' in line for name in names))
+              )
+              for name in names:
+                  if f'"{name}"' in repaired:
+                      raise SystemExit(f'{name}: the base registry still names the retired entry.')
+              size = f'        if len(MUTATIONS) != {inventory}:\n'
+              if repaired.count(size) != 1:
+                  raise SystemExit('the bridge requires the base inventory size assertion.')
+              return repaired.replace(size, f'        if len(MUTATIONS) != {inventory - len(names)}:\n')
+          if digest == '2f50388c79e7f70ebd8b5b5f1ad6f922646f7c51b2e888ed1533a724b3376a70':
+              # A store URL is read once, in its store package. Six mutations of the CLI's own
+              # reading of a URL are retired with the code they named: the refusal of a URL the
+              # CLI could not read, the two of where a URL's host part ends, the refusal of a
+              # password in a libSQL URL, and the two of how a file: URL is read. Three base
+              # entries are re-aimed, because their lines are written another way now: the read
+              # that creates no file, the refusal that prints no credential, and the client that
+              # throws as it is made. Sixty-six mutations of the readers are registered, twenty-six
+              # in core, ten in the PostgreSQL store, ten in the MySQL store, fifteen in the libSQL
+              # store, and five caught by the sweep of a secret through every position of a URL.
+              # Their cases carry sixty verdict markers, because six of the mutations are
+              # caught under the marker of another. Each marker is newer than the base registry,
+              # so each is exempted there.
+              repaired = retire(previous, candidate, (
+                  'cli-refuses-a-store-url-it-cannot-read',
+                  'cli-store-url-refuses-an-at-outside-its-authority',
+                  'cli-store-url-authority-ends-at-a-backslash-in-https',
+                  'cli-libsql-url-refuses-a-password',
+                  'cli-file-url-reads-the-client-path',
+                  'cli-file-url-refuses-a-fragment',
+              ), 1678)
               for name in (
-                  "port-check-runs-before-the-entry",
-                  "port-options-value-that-is-not-an-object-is-refused",
-                  "cli-unreadable-row-exits-10",
-                  "cli-unreadable-reason-needs-reveal",
-                  "cli-inspect-exits-10-for-a-corrupt-row",
-                  "cli-inspect-prints-a-snapshot-on-stdout",
-                  "cli-explain-answers-stuck-for-no-healthy-state",
-                  "cli-explain-prints-its-answer-on-stdout",
-                  "cli-stats-prints-its-report-on-stdout",
-                  "operator-finder-lists-every-due-run-in-one-leg",
-                  "operator-finder-lists-the-due-runs-a-claim-refuses",
-                  "operator-reads-settle-a-window-row-only-ahead-of-the-last-taken",
-                  "operator-reads-say-when-a-window-left-rows-unsettled",
-                  "operator-reads-hold-an-unsettled-row-to-the-grace",
-                  "operator-reads-hold-the-rows-past-a-window-to-the-grace",
-                  "operator-reads-examine-every-row-of-a-window",
-                  "cli-refuses-a-number-by-its-value",
-                  "cli-tick-exits-7-for-a-500-of-the-route-itself",
-                  "cli-cancel-says-whether-it-halted-a-rollback",
-                  "purge-walk-tries-again-what-a-held-outcome-kept",
-                  "purge-walk-reports-a-purge-in-doubt",
-                  "cli-purge-would-purge-is-what-the-port-lets-go",
-                  "purge-walk-keeps-a-unit-whose-second-look-is-lost",
-                  "cli-selftest-step-names-the-label-that-failed",
-                  "cli-selftest-names-the-labels-a-step-that-failed-was-answered-under",
+                  'cli-read-creates-no-file',
+                  'cli-store-url-prints-no-credential',
+                  'cli-refuses-a-url-its-store-client-refuses',
               ):
                   repaired = reaim_entry(repaired, candidate, name)
-              for name in (
-                  "cli-inspect-exits-10-for-an-unknown-run-state",
-                  "cli-inspect-exits-10-for-an-unknown-wait-status",
-                  "cli-tick-exits-7-for-a-500-of-the-route-itself",
-              ):
-                  repaired = retitle(repaired, candidate, name)
+              repaired = exempt(repaired, candidate, (
+                  "mutation-verdict:behavior:cli-url-sweep-libsql",
+                  "mutation-verdict:behavior:cli-url-sweep-libsql-file",
+                  "mutation-verdict:behavior:cli-url-sweep-mysql",
+                  "mutation-verdict:behavior:cli-url-sweep-postgresql",
+                  "mutation-verdict:behavior:libsql-file-url-hands-the-path-it-names",
+                  "mutation-verdict:behavior:libsql-file-url-refuses-a-bad-escape",
+                  "mutation-verdict:behavior:libsql-file-url-refuses-a-fragment",
+                  "mutation-verdict:behavior:libsql-file-url-refuses-a-host",
+                  "mutation-verdict:behavior:libsql-file-url-refuses-a-query",
+                  "mutation-verdict:behavior:libsql-file-url-refuses-memory-in-a-path",
+                  "mutation-verdict:behavior:libsql-memory-url-takes-cache-only",
+                  "mutation-verdict:behavior:libsql-server-url-holds-no-token",
+                  "mutation-verdict:behavior:libsql-server-url-needs-a-port-without-tls",
+                  "mutation-verdict:behavior:libsql-server-url-reads-tls",
+                  "mutation-verdict:behavior:libsql-server-url-refuses-a-password",
+                  "mutation-verdict:behavior:libsql-server-url-takes-two-query-members",
+                  "mutation-verdict:behavior:libsql-url-refuses-another-scheme",
+                  "mutation-verdict:behavior:libsql-url-takes-a-token-once",
+                  "mutation-verdict:behavior:mysql-pool-is-handed-no-url",
+                  "mutation-verdict:behavior:mysql-url-hands-a-port-always",
+                  "mutation-verdict:behavior:mysql-url-hands-the-database-it-writes",
+                  "mutation-verdict:behavior:mysql-url-hands-the-host-it-names",
+                  "mutation-verdict:behavior:mysql-url-hands-the-password-it-writes",
+                  "mutation-verdict:behavior:mysql-url-hands-the-user-it-writes",
+                  "mutation-verdict:behavior:mysql-url-reads-ssl-mode",
+                  "mutation-verdict:behavior:mysql-url-refuses-an-ssl-mode-not-listed",
+                  "mutation-verdict:behavior:mysql-url-takes-one-query-member",
+                  "mutation-verdict:behavior:mysql-url-verify-identity-checks-the-name",
+                  "mutation-verdict:behavior:postgres-pool-is-handed-no-url",
+                  "mutation-verdict:behavior:postgres-url-defaults-its-port-whatever-the-environment",
+                  "mutation-verdict:behavior:postgres-url-hands-a-port-always",
+                  "mutation-verdict:behavior:postgres-url-hands-the-database-it-writes",
+                  "mutation-verdict:behavior:postgres-url-hands-the-host-it-names",
+                  "mutation-verdict:behavior:postgres-url-hands-the-password-it-writes",
+                  "mutation-verdict:behavior:postgres-url-hands-the-user-it-writes",
+                  "mutation-verdict:behavior:postgres-url-reads-sslmode",
+                  "mutation-verdict:behavior:postgres-url-refuses-an-sslmode-not-listed",
+                  "mutation-verdict:behavior:postgres-url-require-verifies-the-server",
+                  "mutation-verdict:behavior:postgres-url-takes-two-query-members",
+                  "mutation-verdict:behavior:store-url-a-falsy-stated-field-keeps-what-the-url-says",
+                  "mutation-verdict:behavior:store-url-a-falsy-stated-field-the-url-lacks-is-handed-on",
+                  "mutation-verdict:behavior:store-url-a-field-stated-as-undefined-states-nothing",
+                  "mutation-verdict:behavior:store-url-last-at-ends-the-credentials",
+                  "mutation-verdict:behavior:store-url-names-the-port-read",
+                  "mutation-verdict:behavior:store-url-needs-its-slashes",
+                  "mutation-verdict:behavior:store-url-refuses-a-fragment",
+                  "mutation-verdict:behavior:store-url-refuses-a-host-outside-its-letters",
+                  "mutation-verdict:behavior:store-url-refuses-a-member-not-listed",
+                  "mutation-verdict:behavior:store-url-refuses-a-member-twice",
+                  "mutation-verdict:behavior:store-url-refuses-a-password-that-does-not-decode",
+                  "mutation-verdict:behavior:store-url-refuses-a-path-that-does-not-decode",
+                  "mutation-verdict:behavior:store-url-refuses-a-port-that-is-no-port",
+                  "mutation-verdict:behavior:store-url-refuses-a-query-that-does-not-decode",
+                  "mutation-verdict:behavior:store-url-refuses-a-scheme-not-listed",
+                  "mutation-verdict:behavior:store-url-refuses-a-space-or-a-control-character",
+                  "mutation-verdict:behavior:store-url-refuses-a-user-name-that-does-not-decode",
+                  "mutation-verdict:behavior:store-url-refuses-an-at-after-the-host",
+                  "mutation-verdict:behavior:store-url-refuses-the-space-with-the-control-characters",
+                  "mutation-verdict:behavior:store-url-refuses-u007f",
+                  "mutation-verdict:behavior:store-url-stated-fields-stand-over-the-reading",
+              ))
           else:
               print('Base registry does not need the re-aim bridge.')
               raise SystemExit(0)

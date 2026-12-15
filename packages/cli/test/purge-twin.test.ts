@@ -17,7 +17,7 @@ import { KEEPING_FAILED, NAMING_FAILED } from '../../conformance/src/retention-p
 import { handWrittenRun, handWrittenTask } from '../../conformance/src/scenario.js'
 import { makeLibsqlFixture } from '../../conformance/test/fixture-libsql.js'
 import { exitCode } from '../src/exit.js'
-import { storeTarget } from '../src/open-store.js'
+import { readStore } from '../src/open-store.js'
 import {
   type ModelledPurge,
   type PurgeAnswer,
@@ -350,7 +350,7 @@ describe('purge over the states a walk of the engine leaves, on libSQL', () => {
   it('takes what the model lets go at every command, leaves nothing the model lets go when repeated until it says no more remain, and then keeps the same units for the same reasons', async () => {
     const url = 'file:/a-walk/subject.sqlite'
     const env = { DURABLERUN_STORE_URL: url }
-    const target = await storeTarget(url)
+    const { target } = await readStore(url, undefined)
     const reached = {
       commands: 0,
       purged: 0,

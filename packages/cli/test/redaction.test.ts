@@ -1,5 +1,4 @@
-import { spawnSync } from 'node:child_process'
-import { format, inspect } from 'node:util'
+import { inspect } from 'node:util'
 import {
   REASON_CANCELLED,
   REASON_CLAIM_TIMEOUT,
@@ -9,20 +8,19 @@ import {
 import { describe, expect, it } from 'vitest'
 import { COMMANDS, VERBS, type Verb } from '../src/commands.js'
 import { type Io, lastCatch } from '../src/main.js'
+import { readStore } from '../src/open-store.js'
 import { failureReason, humanText, oneLine, resultView } from '../src/render.js'
 import {
-  BIN,
   COMPLETED_KEY,
   type CliDb,
   OWN_QUEUE,
   PURGE_EVERY_STATE,
   PURGE_WINDOWS,
   QUEUE,
-  ROOT,
   SENTINEL,
   type SeededTasks,
+  capturingConsole,
   openCliDb,
-  recordingOpener,
   runCli,
   seedTasks,
   writeFlags,
@@ -223,38 +221,6 @@ const CASES: Readonly<Record<Verb, SentinelCase>> = {
   },
 }
 
-/**
- * Run `run` with the console and the process's two streams captured, because a store's driver
- * can print straight past the CLI's io, as mysql2 does for a query key it does not know.
- */
-async function capturingConsole<T>(run: () => Promise<T>): Promise<{ value: T; printed: string }> {
-  let printed = ''
-  const methods = ['log', 'info', 'warn', 'error', 'debug', 'trace'] as const
-  const saved = methods.map((method) => console[method])
-  const writes = [process.stdout.write, process.stderr.write] as const
-  for (const method of methods) {
-    console[method] = (...args: unknown[]) => {
-      printed += `${format(...args)}\n`
-    }
-  }
-  const capture = (chunk: unknown): boolean => {
-    printed += String(chunk)
-    return true
-  }
-  process.stdout.write = capture as typeof process.stdout.write
-  process.stderr.write = capture as typeof process.stderr.write
-  try {
-    const value = await run()
-    return { value, printed }
-  } finally {
-    methods.forEach((method, index) => {
-      console[method] = saved[index] as (typeof console)[typeof method]
-    })
-    process.stdout.write = writes[0]
-    process.stderr.write = writes[1]
-  }
-}
-
 /** Run one command's case, and fail with `marker` when the sentinel prints without --reveal. */
 async function runCase(verb: Verb, marker: string): Promise<void> {
   const db = await openCliDb('libsql', `redaction-${verb}`)
@@ -375,33 +341,22 @@ const CREDENTIAL_LINES: Readonly<Record<Verb, (target: string) => string[][]>> =
   tick: () => [['tick', '--url', 'https://deployment.example']],
 }
 
-/** What --target names for a URL, or a stand-in for a URL that names nothing. */
-function targetOf(url: string): string {
-  try {
-    const parsed = new URL(url)
-    return parsed.host
-  } catch {
-    return 'x'
-  }
-}
-
-/** The bin as a child process, with only PATH and the store URL in its environment. */
-function runBin(url: string, argv: readonly string[]) {
-  return spawnSync(process.execPath, ['--import', 'tsx', BIN, ...argv], {
-    cwd: ROOT,
-    env: { PATH: process.env.PATH ?? '', DURABLERUN_STORE_URL: url },
-    encoding: 'utf8',
-  })
-}
+/** What --target names for a URL as its store reads it, or a stand-in for a URL that is refused. */
+const targetOf = (url: string): Promise<string> =>
+  readStore(url, undefined).then(
+    (reading) => reading.target,
+    () => 'x',
+  )
 
 describe('redaction', () => {
   it('a credential in the store URL or its token prints in no stream of any command, and every command answers with an exit code', async () => {
     expect(Object.keys(CREDENTIAL_LINES).sort()).toEqual([...VERBS].sort())
     for (const url of CREDENTIAL_URLS) {
+      const target = await targetOf(url)
       for (const token of [undefined, `token-${CREDENTIAL}`]) {
         const env = { DURABLERUN_STORE_URL: url, DURABLERUN_STORE_TOKEN: token }
         for (const verb of VERBS) {
-          for (const line of CREDENTIAL_LINES[verb](targetOf(url))) {
+          for (const line of CREDENTIAL_LINES[verb](target)) {
             for (const extra of [[], ['--json'], ['--reveal'], ['--json', '--reveal']]) {
               const argv = [...line, ...extra]
               let printed: string
@@ -439,30 +394,57 @@ describe('redaction', () => {
     }
   }, 120_000)
 
-  it("refuses a store URL that does not parse, a password that does not percent-decode, and a libSQL server's URL with a password, with exit 2", async () => {
-    for (const url of [
-      `postgres://admin:x@${CREDENTIAL}#y@db.example.io/app`,
-      `mysql://root:a@b?${CREDENTIAL}@db.example.io/app`,
-      `postgres://admin:p@${CREDENTIAL}/word@db.example.io/app`,
-      `https://tok:${DIGIT_CREDENTIAL}\\${CREDENTIAL}@db.example.io`,
-      `mysql://root:${CREDENTIAL}#x@db.example.io:3306/app`,
-      `postgres://admin:${CREDENTIAL}@[bad/app`,
-      `mysql://root:${CREDENTIAL}%zz@127.0.0.1:1/app`,
-      `postgres://admin:${CREDENTIAL}%zz@127.0.0.1:1/app`,
-      `postgres://admin:${DIGIT_CREDENTIAL}#${CREDENTIAL}@db.example.io/app`,
-      `libsql://tok:${CREDENTIAL}@127.0.0.1:1`,
-      `https://tok:${CREDENTIAL}@127.0.0.1:1`,
-    ]) {
-      const { opener, sent } = recordingOpener()
-      const run = await runCli(
-        ['doctor', '--queue', QUEUE, '--json'],
-        { DURABLERUN_STORE_URL: url },
-        opener,
+  it('refuses a MySQL URL whose query holds a name the store does not take, with exit 2, and prints nothing of the name', async () => {
+    // A password pasted after a second separator reads as the name of a query member.
+    const url = `mysql://root@127.0.0.1:1/app?password=abc&${CREDENTIAL}TAIL`
+    for (const extra of [[], ['--json'], ['--reveal']]) {
+      const { value: run, printed: driver } = await capturingConsole(() =>
+        runCli(['doctor', '--queue', QUEUE, ...extra], { DURABLERUN_STORE_URL: url }),
       )
-      expect(
-        { url: url.replaceAll(CREDENTIAL, '<credential>'), exit: run.exit, sent: sent().length },
-        'mutation-verdict:behavior:cli-refuses-a-store-url-it-cannot-read',
-      ).toEqual({ url: url.replaceAll(CREDENTIAL, '<credential>'), exit: 2, sent: 0 })
+      expect({
+        extra,
+        exit: run.exit,
+        printed: `${run.stdout}${run.stderr}${driver}`.includes(CREDENTIAL),
+      }).toEqual({ extra, exit: 2, printed: false })
+    }
+  })
+
+  it('refuses a PostgreSQL URL whose query names a host or a port, with exit 2, so --target never names a host the driver does not dial', async () => {
+    // The driver dials the query's host, and --target was checked against the other one.
+    const url = 'postgres://decoy.example.io/app?host=127.0.0.1&port=1'
+    for (const line of [
+      ['migrate', '--yes', '--target', 'decoy.example.io', '--json'],
+      ['enqueue', 'report', '--queue', QUEUE, '--target', 'decoy.example.io', '--json'],
+      ['doctor', '--queue', QUEUE, '--json'],
+    ]) {
+      const run = await runCli(line, { DURABLERUN_STORE_URL: url })
+      expect({ line: line.join(' '), exit: run.exit }).toEqual({ line: line.join(' '), exit: 2 })
+    }
+  })
+
+  it('refuses a server URL with no // after its scheme, with exit 2', async () => {
+    // With no //, a driver reads user:password@host out of what the URL's own form calls a path.
+    for (const url of [
+      'postgres:admin:secret%40db.example.io/app',
+      'postgresql:admin:secret%40127.0.0.1:1/app',
+      'mysql:root:secret%40127.0.0.1:1/app',
+      'postgres:/app',
+      'mysql:app',
+    ]) {
+      const run = await runCli(['doctor', '--queue', QUEUE, '--json'], {
+        DURABLERUN_STORE_URL: url,
+      })
+      expect({ url, exit: run.exit }).toEqual({ url, exit: 2 })
+    }
+  })
+
+  it('refuses a database name that does not percent-decode with exit 2, on PostgreSQL as on MySQL', async () => {
+    for (const scheme of ['postgres', 'postgresql', 'mysql']) {
+      const url = `${scheme}://u:p@127.0.0.1:1/app%ff`
+      const run = await runCli(['doctor', '--queue', QUEUE, '--json'], {
+        DURABLERUN_STORE_URL: url,
+      })
+      expect({ scheme, exit: run.exit }).toEqual({ scheme, exit: 2 })
     }
   })
 
@@ -490,45 +472,19 @@ describe('redaction', () => {
     expect(await lastCatch(io, () => Promise.resolve(0))).toBe(0)
   })
 
-  it('the bin prints no credential from a store URL that does not parse, and exits 2', () => {
-    for (const url of [
-      `mysql://root:${CREDENTIAL}#x@db.example.io:3306/app`,
-      `postgres://admin:${CREDENTIAL}@[bad/app`,
-      `libsql://tok:${CREDENTIAL}@exa mple.io`,
-    ]) {
-      const child = runBin(url, ['doctor', '--queue', QUEUE, '--json'])
-      expect({
-        url: url.replaceAll(CREDENTIAL, '<credential>'),
-        exit: child.status,
-        printed: `${child.stdout}${child.stderr}`.includes(CREDENTIAL),
-      }).toEqual({ url: url.replaceAll(CREDENTIAL, '<credential>'), exit: 2, printed: false })
-    }
-  }, 60_000)
-
-  it('the bin prints no credential in any stream, --reveal included, for any URL of the credential sweep', () => {
-    for (const url of CREDENTIAL_URLS) {
-      for (const extra of [[], ['--reveal']]) {
-        const child = runBin(url, ['doctor', '--queue', QUEUE, ...extra])
-        const printed = `${child.stdout}${child.stderr}`
-        expect({
-          url: JSON.stringify(url).replaceAll(CREDENTIAL, '<credential>'),
-          reveal: extra.length > 0,
-          printed: printed.includes(CREDENTIAL) || printed.includes(DIGIT_CREDENTIAL),
-          exited: typeof child.status === 'number',
-        }).toEqual({
-          url: JSON.stringify(url).replaceAll(CREDENTIAL, '<credential>'),
-          reveal: extra.length > 0,
-          printed: false,
-          exited: true,
-        })
-      }
-    }
-  }, 120_000)
-
   it('walks the command table: every command has a sentinel case, and none prints the sentinel without --reveal', async () => {
     expect(Object.keys(CASES).sort()).toEqual([...VERBS].sort())
     for (const verb of VERBS) await runCase(verb, 'a command printed a value a user wrote')
   }, 60_000)
+
+  it('walks the command table: every command that opens a store takes --reveal', () => {
+    // A store's own message prints only with --reveal, so a command that opens a store and
+    // does not take the flag can never show why its store refused it.
+    const without = VERBS.filter(
+      (verb) => COMMANDS[verb].opensStore && COMMANDS[verb].flags.reveal?.type !== 'boolean',
+    )
+    expect(without).toEqual([])
+  })
 
   it('result prints no value a user wrote without --reveal', async () => {
     await runCase('result', 'mutation-verdict:behavior:cli-redacts-result')

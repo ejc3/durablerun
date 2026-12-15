@@ -388,5 +388,5 @@ export const READABLE_SCHEMA_WINDOW = Object.freeze({
  * that was never initialized holds no rows, and a tool may leave the notes out for it.
  */
 export const SCHEMA_VERSION_NOTES: Readonly<Record<number, string>> = Object.freeze({
-  10: 'version 10 alters events in place, with reads and writes allowed meanwhile (ALGORITHM=INPLACE, LOCK=NONE), and a stored event whose payload is NULL makes it fail with error 1138 and leaves version 9: find such rows first with SELECT queue, event_name FROM events WHERE payload IS NULL.',
+  10: 'version 10 rebuilds events in place (ALGORITHM=INPLACE, LOCK=NONE): other calls on the table run during the rebuild, which needs free disk of about the size of the table. It first waits behind every open transaction that has touched events, every call on events that arrives during that wait queues behind it, reads included, and nothing bounds the wait but the lock_wait_timeout of the server, a year by default, so run it when none is open. A stored event whose payload is NULL makes it fail with error 1138 and leaves version 9: find such rows first with SELECT queue, event_name FROM events WHERE payload IS NULL.',
 })

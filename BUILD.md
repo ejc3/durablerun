@@ -6882,11 +6882,13 @@ these three things; nothing else in the system does I/O, time, or randomness.
     database that opens has one in its URL, so a print of the store URL on a path that runs
     only after a store opens passes every case. Trigger: a command that prints anything
     taken from the store URL after the store opens, or a test server that takes a password.
-  - Option for the authority refusal, not built, with its trigger: model each store client's
-    own URL parser. The refusal models the WHATWG parser the three drivers use, and a client
-    that split the user name from the host at the first `@` would read a host the check does
-    not. Trigger: a store whose client parses a URL by another rule, or a driver release
-    that changes its parser.
+  - Option for the authority refusal, with its trigger, taken by PR5.5c: model each store
+    client's own URL parser. The refusal modelled the WHATWG parser, and no driver reads a
+    URL by that parser alone: PostgreSQL's takes a host and a port from the query, MySQL's
+    a socket path, and libSQL's client reads the authority with an expression of its own.
+    Trigger: a store whose client parses a URL by another rule, or a driver release
+    that changes its parser. The first was met when this was written. PR5.5c deleted the
+    refusal: each store package reads its URL once and hands its driver the reading.
   - Option for the import boundary, not built, with its trigger: resolve a computed
     specifier. The resolver reads the specifiers TypeScript's scanner finds, so an
     `import(name)` whose `name` is a variable yields none, and biome's rule does not see it
@@ -8033,6 +8035,62 @@ these three things; nothing else in the system does I/O, time, or randomness.
     this pull request adds or found unheld, and 26 aimed again.
   - Two comments of `specs/Scheduler.tla` described the purge as not built. They say what
     it does now.
+- **PR5.5c one reading of a store URL**: Outside the exit test of the live week
+  milestone. A review read the last fold of the read-only CLI's pull request after that
+  pull request had merged, and reported thirteen findings on main. This pull request
+  answers them by one rule: a store URL is read once, in its store package, and the driver
+  is handed that reading and never the URL's text a second time.
+  - Core gains `readServerUrl`, the one reader of a server URL. It reads the scheme, the
+    user name, the password, the host, the port, the path and the query members once. It
+    takes only the schemes and the query members its caller lists, and it refuses any
+    other URL by a sentence that holds nothing of the URL. The target it names is the
+    host as the URL writes it and the port as the number read.
+  - Each store package gains `readStoreUrl` over a reader of its own. PostgreSQL takes
+    the members `sslmode` and `options`, MySQL takes `ssl-mode`, and a libSQL server takes
+    `tls` and `authToken` and no user name or password. A libSQL file URL names no host
+    and holds no query, but for `cache` on a database in memory. The PostgreSQL and MySQL
+    drivers are handed an object of the parts read. The libSQL client takes only a URL,
+    so it is handed one rebuilt from the reading, and it reads that one itself.
+  - The CLI holds no model of a URL parser. Its own reading of a store URL's scheme and
+    target, its table of the schemes a parser treats specially and its authority refusal
+    are deleted. `--target` is checked against the target of the reading the store
+    connects with, and a URL its store refuses exits 2 with the store's sentence.
+  - `migrate` takes `--reveal`, and a case walks the command table so that every command
+    that opens a store takes it. MySQL's note on version 10 says that its statement
+    waits, with no bound, behind every open transaction on `events`.
+  - A generated sweep writes a marked secret into every position of a store URL, on every
+    scheme the CLI opens, and runs a read and two writes against a port where nothing
+    listens. It requires that the URL is taken or refused as the rule says, that no run
+    of the secret's characters prints in any stream, and that every connection goes to
+    the host `--target` names.
+  - The registry holds 1738 mutations where main held 1678: sixty-six registered on the
+    readers and the sweep, and six of the CLI's own reading retired with the code they
+    mutated.
+  - Option for the libSQL client's second reading, not built, with its trigger: a
+    committed case that draws URLs and compares what the client dials with the reading.
+    A run of 300,000 drawn URLs outside the repository found none that differ. Trigger: a
+    release of the libSQL client that this repository takes, or a libSQL URL found read
+    two ways.
+  - Option for the sweep's member names, not built, with its trigger: read the names
+    from each driver's own list of options. The sweep writes the names this repository
+    lists, so a name a driver gains is not swept. Trigger: a driver release that this
+    repository takes, or a member a store reads and the sweep does not write.
+  - Option for the refusals' advice, not built, with its trigger: a case that follows
+    what each refusal says to do and requires that the result is taken. Trigger: a
+    refusal found whose advice is itself refused.
+  - Option for the catches that read `--reveal`, not built, with its trigger: one case
+    for each catch, the first for the catch around a step of `selftest`. That catch can
+    drop `--reveal` with every test of the CLI passing. Trigger: a change to that catch,
+    or a command that gains a catch of its own.
+  - Option, not built: a route for a private CA and for the driver members the closed
+    sets refuse (PostgreSQL and MySQL), after the week. When it is built it decides
+    whether a TLS setting stated in both places is refused, as a token stated in both
+    places is.
+  - Option for the list of what changes for a caller, not built, with its trigger: a run
+    of the sweep's URLs at the merge base and at the head that prints every URL one takes
+    and the other refuses, and every URL they dial differently. The list in a pull
+    request is written by hand. Trigger: a change to a member set or to a refusal of a
+    reader.
 - **PR5.6 a store's refusal of a credential, typed**: DONE. Exit test line 45 of the live
   week milestone, which says what was built and which cases hold it. Core gains
   `StoreAccessRefusedError` for a store that refuses the credential it was given or what

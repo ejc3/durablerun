@@ -1,5 +1,10 @@
 export { MysqlStoreAdmin } from './admin.js'
-export { MysqlExecutor, countMysqlPlaceholders, createOwnedMysqlPool } from './executor.js'
+export {
+  MysqlExecutor,
+  countMysqlPlaceholders,
+  createOwnedMysqlPool,
+  readStoreUrl,
+} from './executor.js'
 export {
   CURRENT_SCHEMA_VERSION,
   META_BOOTSTRAP_SQL,

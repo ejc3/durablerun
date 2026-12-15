@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CURRENT_SCHEMA_VERSION } from '@durablerun/store-libsql'
@@ -81,7 +81,9 @@ describe('migrate on libSQL', () => {
     const { opener, sent } = recordingOpener()
     const run = await runCli(
       ['migrate', '--yes', '--target', '', '--json'],
-      { DURABLERUN_STORE_URL: 'postgres:///app?host=/nonexistent-socket-dir' },
+      // file: with no path is the database SQLite keeps private to one connection. It has no
+      // name a --target could equal.
+      { DURABLERUN_STORE_URL: 'file:' },
       opener,
     )
     expect(
@@ -89,6 +91,29 @@ describe('migrate on libSQL', () => {
       'mutation-verdict:behavior:cli-write-refuses-an-empty-target',
     ).toEqual({ exit: 2, sent: 0 })
     expect(JSON.parse(run.stdout)).toMatchObject({ error: { kind: 'target-mismatch' } })
+  })
+
+  it("takes --reveal, and prints the store's own message with it and never without", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'durablerun-cli-migrate-'))
+    try {
+      // A file that is no database: the client opens it, and the first batch is refused.
+      const file = join(dir, 'db.sqlite')
+      writeFileSync(file, 'these lines are not a database\n'.repeat(64))
+      const env = { DURABLERUN_STORE_URL: `file:${file}` }
+      const argv = ['migrate', '--yes', '--target', file, '--json']
+      const hidden = await runCli(argv, env)
+      const revealed = await runCli([...argv, '--reveal'], env)
+      const error = (stdout: string): Record<string, unknown> => JSON.parse(stdout).error
+      expect(error(hidden.stdout)).not.toHaveProperty('message')
+      // With the flag the command ends as it did without it, and says what the store said.
+      expect({
+        exit: revealed.exit,
+        kind: error(revealed.stdout).kind,
+        says: String(error(revealed.stdout).message).includes('file is not a database'),
+      }).toEqual({ exit: hidden.exit, kind: error(hidden.stdout).kind, says: true })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('that fails partway says which versions it applied and the version now recorded', async () => {
@@ -131,6 +156,17 @@ describe('migrate on libSQL', () => {
       expect(run.exit).toBe(7)
       expect(JSON.parse(run.stdout)).toMatchObject({ error: { kind: 'permanent-store-error' } })
       expect(await db.admin.schemaVersion()).toBe(9)
+      // The migration itself failed, so the command's own catch answers. It hides the store's
+      // message, and prints it with --reveal.
+      expect(JSON.parse(run.stdout).error).not.toHaveProperty('message')
+      const revealed = await runCli(
+        ['migrate', '--yes', '--target', db.target, '--json', '--reveal'],
+        db.env,
+      )
+      expect({
+        exit: revealed.exit,
+        message: typeof JSON.parse(revealed.stdout).error.message,
+      }).toEqual({ exit: 7, message: 'string' })
     } finally {
       await db.close()
     }

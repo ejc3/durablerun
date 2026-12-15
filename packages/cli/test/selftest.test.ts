@@ -9,7 +9,7 @@ import { testIdSource } from '@durablerun/core/testing'
 import { describe, expect, it } from 'vitest'
 import { COMMANDS, NOT_SENT_BY_SELFTEST } from '../src/commands.js'
 import { exitCode } from '../src/exit.js'
-import { type OpenedStore, type StoreOpener, openStore, storeTarget } from '../src/open-store.js'
+import { type OpenedStore, type StoreOpener, openStore, readStore } from '../src/open-store.js'
 import { userValue } from '../src/render.js'
 import { SELFTEST_TASK } from '../src/selftest.js'
 import {
@@ -77,8 +77,8 @@ const ELSEWHERE = 'a-queue-nobody-wrote-to'
  */
 const answeringOfAnotherQueue =
   (call: string): StoreOpener =>
-  async (url, token, ids, options) => {
-    const store = await openStore(url, token, ids, options)
+  async (reading, ids, options) => {
+    const store = await openStore(reading, ids, options)
     if (call === 'admin.nowEpochMs') {
       // The read is sent, as every step's call is, and what it answered is thrown away.
       const answersNoInstant = async (): Promise<number> => {
@@ -245,7 +245,7 @@ describe('the record of what a command sent', () => {
     // argument and for each flag it requires. The opener notes what it is asked and opens
     // nothing, so no value of the line is read.
     const url = 'file:/a-directory-that-is-not-there/db.sqlite'
-    const target = await storeTarget(url)
+    const { target } = await readStore(url, undefined)
     const asked: Record<string, boolean> = {}
     for (const spec of STORE_COMMANDS) {
       const flags = Object.entries(spec.flags).flatMap(([name, flag]) =>
@@ -255,7 +255,7 @@ describe('the record of what a command sent', () => {
             ? [`--${name}`]
             : [`--${name}`, name === 'target' ? target : 'a-word'],
       )
-      const opener: StoreOpener = async (_url, _token, _ids, options = {}) => {
+      const opener: StoreOpener = async (_reading, _ids, options = {}) => {
         asked[spec.verb] = options.keepsWhatIsSent === true
         throw new StoreUnavailableError('nothing is opened here')
       }
@@ -277,8 +277,8 @@ describe('the record of what a command sent', () => {
 
   it('is what selftest reads its labels from, so an opener that keeps none fails the run at its first step, where it would pass with every label not sent', () =>
     onDb('selftest-no-record', async (db) => {
-      const keepingNone: StoreOpener = (url, token, ids, options = {}) =>
-        openStore(url, token, ids, { ...options, keepsWhatIsSent: false })
+      const keepingNone: StoreOpener = (reading, ids, options = {}) =>
+        openStore(reading, ids, { ...options, keepsWhatIsSent: false })
       const run = await runCli(line(db), db.env, keepingNone)
       const kept = await runCli(line(db, 'another-queue'), db.env)
       const answer = report(run.stdout)
@@ -307,8 +307,8 @@ describe('the record of what a command sent', () => {
 
   it('is not asked of a step that threw before it sent anything: the run ends as that error does, with the words of the error, over a store that keeps its record', () =>
     onDb('selftest-threw-before-sending', async (db) => {
-      const refusing: StoreOpener = async (url, token, ids, options) => {
-        const opened = await openStore(url, token, ids, options)
+      const refusing: StoreOpener = async (reading, ids, options) => {
+        const opened = await openStore(reading, ids, options)
         const spawn = () => Promise.reject(new StoreUnavailableError('nothing was sent'))
         return { ...opened, scheduler: { ...opened.scheduler, spawn } }
       }

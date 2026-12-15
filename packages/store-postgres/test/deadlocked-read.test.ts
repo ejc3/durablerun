@@ -2,6 +2,7 @@ import { Client } from 'pg'
 import { describe, expect, it } from 'vitest'
 import { PgExecutor } from '../src/executor.js'
 import { PostgresSchedulerStore } from '../src/store.js'
+import { postgresPoolConfig } from '../src/store-url.js'
 import { openPostgresTestDb } from '../src/testing.js'
 
 /**
@@ -38,10 +39,14 @@ describe('a read batch that loses a deadlock', () => {
     const clients: Client[] = []
     const executors: PgExecutor[] = []
     const connect = async (options: string): Promise<Client> => {
-      const client = new Client({
-        connectionString: process.env.DURABLERUN_POSTGRES_URL,
-        options: `-c search_path=${db.schemaName} ${options}`,
-      })
+      // The stand-in's connection is configured by the reading the executor below is opened
+      // with, so the two read the URL one way and the options stated here stand over it.
+      const client = new Client(
+        postgresPoolConfig({
+          connectionString: process.env.DURABLERUN_POSTGRES_URL,
+          options: `-c search_path=${db.schemaName} ${options}`,
+        }),
+      )
       clients.push(client)
       await client.connect()
       return client

@@ -461,8 +461,8 @@ describe('enqueue on libSQL', () => {
       // A refusal the command cannot name as one of the queue or the task name is hidden,
       // whatever refuses and for whatever reason: here a store that refuses a key core's
       // own checks take, in words that quote it.
-      const refusingStore: StoreOpener = async (url, token, ids, options) => {
-        const opened = await openStore(url, token, ids, options)
+      const refusingStore: StoreOpener = async (reading, ids, options) => {
+        const opened = await openStore(reading, ids, options)
         return {
           ...opened,
           scheduler: {
@@ -960,8 +960,8 @@ describe('emit on libSQL', () => {
  */
 function beginsAfterTheRead(fail: () => Promise<void>) {
   let began = false
-  const opener: StoreOpener = async (url, token, ids, options) => {
-    const opened = await openStore(url, token, ids, options)
+  const opener: StoreOpener = async (reading, ids, options) => {
+    const opened = await openStore(reading, ids, options)
     return {
       ...opened,
       operator: {
@@ -986,8 +986,8 @@ function beginsAfterTheRead(fail: () => Promise<void>) {
  * store's own, and each later one is the test's.
  */
 function readingFactsAs(read: () => Promise<null>, ownReads = 0): StoreOpener {
-  return async (url, token, ids, options) => {
-    const opened = await openStore(url, token, ids, options)
+  return async (reading, ids, options) => {
+    const opened = await openStore(reading, ids, options)
     let reads = 0
     const taskFacts: typeof opened.operator.taskFacts = (queue, taskId) =>
       reads++ < ownReads ? opened.operator.taskFacts(queue, taskId) : read()

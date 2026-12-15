@@ -12,6 +12,8 @@ import {
   type SqlTransactionLock,
   StoreAccessRefusedError,
   StoreUnavailableError,
+  type StoreUrlReading,
+  type StoreUrlRefusal,
   isTreeBuiltRead,
   refuseUnknownLockKind,
   sqlBatchMode,
@@ -26,6 +28,7 @@ import {
   createPool,
 } from 'mysql2/promise'
 import { SCHEMA_VERSION_READ_SQL } from './schema.js'
+import { mysqlPoolOptions, readMysqlUrl } from './store-url.js'
 
 /** mysql2 column type codes this executor normalizes. */
 const TYPE_INTEGERS = new Set([1, 2, 3, 8, 9, 13])
@@ -179,7 +182,7 @@ const SESSION_SETUP = `SET SESSION
  * lost is told from one that won.
  */
 function ownedPoolOptions(config: string | PoolOptions): PoolOptions {
-  const base: PoolOptions = typeof config === 'string' ? { uri: config } : { ...config }
+  const base = mysqlPoolOptions(config)
   return {
     connectionLimit: 10,
     ...base,
@@ -197,6 +200,16 @@ function ownedPoolOptions(config: string | PoolOptions): PoolOptions {
 
 export function createOwnedMysqlPool(config: string | PoolOptions): Pool {
   return createPool(ownedPoolOptions(config))
+}
+
+/**
+ * Reads a MySQL URL once, into what names the store and a way to open it from that reading
+ * (DESIGN.md §3.11), or into a refusal that quotes nothing of the URL.
+ */
+export function readStoreUrl(url: string): StoreUrlReading<MysqlExecutor> | StoreUrlRefusal {
+  const read = readMysqlUrl(url)
+  if ('refused' in read) return read
+  return { scheme: read.scheme, target: read.target, open: () => MysqlExecutor.open(read.options) }
 }
 
 interface PreparedStatement {
@@ -639,6 +652,11 @@ export class MysqlExecutor implements SqlExecutor {
     return this.deadlockVictims
   }
 
+  /**
+   * Opens a pool of the executor's own. A URL, given alone or as the options' `uri`, is read
+   * by this package's one reader (DESIGN.md §3.11), and the driver is handed what was read
+   * and never the URL.
+   */
   static open(config: string | PoolOptions): MysqlExecutor {
     return new MysqlExecutor(createOwnedMysqlPool(config), true)
   }

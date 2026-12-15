@@ -999,7 +999,9 @@ One invocation executes one claimed run to its next suspension point:
   a path that named another file in between leaves it no file it can be sure of.
   A client handed to the constructor is fixed the same way, at construction,
   from the URL it was created with, the constructor's optional third argument,
-  and a file-backed executor made without that URL never reconnects. The scheme
+  and a file-backed executor made without that URL never reconnects. A URL the
+  one reading refuses (§3.11) is refused by the constructor too, with the
+  `TypeError` the opener throws, and fixes no file silently. The scheme
   is read case-insensitively, as the client reads it, and an empty path, which
   SQLite makes a private database of its one connection, and a `file::memory:`
   path are treated as `:memory:` is: never reconnected. Before a reconnect the
@@ -6167,18 +6169,120 @@ quote the token or the password of the store URL. Of the URL the CLI prints what
 only with `--reveal`, and a driver's message can then name the user and the database of
 the URL: PostgreSQL answers `password authentication failed for user` with the user and
 `database ... does not exist` with the database, and MySQL answers `Access denied for
-user` with the user and `Unknown database` with the database. A URL that does not parse, one whose user name or
-password does not percent-decode, one with an @ after the end of its authority, and a
-libSQL server's URL that carries a user name or password, which its client would quote in
-an error, are refused with exit 2 before anything opens. The authority ends at the first
-/ ? or # after the `//` that starts it, or at a backslash in `https:` and `wss:`, and a
-URL with no `//` is taken to have none. An unencoded # / or ? in a password ends it there,
-and then what parses as the host, the port or the query holds the rest of the password,
-which the `--target` message, a driver's error and a driver's console warning would print
-and a name lookup would send, so an @ outside the user name and password must be written
-%40, in a query too. The bin's last catch prints only the name of an error nothing answered,
+user` with the user and `Unknown database` with the database. The bin's last catch prints
+only the name of an error nothing answered,
 beside a fixed sentence, and exits 1, because a foreign error's message and fields can
 quote the URL it was given.
+
+**One reading of a store URL.** A store URL is read once. Each store package exports
+`readStoreUrl`, which answers a reading (core's `StoreUrlReading`): the scheme, the
+target that names the store to an operator, the file a `file:` URL names, and an `open`
+that makes the store's executor from the values that were read. No driver is handed the
+URL's text. So nothing reads the URL a second time, and the host `--target` is checked
+against is the host the driver dials. The CLI holds no model of any URL parser: it takes
+the letters before the first colon, picks the store package by them, and has that
+package read the URL. An executor's own `open` reads a URL the same way, given alone or
+as a configuration's `connectionString` (PostgreSQL) or `uri` (MySQL), and what the
+configuration states beside the URL stands over what the URL says, under one rule: a
+stated field never erases what the URL says. A field stated as `undefined` states
+nothing, and a field stated with a falsy value (an empty string, `null`, zero, `false`,
+NaN) does not replace a value the reading holds. A falsy value for a field the reading
+does not hold passes through as stated, because there the caller's statement is all
+there is: `ssl: false` beside a URL that writes no TLS mode reaches the driver, and so
+does a pool size of zero. A truthy stated value stands over the reading. So a statement
+that says nothing never leaves the driver to take a host, a credential or a TLS setting
+from its own defaults, which for PostgreSQL's driver are what its `PG*` variables set.
+One helper in core, `statedOverUrl`, lays the stated fields over the reading for both
+stores.
+The stated fields are the configuration's own enumerable ones.
+An empty `connectionString` or `uri` is a URL that names no server and is refused,
+whatever fields stand beside it. A `connectionString` or `uri` that is `undefined` or
+`null` is no URL, and the configuration is handed to the driver as it was given. Any
+other value that is not a string is refused.
+
+A server's URL is `scheme://[user[:password]@]host[:port][/path][?member=value&...]`,
+and core's `readServerUrl` reads it for every dialect. The part between the `//` and the
+first `/`, `?` or `#` names the server, and its last `@` ends the user name and the
+password, which the first colon divides. The host is written with letters, digits, dots,
+hyphens and underscores, or as an IPv6 address in brackets, and nothing in it is
+decoded. The port is a number from 1 to 65535. The target is the host as the URL writes
+it, and the port as the number read when the URL writes one: `db.example.io:0443` is
+named `db.example.io:443`, the port a driver dials. The user name, the password, the path
+and the query are percent-decoded, and a `+` in the query is a space. The
+members a URL's query may carry are a closed set per dialect, and each may appear once:
+
+- PostgreSQL, under `postgres:` and `postgresql:`, takes `sslmode` and `options`.
+  `sslmode` is one of `disable`, `require`, `verify-ca`, `verify-full` and `no-verify`.
+  `disable` connects without TLS. `require`, `verify-ca` and `verify-full` connect with
+  TLS and verify the certificate's chain and its name, which is what the driver does for
+  all three. `no-verify` connects with TLS and verifies nothing. A URL with no `sslmode`
+  leaves the choice to the driver, which uses no TLS unless its own `PGSSLMODE` variable
+  says otherwise. `options` holds the server options the driver sends as the connection
+  starts, such as a search path. The driver is always handed the host and a port, 5432
+  when the URL writes none. So the driver's `PGHOST` and `PGPORT` variables do not apply
+  to a store opened by URL: the host that is dialed is the URL's, at the port the URL
+  writes or at 5432, and a deployment that reaches its server on another port, as through
+  a pooler, writes that port in the URL. The driver is handed a user name, a password, a
+  database name, a TLS setting and server options only when the URL writes one, and for
+  one the URL leaves out the driver's own variable still applies: `PGUSER`, `PGPASSWORD`,
+  `PGDATABASE`, `PGSSLMODE` and `PGOPTIONS`. With no user name from either, the driver
+  takes the operating system's user, and with no database name it takes the user name.
+  A value of `sslmode` is matched as it is written here, in lower case, and `prefer` is
+  not one of them. No member names a CA file: `sslrootcert` is refused, and so are
+  `channel_binding`, `ssl`, `application_name`, `connect_timeout` and `uselibpqcompat`,
+  and so is a URL whose host is the directory of a socket.
+- MySQL, under `mysql:`, takes `ssl-mode`, one of `DISABLED`, `REQUIRED`, `VERIFY_CA`
+  and `VERIFY_IDENTITY`, MySQL's own names in upper case. `DISABLED`, and a URL with no
+  `ssl-mode`, connect without TLS. `REQUIRED` connects with TLS and verifies nothing.
+  `VERIFY_CA` verifies the certificate's chain, and `VERIFY_IDENTITY` its name as well.
+  The driver is always handed the host and a port, 3306 when the URL writes none, and it
+  reads no setting of a connection from the environment. No
+  member of the query sets an option of the pool, so none turns on what the store sets
+  off, such as more than one statement in a query. A value of `ssl-mode` is matched in
+  upper case only. No member names a CA file or a TLS profile: `ssl` is refused, as an
+  object and as a profile's name, and so are `charset`, `connectTimeout` and `timezone`.
+- A libSQL server, under `libsql:`, `https:`, `http:`, `wss:` and `ws:`, takes `tls` and
+  `authToken`. `tls` is `0` or `1`, on a `libsql:` URL only, and `0` needs a port.
+  `authToken` is the server's token: the client is handed it as a value, and the URL the
+  client is handed holds no token. A token is given in the query or beside the URL, as
+  `DURABLERUN_STORE_TOKEN` is, and not in both. The URL takes no user name and no
+  password. The CLI opens `libsql:`, `https:` and `wss:`.
+- A libSQL file is `file:` and a path, with no host before the path, no query and no
+  fragment. `:memory:`, and `file::memory:` with or without the one member `cache`
+  (`shared` or `private`), name a database held in memory.
+
+A URL that is anything else is refused before anything opens, by a sentence that quotes
+nothing of the URL, no member's name and no value, because any part of a mistyped URL
+can hold a password: the CLI exits 2, and an executor's `open` throws a `TypeError`.
+That covers a scheme no store takes, a server's URL with no `//` after its scheme or no
+host, a host written with other characters, a port that is not a number from 1 to
+65535, a part that does not percent-decode, a member outside the dialect's set or
+written twice, and a fragment. An `@` after the part that names the server is refused
+too, in a query as well. An unencoded `#`, `/` or `?` in a password ends that part
+early, and then what reads as the host is a piece of the password, which a name lookup
+would send. So an `@` outside the user name and password is written `%40`.
+
+No member of any dialect's set names a CA file, and none hands the driver a field
+outside its set. A program that calls a store package states `ssl`, or any other field
+of the driver, beside the URL in the configuration it hands the executor's `open`, where
+it stands over the reading. A stated `ssl` replaces the URL's TLS setting whole and is
+not merged with it. For MySQL, an `ssl` object checks the certificate's chain unless it
+writes `rejectUnauthorized: false`, and checks the server's name only when the object
+itself writes `verifyIdentity: true`, whatever `ssl-mode` the URL writes. For PostgreSQL,
+an `ssl` object checks the chain and the name unless it writes
+`rejectUnauthorized: false`. The CLI opens a store from its URL alone and has no such
+route. So the CLI cannot open, with certificate checks on, a server whose certificate
+is signed by a private CA.
+
+A server's URL that holds a character from U+0000 to U+0020, or U+007F, is refused. That
+is a space, a tab, a line end or any other control character, wherever it is, and it is
+refused before anything else is read. Nothing is trimmed. A URL read from a file often
+ends with a line end, and a line end after the path would otherwise be part of the
+database's name. No other character is refused by this rule. Other Unicode spaces and
+line ends (U+0085, U+00A0, U+2028, U+2029, U+FEFF) are characters of the value they are
+in, a user name, a password, a path or a query, and so is a percent-encoded character, a
+percent-encoded space included. A `file:` URL is not a server's URL, and its path may
+hold a space as it is written.
 
 **Safety defaults.** Each store package exports `READABLE_SCHEMA_WINDOW`, the schema
 versions its reads accept: 5 to the current version for libSQL, because the release
@@ -6191,23 +6295,28 @@ migrates, sends only read batches, and refuses a `file:` URL that names no file 
 client opens, because a libSQL client creates the file it is pointed at. Opening a
 libSQL file sets it to write-ahead logging, as the store and the release alpha.1 already
 do on every connection, so a read of a file in rollback-journal mode leaves it in WAL
-mode, and no row changes. The CLI reads a `file:` URL's path with store-libsql's own
-`fileUrlPath`, as the client reads it: percent-decoded and cut at the query, so the file
-it checks is the file the client opens; a fragment, which the client refuses, is
-refused, and so is a path that holds `:memory:`, which the store reads as no file (the
-whole URL `:memory:` names a database held in memory). `migrate` is the only command that changes the schema. It must name its store
-again with `--target`, the URL's host with its port or the decoded path of a `file:`
-URL, and a mismatch exits 2 before anything is opened, as does a write to a URL with no
-host, such as a socket URL, which `--target` cannot name. A store client that refuses
-the URL as it is made is answered with exit 2 too, without the client's message, which
-can quote the URL. Without `--yes`, when a version is left to apply, it prints the
+mode, and no row changes. The file a `file:` URL names comes from the one reading: the
+path is percent-decoded and made absolute, the CLI checks that path, and the client is
+handed a URL built from that same path, so the file the CLI checks is the file the
+client opens. A path that holds `:memory:` inside a longer one, which the client reads
+as a database in memory, is refused. `migrate` is the only command that changes the schema. It must name its store
+again with `--target`, the target of the URL's one reading (the host with its port, or
+the decoded path of a `file:` URL as the URL writes it), and a mismatch exits 2 before
+anything is opened, as does a
+write to a URL whose reading has no target, which `--target` cannot name: `file:` with
+no path, the database SQLite keeps private to one connection. A store client that
+throws as it is made, as libSQL's does for a file in a directory that is not there, is
+answered with exit 2 too, without the client's message, which can quote what it was
+handed. Without `--yes`, when a version is left to apply, it prints the
 versions it would apply and exits 2 with `confirmation-required`, and for a `file:` URL that names no file yet it plans
 every version and opens nothing. Before each version it would apply, it prints the note
 the store package exports for that version in `SCHEMA_VERSION_NOTES`, so what a version
 costs on each dialect is said by that dialect's package and the CLI holds none of it;
 every store has one for version 10 today, and a database that was never initialized,
 which holds no rows, gets none. With `--yes` it prints each version applied, and when it
-fails partway, the versions it applied and the version now recorded. `--queue` and
+fails partway, the versions it applied and the version now recorded. It takes `--reveal`
+as every other command that opens a store does: a migration the store refuses prints the
+store's own message only with it. `--queue` and
 `--target` are read from the arguments only.
 
 **The operator's reads.** `inspect (<taskId> | --key <idempotencyKey>) --queue Q` reads

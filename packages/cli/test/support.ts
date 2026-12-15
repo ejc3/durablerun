@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { format, inspect } from 'node:util'
 import {
   type Clock,
   type IdSource,
@@ -46,7 +47,7 @@ import {
 } from '../../conformance/test/dialect-selection.js'
 import { COMMANDS, type CliFault, type CommandSpec, VERBS } from '../src/commands.js'
 import { type Io, main } from '../src/main.js'
-import { type StoreOpener, keepingWhatIsSent, openStore, storeTarget } from '../src/open-store.js'
+import { type StoreOpener, keepingWhatIsSent, openStore, readStore } from '../src/open-store.js'
 
 /** The dialects this run exercises, read from the one selection parser. */
 export const SELECTED: readonly EnrolledDialect[] = parseDialectSelection(
@@ -98,6 +99,46 @@ export async function runCli(
   }
   const exit = await main(argv, env, io, ids, clock, opener)
   return { exit, stdout, stderr }
+}
+
+/**
+ * Run `run` with the console, the process's two streams and its warnings captured, because a
+ * store's driver can print straight past the CLI's io, as mysql2 does for a query key it does
+ * not know.
+ */
+export async function capturingConsole<T>(
+  run: () => Promise<T>,
+): Promise<{ value: T; printed: string }> {
+  let printed = ''
+  const methods = ['log', 'info', 'warn', 'error', 'debug', 'trace'] as const
+  const saved = methods.map((method) => console[method])
+  const writes = [process.stdout.write, process.stderr.write] as const
+  for (const method of methods) {
+    console[method] = (...args: unknown[]) => {
+      printed += `${format(...args)}\n`
+    }
+  }
+  const capture = (chunk: unknown): boolean => {
+    printed += String(chunk)
+    return true
+  }
+  const warned = (warning: Error): void => {
+    printed += `${inspect(warning)}\n`
+  }
+  process.stdout.write = capture as typeof process.stdout.write
+  process.stderr.write = capture as typeof process.stderr.write
+  process.on('warning', warned)
+  try {
+    const value = await run()
+    return { value, printed }
+  } finally {
+    methods.forEach((method, index) => {
+      console[method] = saved[index] as (typeof console)[typeof method]
+    })
+    process.stdout.write = writes[0]
+    process.stderr.write = writes[1]
+    process.off('warning', warned)
+  }
 }
 
 /** A JSON answer with the fields held under `dialect` taken out. */
@@ -312,7 +353,7 @@ export async function openRefusingStore(dialect: EnrolledDialect): Promise<Refus
     const server = await openServerAnswering(401)
     return {
       env: { DURABLERUN_STORE_URL: server.url, DURABLERUN_STORE_TOKEN: credential },
-      target: await storeTarget(server.url),
+      target: (await readStore(server.url, credential)).target,
       credential,
       close: server.close,
     }
@@ -512,8 +553,7 @@ export function recordingOpener(): { opener: StoreOpener; sent(): RecordedBatch[
 
 /** A store opener over the real one, with every executor it makes wrapped. */
 export function openerWrapping(wrap: (executor: SqlExecutor) => SqlExecutor): StoreOpener {
-  return (url, token, ids, options = {}) =>
-    openStore(url, token, ids, { ...options, wrapExecutor: wrap })
+  return (reading, ids, options = {}) => openStore(reading, ids, { ...options, wrapExecutor: wrap })
 }
 
 /**
@@ -522,7 +562,7 @@ export function openerWrapping(wrap: (executor: SqlExecutor) => SqlExecutor): St
  */
 export const openerOver =
   (db: { readonly raw: SqlExecutor; readonly admin: StoreAdmin }): StoreOpener =>
-  async (_url, _token, ids: IdSource) => {
+  async (_reading, ids: IdSource) => {
     const kept = keepingWhatIsSent(db.raw)
     return {
       scheme: 'file:',

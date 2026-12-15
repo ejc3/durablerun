@@ -11,7 +11,7 @@ import { runFuzzScenario } from '../../conformance/src/fuzz.js'
 import { makeLibsqlFixture } from '../../conformance/test/fixture-libsql.js'
 import { COMMANDS, SWEEP_DEFAULT_LIMIT } from '../src/commands.js'
 import { type ExitName, exitCode } from '../src/exit.js'
-import { storeTarget } from '../src/open-store.js'
+import { readStore } from '../src/open-store.js'
 import { parkedOnAnEvent } from './explain-seeds.js'
 import { owedToASweep } from './queue-seeds.js'
 import {
@@ -522,7 +522,7 @@ describe('a drive verb over the states a walk of the engine leaves, on libSQL', 
   it('leaves the dump its port call leaves on a twin the same walk built, after every command', async () => {
     const url = 'file:/a-walk/subject.sqlite'
     const env = { DURABLERUN_STORE_URL: url }
-    const target = await storeTarget(url)
+    const { target } = await readStore(url, undefined)
     const reached = {
       commands: 0,
       revived: 0,

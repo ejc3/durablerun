@@ -1,6 +1,5 @@
 import { realpathSync, statSync } from 'node:fs'
-import { isAbsolute, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { resolve } from 'node:path'
 import {
   PermanentStoreError,
   SchemaMismatchError,
@@ -11,10 +10,14 @@ import {
   type SqlStatement,
   StoreAccessRefusedError,
   StoreUnavailableError,
+  type StoreUrlReading,
+  type StoreUrlRefusal,
   sqlBatchMode,
+  takenOrThrow,
 } from '@durablerun/core'
 import { type Client, LibsqlError, createClient } from '@libsql/client'
 import { SCHEMA_VERSION_READ_SQL } from './schema.js'
+import { type LibsqlUrl, readLibsqlUrl } from './store-url.js'
 
 /**
  * SQLite's wording for "this build and this database disagree about the
@@ -150,45 +153,27 @@ const copied = (arg: SqlStatement['args'][number]) =>
   arg instanceof Uint8Array ? new Uint8Array(arg) : arg
 
 /**
- * A file URL's path as the client stores it: percent-decoded as the client decodes it, and
- * relative when the URL's is. Undefined for every URL that names no database file: a hosted
- * one, `:memory:`, and an empty path, which SQLite makes a private database of its one
- * connection. The scheme is read case-insensitively, as the client reads it. `rest` is the
- * query or fragment after the path. Exported so a tool that checks a file before a client
- * opens it reads the same path the client opens.
+ * Opens a client of the executor's own from a reading. The class sets it, because only the
+ * class may write what an executor fixes when it is made.
  */
-export function fileUrlPath(
-  url: string,
-): { path: string; absolute: boolean; rest: string } | undefined {
-  const parts = /^file:(?<authority>\/\/[^/?#]*)?(?<path>[^?#]*)(?<rest>[?#].*)?$/is.exec(
-    url,
-  )?.groups
-  if (parts === undefined) return undefined
-  let path: string
-  try {
-    path = decodeURIComponent(parts.path ?? '')
-  } catch {
-    return undefined
-  }
-  if (path === '' || path.includes(':memory:')) return undefined
-  return {
-    path,
-    absolute: parts.authority !== undefined || isAbsolute(path),
-    rest: parts.rest ?? '',
-  }
-}
+let openRead: (read: LibsqlUrl) => LibsqlExecutor
 
 /**
- * The URL an executor opens a database FILE with, and the path its client stores and
- * reopens. A relative path is made absolute against the directory the process is in when the
- * executor opens, so a later change of directory does not move it.
+ * Reads a libSQL URL once, into what names the store and a way to open it from that reading
+ * (DESIGN.md §3.11), or into a refusal that quotes nothing of the URL.
  */
-function databaseFile(url: string): { url: string; path: string } | undefined {
-  const file = fileUrlPath(url)
-  if (file === undefined) return undefined
-  if (file.absolute) return { url, path: file.path }
-  const path = resolve(file.path)
-  return { url: `${pathToFileURL(path).href}${file.rest}`, path }
+export function readStoreUrl(
+  url: string,
+  authToken?: string,
+): StoreUrlReading<LibsqlExecutor> | StoreUrlRefusal {
+  const read = readLibsqlUrl(url, authToken)
+  if ('refused' in read) return read
+  return {
+    scheme: read.scheme,
+    target: read.target,
+    ...(read.file === undefined ? {} : { file: read.file }),
+    open: () => openRead(read),
+  }
 }
 
 /**
@@ -306,27 +291,41 @@ export class LibsqlExecutor implements SqlExecutor {
     private readonly fileBacked = false,
     databaseUrl?: string,
   ) {
-    const path = databaseUrl === undefined ? undefined : fileUrlPath(databaseUrl)?.path
-    if (fileBacked && path !== undefined) this.file = fileAt(path) ?? null
+    if (!fileBacked || databaseUrl === undefined) return
+    // A URL the reader refuses names no file this executor can be sure of. It is refused as
+    // `open` refuses it, and not taken as an executor that never reconnects.
+    const read = takenOrThrow(readLibsqlUrl(databaseUrl))
+    // The caller's client stores the path its URL writes, so that path is the one fixed.
+    if (read.file !== undefined) this.file = fileAt(read.target) ?? null
   }
 
+  static {
+    openRead = ({ url, file, authToken }) => {
+      const before = file === undefined ? undefined : fileAt(file)
+      const executor = new LibsqlExecutor(
+        createClient({
+          url,
+          ...(authToken === undefined ? {} : { authToken }),
+          // Used where the client opens the URL over HTTP. A database file, a private database
+          // in memory and a WebSocket send no request with it.
+          fetch: fetchKeepingARefusedStatus,
+        }),
+        file !== undefined,
+      )
+      executor.ownsClient = true
+      if (file !== undefined) executor.file = fixedFile(before, fileAt(file))
+      return executor
+    }
+  }
+
+  /**
+   * Opens the database a URL names, read by this package's one reader (DESIGN.md §3.11). A
+   * relative path of a database file is made absolute against the directory the process is in
+   * now, so a later change of directory does not move it. A URL the reader refuses throws a
+   * TypeError that quotes nothing of the URL.
+   */
   static open(url: string, authToken?: string): LibsqlExecutor {
-    const file = databaseFile(url)
-    const opened = file?.url ?? url
-    const before = file === undefined ? undefined : fileAt(file.path)
-    const executor = new LibsqlExecutor(
-      createClient({
-        url: opened,
-        ...(authToken ? { authToken } : {}),
-        // Used where the client opens the URL over HTTP. A database file, a private database
-        // in memory and a WebSocket send no request with it.
-        fetch: fetchKeepingARefusedStatus,
-      }),
-      file !== undefined,
-    )
-    executor.ownsClient = true
-    if (file !== undefined) executor.file = fixedFile(before, fileAt(file.path))
-    return executor
+    return openRead(takenOrThrow(readLibsqlUrl(url, authToken)))
   }
 
   /**
