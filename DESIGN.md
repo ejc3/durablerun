@@ -7399,8 +7399,10 @@ object under `dialect`: the URL scheme and the store's schema window.
 
 In human text no value writes a line of the report. One function writes every line
 (`humanText`), and what a line holds of a name or a value goes through one escape there
-(`oneLine`): each control character, and each line or paragraph separator, prints as `\u`
-and its four hex digits. That holds whoever typed or stored the value: a queue name, a task
+(`oneLine`): each control character, each format character, and each line or paragraph
+separator prints as `\u` and four hex digits, once for each UTF-16 unit it takes. A format
+character prints as nothing and can show the text around it in another order, so a queue name
+that holds a bidi override cannot read as another field. That holds whoever typed or stored the value: a queue name, a task
 id, a refusal that quotes its argument, a text printed with `--reveal`. So a queue named
 with a line feed and `finished: true` after it prints as one `queue:` line, and the only
 line breaks in the text are the ones between fields. A backslash prints as itself, so an

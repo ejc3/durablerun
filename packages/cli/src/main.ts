@@ -1528,11 +1528,12 @@ const selftest: Handler = async ({ invocation, store, reveal, ids }) => {
     } catch (error) {
       outcome = { error }
     }
-    // A floor: every step sends at least the batch of its own call. A step that ran and
-    // left nothing in the record ran over a store that keeps none, and a report read from
-    // an empty record says every label was not sent and passes. That is a defect of the
-    // opener, and the run ends as one.
-    if (store.sent().length === sentBefore) {
+    // A floor: every step that answers sent at least the batch of its own call. One that
+    // answered and left nothing in the record ran over a store that keeps none, and a report
+    // read from an empty record says every label was not sent and passes. That is a defect of
+    // the opener, and the run ends as one. A step that threw may have sent nothing, and ends
+    // as its error does.
+    if ('found' in outcome && store.sent().length === sentBefore) {
       ended.stopped = NO_RECORD_OF_WHAT_WAS_SENT
       reports.push({ ...named, result: 'failed' })
       return

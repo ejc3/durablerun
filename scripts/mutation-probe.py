@@ -23749,8 +23749,8 @@ MUTATION_SPECS.extend(
         (
             "cli-selftest-fails-over-a-store-that-kept-no-record",
             "packages/cli/src/main.ts",
-            "    if (store.sent().length === sentBefore) {\n      ended.stopped = NO_RECORD_OF_WHAT_WAS_SENT\n",
-            "    if (store.sent().length < sentBefore) {\n      ended.stopped = NO_RECORD_OF_WHAT_WAS_SENT\n",
+            "    if ('found' in outcome && store.sent().length === sentBefore) {\n      ended.stopped = NO_RECORD_OF_WHAT_WAS_SENT\n",
+            "    if ('found' in outcome && store.sent().length < sentBefore) {\n      ended.stopped = NO_RECORD_OF_WHAT_WAS_SENT\n",
             "selftest over an opener that keeps no record of what was sent reads every label as not sent and passes",
         ),
         (
@@ -23763,7 +23763,7 @@ MUTATION_SPECS.extend(
         (
             "cli-text-report-escapes-what-breaks-a-line",
             "packages/cli/src/render.ts",
-            "const BREAKS_OR_CONTROLS = /[\\p{Cc}\\p{Zl}\\p{Zp}]/gu\n",
+            "const BREAKS_OR_CONTROLS = /[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]/gu\n",
             "const BREAKS_OR_CONTROLS = /[\\n]/gu\n",
             "a text report prints a carriage return, an escape character and a line separator of a name or a value as they are, so a value can redraw or break the line it is on",
         ),

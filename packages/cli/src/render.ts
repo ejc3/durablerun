@@ -104,19 +104,24 @@ function isUserValue(value: unknown): value is UserValue {
   )
 }
 
-/** A control character, or a separator that a terminal breaks a line at. */
-const BREAKS_OR_CONTROLS = /[\p{Cc}\p{Zl}\p{Zp}]/gu
+/**
+ * A control character, a separator that a terminal breaks a line at, or a format character,
+ * which prints as nothing and can show the text around it in another order.
+ */
+const BREAKS_OR_CONTROLS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu
 
 /**
- * A text as it prints inside one line: each control character and each line or paragraph
- * separator as `\u` and its four hex digits, so that nothing in the text ends the line or
- * moves the cursor. A backslash prints as itself, so an escape that prints and the same six
+ * A text as it prints inside one line: each control character, each format character and
+ * each line or paragraph separator as `\u` and four hex digits, once for each UTF-16 unit it
+ * takes, so that nothing in the text ends the line, moves the cursor or reorders the line. A backslash prints as itself, so an escape that prints and the same six
  * characters typed read alike: `--json` is the form that tells them apart.
  */
 export function oneLine(text: string): string {
-  return text.replace(
-    BREAKS_OR_CONTROLS,
-    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  return text.replace(BREAKS_OR_CONTROLS, (character) =>
+    character
+      .split('')
+      .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
+      .join(''),
   )
 }
 
