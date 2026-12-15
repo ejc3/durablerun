@@ -67,18 +67,12 @@ export class DeliveryOrder {
   /** How many results have been handed over or given up: the stall watchdog's sign of life. */
   #progress = 0
   #beatProgress = 0
-  /** The number of the answer of the wake this pass was handed, when it has one. */
-  readonly #wakeAnswer: number | undefined
-  /** Whether the result that waits alone is still beside no other call: set while one waits. */
-  #alone: (() => boolean) | undefined
 
   /**
    * `recorded` holds the numbers of the results the store has, in ascending order, and
    * `highest` the highest number any order marker names, so a number is never used twice.
-   * `wakeAnswer` is the number of the answer of the wake the pass was handed.
    */
-  constructor(recorded: readonly number[], highest: number, wakeAnswer?: number) {
-    this.#wakeAnswer = wakeAnswer
+  constructor(recorded: readonly number[], highest: number) {
     for (let at = 0; at < recorded.length; at++) {
       const seq = recorded[at]
       if (seq !== undefined) this.#queue[this.#queue.length] = seq
@@ -131,41 +125,21 @@ export class DeliveryOrder {
     return this.#queue[this.#head] === seq && !this.#settling
   }
 
-  /**
-   * Resolves when it is `seq`'s turn, and is undefined when it is already.
-   *
-   * `alone` comes with a result this pass produced, and says whether its call has been
-   * beside no other call of the pass. The answer of the wake the pass was handed has a
-   * number so that it is handed over after the results before it. A result that waits
-   * alone has no call to be handed over after: no other call is pending, and none was made
-   * while its own was. So when the answer's number is at the head with no call waiting
-   * for it, and `alone` still says so, that number is given up and the result is handed
-   * over: when the result comes to wait, or when the turn the order owes then has ended.
-   * The await, when the task makes it later, is handed its answer then. Every other number
-   * of an earlier pass still waits for a beat, and so does the answer's number behind a
-   * result whose call was beside another: a call that is pending may lead to the await,
-   * and the marker of that result says it came after the answer.
-   */
-  wait(seq: number, alone?: () => boolean): Promise<void> | undefined {
+  /** Resolves when it is `seq`'s turn, and is undefined when it is already. */
+  wait(seq: number): Promise<void> | undefined {
     if (this.#open || this.isDone(seq) || this.isTurn(seq)) return undefined
     this.#waitingCount++
-    const waiting = new TaskPromise<void>((resolve) => {
+    return new TaskPromise<void>((resolve) => {
       let woken = false
       const wake = () => {
         if (woken) return
         woken = true
         this.#waitingCount--
-        if (this.#alone === alone) this.#alone = undefined
         resolve()
       }
       taskMapSet(this.#waiting, seq, wake)
       this.#resolvers[this.#resolvers.length] = wake
     })
-    if (this.#wakeAnswer !== undefined && !this.isDone(this.#wakeAnswer) && alone?.() === true) {
-      this.#alone = alone
-      if (!this.#settling) this.wake()
-    }
-    return waiting
   }
 
   /**
@@ -263,15 +237,8 @@ export class DeliveryOrder {
         this.notifyIdle()
         return
       }
-      // A number of an earlier pass that nobody has asked for is given up as it comes to
-      // the head in two cases. It is the number of the answer of the wake this pass was
-      // handed, and the result that waits is this pass's own with its call still beside no
-      // other (`wait`). Or a beat has found the pass stuck: every such number goes from
-      // then on, and not a beat after the one before.
-      if (seq === this.#wakeAnswer && this.#alone?.() === true) {
-        taskMapSet(this.#done, seq, true)
-        continue
-      }
+      // Once a beat has found the pass stuck, a number of an earlier pass that nobody has
+      // asked for is given up as it comes to the head, and not a beat after the one before.
       if (!this.#draining || seq >= this.#firstLive) return
       taskMapSet(this.#done, seq, true)
     }

@@ -303,6 +303,10 @@ declare const loadedBrand: unique symbol
  * the list holds, and it does not know which store or queue the list was loaded from. So it
  * takes a list that was emptied after it was loaded, and a list loaded through another store
  * for the same run object (`wake-answer.test.ts` runs both).
+ *
+ * Only the worker builds a pass. It also binds the turn and the beat of the pass's order,
+ * which this package does not export. A context made without them hands a result it produces
+ * ahead of the await its wake answered to nobody until that await is made.
  */
 export type ReplayCheckpoints = readonly Checkpoint[] & { readonly [loadedBrand]: true }
 
@@ -496,9 +500,7 @@ export class ReplayContext implements TaskContext {
       const seq = highestFirst[at]
       if (seq !== undefined) recorded[recorded.length] = seq
     }
-    const wake = this.#run.wake
-    const wakeAnswer = wake === undefined ? undefined : taskMapGet(this.#orderNumbers, wake.step)
-    return new DeliveryOrder(recorded, numbers[numbers.length - 1] ?? 0, wakeAnswer)
+    return new DeliveryOrder(recorded, numbers[numbers.length - 1] ?? 0)
   }
 
   /**
@@ -567,10 +569,7 @@ export class ReplayContext implements TaskContext {
    * marker without a result names nothing, and a result without a marker would be handed
    * over first in a replay. A call that began alone and was joined while it stored is
    * recorded after it stored, and still before it is handed over, so what a replay has of
-   * it is what the task saw of it. A call that was beside no other does not wait for the
-   * number of the answer of the wake this pass was handed, when no call has asked for that
-   * answer: a task function that makes a step before the await the wake answered does not
-   * hold its claim for the answer's number (`DeliveryOrder.wait`).
+   * it is what the task saw of it.
    */
   async #commitOrdered(span: CallSpan, key: string, label: string, raw: unknown): Promise<unknown> {
     const seq = this.#order.assign()
@@ -581,7 +580,7 @@ export class ReplayContext implements TaskContext {
         recorded = true
       }
       const value = await this.commitCheckpoint(key, label, raw)
-      const turn = this.#order.wait(seq, () => !this.#overlapped(span))
+      const turn = this.#order.wait(seq)
       if (turn !== undefined) await turn
       if (!recorded && this.#overlapped(span)) {
         await this.#recordOrder(seq, key)

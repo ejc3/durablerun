@@ -550,20 +550,21 @@ One invocation executes one claimed run to its next suspension point:
   it reaches the await the wake answers: a step that failed on the pass before
   and is made again, or a step named after the attempt. A result the pass
   produces waits behind every recorded number, and the answer's number is one
-  of them. When that call was beside no other call of the pass, the answer's
-  number is given up for it and the pass does not wait: no call is pending
-  that the result could be ordered against, the result stores no marker, and a
-  later pass hands it over at its call, ahead of the await, as this pass did.
-  So a task that makes one call at a time does not wait on the pass that is
-  handed the wake. Two programs still wait one beat of the heartbeat, half of
-  the lease, where they did not before the answer had a number, and
-  `wake-answer.test.ts` pins both as known gaps. The first makes two or more
-  such calls beside each other. Each is recorded after the answer, so the pass
-  of the wake waits a beat, and every later pass that makes them before the
-  await waits a beat again. The second makes a new call ahead of the await on
-  a pass that is handed no wake, such as a later attempt. That pass cannot
-  tell the answer's number from any other number of an earlier pass, and it
-  waits a beat once for each such call. A task function that no longer makes
+  of them, which no call has asked for until the task function makes the await.
+  So a pass that makes a new call ahead of that await holds its claim until one
+  beat of the heartbeat, half of the lease, gives the number up. It does so on
+  the pass that is handed the wake, also in a task that makes one call at a
+  time, and on a later pass that is handed none, such as a later attempt. Two
+  or more such calls made beside each other are recorded after the answer, so
+  every later pass that makes them before the await waits a beat again. Before
+  the answer had a number none of these waited. Nothing is lost, repeated or
+  handed to another flow by the wait, and `wake-answer.test.ts` pins each shape
+  as a known gap. The engine does not give the number up sooner, because it
+  cannot see that no flow is on its way to the await. A flow is visible to it
+  only inside a call that takes a number. One that waits for an `emitEvent` or
+  for a timer of its own is not, and a pass that handed a new result over ahead
+  of the answer while such a flow was about to make the await would have one
+  order where the pass after it has the other. A task function that no longer makes
   the await a wake answers has a recorded number nobody asks for, and a pass
   waits one beat for it before it hands over a recorded result with a higher
   number (below).
@@ -1180,8 +1181,9 @@ One invocation executes one claimed run to its next suspension point:
   - Every other group is admitted, and replays the same on every schedule: two
     awaits of one event, two spawns, two awaits of children, two sleeps, and a
     sleep or an await with a step started AFTER it. What follows a group is
-    ordered as the next point says, with one exception that it names: a sleep
-    made while another flow is between calls.
+    ordered as the next point says, with two exceptions that it names: a sleep
+    made while another flow is between calls, and an `emitEvent` in a flow that
+    shares a step or task name with another.
   - **The order results reach the task in.** Two calls that are pending together
     can be answered in either order, and the order decides which call the task
     makes next. A step name is numbered in the order its calls arrive (`record`,
@@ -1214,10 +1216,7 @@ One invocation executes one claimed run to its next suspension point:
     - **The replay.** A result with a number waits until every lower recorded
       number has reached the task. A result the pass produces takes the next
       number and waits behind every recorded one, which puts new work after what
-      the first pass had answered. One recorded number is given up for it
-      without a wait: the number of the answer of the wake the pass was handed,
-      for a result whose call was beside no other (below). After a result that
-      was recorded, the next
+      the first pass had answered. After a result that was recorded, the next
       waits for a turn of the event loop (the clock's `yieldTurn`), so that what
       the task does with a result, up to its next durable call, finishes before
       the next result arrives, as it did in a first pass when a store call
@@ -1260,25 +1259,11 @@ One invocation executes one claimed run to its next suspension point:
       when the later of the two was started first, because a result handed over
       after that wait began read as a sign of life. A beat that itself saw a
       result handed over since the beat before is not stuck either.
-      One number is given up without a beat. The answer of the wake a pass was
-      handed is stored before the task function runs (above), so its number is
-      recorded before any call has asked for it. A result that pass produces,
-      whose call has been beside no other call from the moment it was made,
-      gives that number up when the number is at the head and no call waits
-      for it. That is judged when the result comes to wait, or at the end of
-      the turn the order owes then, and it counts no turns. The await, when the
-      task makes it later, is handed its answer at its call. A result whose
-      call was beside another still waits for a beat. A call that is pending
-      may lead to the await, and the result's marker says it came after the
-      answer, so a pass that handed it over first would have one order where
-      the pass after it has the other. No other number of an earlier pass is
-      given up this way, and a pass that was handed no wake gives up none.
-      So two programs that are functions of their parameters, their attempt
-      and their results still wait one beat: one that makes two or more new
-      calls beside each other ahead of the await, and one that makes a new call
-      ahead of the await on a pass that was handed no wake. The rule of the
-      wake's answer (above) names both, and `wake-answer.test.ts` pins them as
-      known gaps.
+      The number of the answer of a wake is given up the same way and no
+      sooner. It is recorded before any call has asked for it, so a program that
+      is a function of its parameters, its attempt and its results waits for a
+      beat too when it makes a new call ahead of that await. The rule of the
+      wake's answer (above) says which passes wait.
       Giving up hands nothing over, so it is no sign of life, and the bound
       is one beat whatever the number of calls skipped: at most 30 seconds at a
       lease of 60. That pass goes on in the order its calls arrive, which is the
@@ -1345,8 +1330,13 @@ One invocation executes one claimed run to its next suspension point:
       the sleep parks the run with no number, and the flow's step can land
       before the park does. The pass after the sleep hands the sleeping flow its
       sleep as soon as the call is made, that flow reaches a step name the two
-      share first, and it is handed the row the other flow stored. No wake is
-      part of this, and `wake-answer.test.ts` pins what the engine does today.
+      share first, and it is handed the row the other flow stored. Nor does it
+      order what follows an `emitEvent`. An emit stores no memo and takes no
+      number, so the flow behind it goes on when the store has answered, on
+      every pass. An emit that takes longer on one pass than on the next can
+      move that flow across a recorded result of another flow, and where the
+      two share a step name each is handed the row the other stored. No wake is
+      part of either, and `wake-answer.test.ts` pins what the engine does today.
       The refusal of a call made while a step's body runs is a separate gap,
       below.
   - Two sleeps started together run one after the other. `sleepFor(5)` beside

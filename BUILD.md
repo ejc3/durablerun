@@ -294,13 +294,16 @@ the word, and PR5.8 adds its receipt at least 168 hours later.
 `lease-lost` when a later suspension of the same pass is refused, and a driver
 reads that as an infrastructure failure. The run and the task are right. Named
 change: PR5.9b, after the week: such a pass answers `suspended`. PR5.9b also
-takes the three shapes that PR5.9 pins as known gaps in `wake-answer.test.ts`,
-and closes each or records why it stays. Two or more new calls made beside
-each other ahead of an await whose answer a pass stored hold the claim for one
-beat of the heartbeat. A new call ahead of that await on a pass that was
-handed no wake holds the claim for one beat. A sleep made alone while another
-flow is between calls can hand two flows that share a step name each other's
-rows.
+takes the shapes that PR5.9 pins as known gaps in `wake-answer.test.ts`, and
+closes each or records why it stays. They are of two kinds. The first hands two
+flows that share a step name each other's rows: a sleep made alone while
+another flow is between calls, and an `emitEvent` in a flow, whose store call
+takes longer on one pass than on the next. The property PR5.9b restores is that
+every call of the context that waits for the store has a place in the recorded
+order. That changes what is stored, so it is modeled first. The second kind
+waits and loses nothing: a new call made ahead of an await whose answer a pass
+stored holds the claim for one beat of the heartbeat, half of the lease, on the
+pass of the wake and on a later pass that makes such a call.
 
 **Non-goals:** the next alpha release, which follows this milestone; a week on
 PostgreSQL or MySQL, since the deployed alpha is on libSQL; a second queue
@@ -8019,10 +8022,8 @@ these three things; nothing else in the system does I/O, time, or randomness.
   returned for its run, and takes it once. A sleep that starts while a recorded result is still
   unhanded takes an order number. Every pass owes one turn of the event loop before the first
   numbered result it hands over, so two flows that share a step name are handed the same rows by
-  the pass of a wake and by the pass after it. A result made beside no other call before the
-  await gives the answer's number up, so a task that makes one call at a time does not wait on
-  the pass of the wake. No batch's SQL and no model changed. DESIGN.md section 3.2 says the
-  rule.
+  the pass of a wake and by the pass after it. No batch's SQL and no model changed. DESIGN.md
+  section 3.2 says the rule.
   - What a first pass answers was measured and is not changed here. A pass whose await parked
     the run and whose sleep's suspension is then refused answers `lease-lost`. The inline driver
     reports it `crashed`, and the dogfood runtime counts a failure of the infrastructure. The
@@ -8031,22 +8032,25 @@ these three things; nothing else in the system does I/O, time, or randomness.
     answers lease-lost for the sleep's refused suspension, and the run and the task are as the
     await parked them` pins it, and the live week's deferred paragraph names PR5.9b. Two awaits
     joined the same way answer `suspended`.
-  - Three shapes are pinned as known gaps in `wake-answer.test.ts`. Two or more new calls made
-    beside each other ahead of the await hold the claim for one beat of the heartbeat, half of
-    the lease, on the pass of the wake and on each later pass that makes them. A new call ahead
-    of the await on a pass that was handed no wake, such as a later attempt, holds the claim for
-    one beat. Neither waits on main. A sleep made alone while another flow is between calls can
-    hand two flows that share a step name each other's rows, as it does on main. The live week's
-    deferred paragraph gives the three to PR5.9b.
+  - A new call made ahead of the await its wake answers holds the claim for one beat of the
+    heartbeat, half of the lease, where main did not wait: on the pass of the wake, and on a
+    later pass that makes such a call. Four cases titled `known gap` in `wake-answer.test.ts`
+    pin the shapes. A rule that spared a call made beside no other was built and withdrawn: a
+    flow that waits for an `emitEvent` is no call the context counts, and where that flow leads
+    to the await the rule handed two flows that share a step name each other's rows.
+  - Two shapes that main has too hand two flows that share a step name each other's rows: a
+    sleep made alone while another flow is between calls, and an `emitEvent` whose store call
+    takes longer on one pass than on the next. Both are pinned as known gaps there, and the live
+    week's deferred paragraph gives them and the wait to PR5.9b.
   - A permanent answer of the store to the loader's two writes ends the pass `aborted` before
     the task function runs. On main the await made that write, and a task that caught the
     await's error went on. One case pins the new answer.
   - The watch is on every store a test of the SDK builds. A direct call of the worker in a test
     is held by it, because the watch reads the port and not the worker. It requires the order
     marker, under the next number, before the answer.
-  - The registry holds 1603 mutations where main held 1584: seventeen caught by cases of
-    `wake-answer.test.ts`, one by the generated surface and one by a case of
-    `delivery-order.test.ts`. Six mutations are aimed again at lines this pull request changed.
+  - The registry holds 1600 mutations where main held 1584: fifteen caught by cases of
+    `wake-answer.test.ts` and one by the generated surface. Four mutations are aimed again at
+    lines this pull request changed.
 - **PR5.8 the week's receipt**: TODO. Exit test line 47 of the live week milestone. It adds
   the receipt of the maintainer's week under `receipts/`, with a case that runs the checker
   on it and reads the windows of its daily purges, and records receipt M1 met.
